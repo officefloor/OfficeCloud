@@ -1,4 +1,4 @@
-package net.officefloor.cloud.login;
+package net.officefloor.cloud.authentication;
 
 import net.officefloor.plugin.section.clazz.Parameter;
 import net.officefloor.web.jwt.role.JwtRoleCollector;

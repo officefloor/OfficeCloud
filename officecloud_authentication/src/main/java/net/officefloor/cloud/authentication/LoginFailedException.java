@@ -1,4 +1,4 @@
-package net.officefloor.cloud.login;
+package net.officefloor.cloud.authentication;
 
 /**
  * Signing in failed. The message never contains the password or a token.

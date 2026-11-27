@@ -1,4 +1,4 @@
-package net.officefloor.cloud.login.test;
+package net.officefloor.cloud.authentication.test;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,8 +13,8 @@ import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
-import net.officefloor.cloud.login.CognitoConnect;
-import net.officefloor.cloud.login.CognitoLoginManagedObjectSource;
+import net.officefloor.cloud.authentication.CognitoConnect;
+import net.officefloor.cloud.authentication.CognitoLoginManagedObjectSource;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import net.officefloor.compile.properties.PropertyConfigurable;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;

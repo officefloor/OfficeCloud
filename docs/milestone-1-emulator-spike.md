@@ -5,7 +5,7 @@
 Find out how well AWS Emulator supports what OfficeCloud needs, from Java, before designing the modules in detail.
 The answers decide how local testing works for every capability.
 
-Tests live in the module they explore, starting with Cognito in `officecloud_login`. Code that turns out to be throwaway is removed before release.
+Tests live in the module they explore, starting with Cognito in `officecloud_authentication`. Code that turns out to be throwaway is removed before release.
 Write the findings into the Results section below, then update [decisions](decisions.md) and the other documents they affect.
 
 ## Before starting

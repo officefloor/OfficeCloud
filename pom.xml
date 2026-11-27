@@ -24,7 +24,7 @@
 		<module>officecloud_awsemulator</module>
 		<module>officecloud_secrets</module>
 		<module>officecloud_database</module>
-		<module>officecloud_login</module>
+		<module>officecloud_authentication</module>
 	</modules>
 	<properties>
 		<java-lowest-version>17</java-lowest-version>

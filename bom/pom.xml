@@ -70,7 +70,7 @@
 			</dependency>
 			<dependency>
 				<groupId>net.officefloor.cloud</groupId>
-				<artifactId>officecloud_login</artifactId>
+				<artifactId>officecloud_authentication</artifactId>
 				<version>${revision}</version>
 			</dependency>
 			<!-- ================================================ -->

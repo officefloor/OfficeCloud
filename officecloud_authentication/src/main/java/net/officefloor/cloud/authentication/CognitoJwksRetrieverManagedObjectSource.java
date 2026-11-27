@@ -1,4 +1,4 @@
-package net.officefloor.cloud.login;
+package net.officefloor.cloud.authentication;
 
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.CoordinatingManagedObject;

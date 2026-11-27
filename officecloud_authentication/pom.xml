@@ -4,7 +4,7 @@
 	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
 
-	<name>OfficeCloud Login</name>
+	<name>OfficeCloud Authentication</name>
 	<description>Signs users in with Cognito, Essentials tier, and provides their security permissions to OfficeFloor functions.</description>
 
 	<parent>
@@ -13,7 +13,7 @@
 		<version>${revision}</version>
 		<relativePath>..</relativePath>
 	</parent>
-	<artifactId>officecloud_login</artifactId>
+	<artifactId>officecloud_authentication</artifactId>
 
 	<dependencies>
 		<dependency>

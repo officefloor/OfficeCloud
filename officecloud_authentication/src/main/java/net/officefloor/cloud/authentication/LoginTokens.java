@@ -1,4 +1,4 @@
-package net.officefloor.cloud.login;
+package net.officefloor.cloud.authentication;
 
 /**
  * <p>

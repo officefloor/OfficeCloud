@@ -1,4 +1,4 @@
-package net.officefloor.cloud.login;
+package net.officefloor.cloud.authentication;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,7 +20,7 @@ import net.officefloor.activity.compose.build.ComposeEmployer;
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
 import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
-import net.officefloor.cloud.login.test.CognitoExtension;
+import net.officefloor.cloud.authentication.test.CognitoExtension;
 import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
