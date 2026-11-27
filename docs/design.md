@@ -188,6 +188,19 @@ OfficeBuilder calls the same Java API rather than the plugin.
 The environment is chosen by configuration only.
 Local runs point the SDK clients at the emulator endpoint. UAT and production use normal AWS endpoints.
 
+**Sign in from a front end.**
+
+`CognitoHttpSecurity.addLoginEndpoints` adds these under a base path chosen by the application:
+
+| Endpoint | Request | Response |
+| --- | --- | --- |
+| `POST <base>/login` | JSON `{"username", "password"}` | `200` JSON `{"accessToken", "idToken", "expiresIn"}`, with the refresh token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `400` or `401` JSON `{"error"}` |
+| `POST <base>/refresh` | The refresh cookie | `200` with new tokens, or `401` and the cookie cleared |
+| `POST <base>/logout` | Bearer token | `204`. Signs out of every session and clears the cookie |
+| `GET <base>/me` | Bearer token | `200` JSON `{"subject", "username", "groups"}`, or `401` |
+
+The front end knows it is signed in when it holds an access token that has not expired, and confirms it with `GET <base>/me`. On `401` it calls refresh. If refresh fails, it shows the sign in screen. After sign out, an access token already issued stays valid until it expires, so the front end must discard it. On a page reload the in memory access token is lost, so the front end first calls refresh, which works from the cookie. The front end and the API share one origin. See open questions 5 and 16 in [decisions](decisions.md).
+
 **Working with AWS Emulator.**
 
 * It serves HTTPS on 127.0.0.1:9297 with a self signed certificate that changes on every start.
@@ -221,7 +234,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_awsemulator` | Test support. Builds the AWS Emulator Docker image, and JUnit 5 extensions that start it or connect to it and give AWS SDK clients set up for it |
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
-| `officecloud_login` | `CognitoLogin` for sign in, refresh and sign out, `CognitoHttpSecurity` to check Cognito access tokens with OfficeFloor's JWT security, `CognitoClaims` as the current user, and `CognitoExtension` for tests. Simpler than Spring Security |
+| `officecloud_login` | `CognitoLogin` for sign in, refresh and sign out, `CognitoHttpSecurity` to check Cognito access tokens with OfficeFloor's JWT security, `CognitoClaims` as the current user, standard sign in endpoints, and `CognitoExtension` for tests. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |

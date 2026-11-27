@@ -8,6 +8,7 @@ import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
 import net.officefloor.compile.spi.office.OfficeSection;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.plugin.section.clazz.ClassSectionSource;
+import net.officefloor.web.build.WebArchitect;
 import net.officefloor.web.jwt.DefaultJwtChallengeSectionSource;
 import net.officefloor.web.jwt.JwtHttpSecuritySource;
 import net.officefloor.web.jwt.jwks.JwksSectionSource;
@@ -73,6 +74,34 @@ public class CognitoHttpSecurity {
 		}
 
 		return jwt;
+	}
+
+	/**
+	 * <p>
+	 * Adds the standard sign in endpoints of {@link CognitoLoginEndpoints} under
+	 * the base path:
+	 * <ul>
+	 * <li><code>POST &lt;base&gt;/login</code></li>
+	 * <li><code>POST &lt;base&gt;/refresh</code></li>
+	 * <li><code>POST &lt;base&gt;/logout</code></li>
+	 * <li><code>GET &lt;base&gt;/me</code></li>
+	 * </ul>
+	 * Use with {@link #addCognitoSecurity}.
+	 *
+	 * @param basePath Base path, such as <code>/auth</code>.
+	 * @param web      {@link WebArchitect}.
+	 * @param office   {@link OfficeArchitect}.
+	 */
+	public static void addLoginEndpoints(String basePath, WebArchitect web, OfficeArchitect office) {
+		String base = basePath.endsWith("/") ? basePath.substring(0, basePath.length() - 1) : basePath;
+		OfficeSection endpoints = office.addOfficeSection("COGNITO_LOGIN_ENDPOINTS",
+				ClassSectionSource.class.getName(), CognitoLoginEndpoints.class.getName());
+		String[][] routes = { { "POST", "/login", "login" }, { "POST", "/refresh", "refresh" },
+				{ "POST", "/logout", "logout" }, { "GET", "/me", "me" } };
+		for (String[] route : routes) {
+			office.link(web.getHttpInput(false, route[0], base + route[1]).getInput(),
+					endpoints.getOfficeSectionInput(route[2]));
+		}
 	}
 
 	/**
