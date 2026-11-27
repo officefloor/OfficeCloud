@@ -30,6 +30,7 @@ Facts below were checked on 26 November 2026. Recheck anything that matters, as 
 | Releases | Several a day. Security fixes only in the latest release |
 | Unsupported calls | Return `501 Not Implemented`, so gaps are visible |
 | Resource endpoints | Resources such as DSQL clusters get their own port. In Docker, set `EMULATOR_LISTENER_PORT_RANGE` and publish the same range on 127.0.0.1. Ports are taken in creation order. The API does not report them |
+| Cognito | Pools, clients with secrets, password sign in, refresh, sign out and groups work. Tokens are signed and the JWKS is served at `<issuer>/.well-known/jwks.json`, with the issuer on the emulator's own address. OAuth2 endpoints for hosted pages do not work yet |
 | SQL endpoints | SQLite behind PostgreSQL's simple query protocol. Fine for `psql`. JDBC with parameters and JPA do not work yet. Shared by DSQL, RDS, Redshift and Lightsail |
 
 ## Java and the certificate

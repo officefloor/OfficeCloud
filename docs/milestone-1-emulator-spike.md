@@ -46,7 +46,7 @@ Emulator version used: 1.0.639, in Docker, built 27 November 2026.
 | 2 | | |
 | 3 | | |
 | 4 | Partly. On 1.0.639 the emulator creates DSQL clusters, reports the endpoint `127.0.0.1`, serves a PostgreSQL endpoint, and accepts SDK tokens. It cannot yet run JPA | Each cluster gets a port from `EMULATOR_LISTENER_PORT_RANGE`, not reported by the API. The endpoint is SQLite behind PostgreSQL's simple query protocol only: JDBC parameters other than strings fail, as do `::` casts, `timestamp with time zone`, catalog views and decimal scale. Reported to AWS as aws/aws-emulator#698 and #699. Local tests use PostgreSQL 16 instead |
-| 5 | | |
+| 5 | Mostly yes. Essentials tier pools, a client with a secret, `USER_PASSWORD_AUTH` sign in, refresh, sign out and groups work. Access tokens verify against `<issuer>/.well-known/jwks.json`. The issuer is `https://127.0.0.1:9297/<pool>` | The OAuth2 token and user info endpoints and ID token verification fail in AWS's scores, so hosted sign in pages are not usable locally yet. Sign up was not tested |
 | 6 | | |
 | 7 | | |
 | 8 | | |

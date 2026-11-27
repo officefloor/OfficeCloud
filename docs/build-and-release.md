@@ -13,7 +13,7 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | Branch | `main` |
 | Tests | Every feature has tests. Features are shown by runnable tutorial projects, tested in the build |
 
-Layout, as in OfficeFloor: `bom/pom.xml` is the parent of every module and holds the versions. It imports OfficeFloor's BOM, which also brings JUnit, and the AWS SDK for Java 2.x BOM. The root `pom.xml` lists the modules. Run `mvn install` from the root, or `mvn -f bom/pom.xml install`. Versions use `${revision}`, resolved by the flatten plugin on install.
+Layout, as in OfficeFloor: `bom/pom.xml` is the parent of every module and holds the versions. It imports OfficeFloor's BOM, which also brings JUnit, and the AWS SDK for Java 2.x BOM. The root `pom.xml` lists the modules. Install with `mvn -f bom/pom.xml install`. Building from the root `pom.xml` works, but does not install the bom, so a later build of one module (`-pl`) reads a stale bom from the local repository and loses dependencies. Versions use `${revision}`, resolved by the flatten plugin on install.
 
 OfficeFloor's own build is a good reference: `~/OfficeFloor/bom/pom.xml` drives its reactor, and `~/OfficeFloor/CONTRIBUTING.md` describes it.
 OfficeFloor skips some integration tests unless environment variables such as `OFFICEFLOOR_DOCKER_AVAILABLE` or `OFFICEFLOOR_AWS_AVAILABLE` are set. OfficeCloud does the same: tests marked `@UsesAwsEmulatorTest` are skipped when `OFFICECLOUD_EMULATOR_AVAILABLE` is `false`. `OFFICECLOUD_AWS_AVAILABLE` is planned for real AWS tests.

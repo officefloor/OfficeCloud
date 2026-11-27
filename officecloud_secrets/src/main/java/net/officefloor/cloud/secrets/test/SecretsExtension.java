@@ -100,6 +100,20 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 	}
 
 	/**
+	 * Puts a secret into the emulator while loaded, such as one created by
+	 * another extension. It is removed with the others.
+	 *
+	 * @param name  Name of the secret.
+	 * @param value Value of the secret.
+	 */
+	public void putSecret(String name, String value) {
+		String parameterName = ParameterStoreSecrets.getParameterName(this.path, name);
+		this.getSsmClient().putParameter((request) -> request.name(parameterName).value(value)
+				.type(ParameterType.SECURE_STRING).overwrite(true));
+		this.secrets.put(name, value);
+	}
+
+	/**
 	 * Obtains the {@link SsmClient} connected to the emulator. Only available
 	 * while loaded.
 	 *
