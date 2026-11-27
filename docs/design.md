@@ -1,0 +1,286 @@
+# OfficeCloud design
+
+Status: draft, 27 November 2026.
+
+## Purpose
+
+OfficeCloud is an OfficeFloor feature.
+It gives OfficeFloor applications ready to use cloud services: configuration, secrets, database, sign in, file storage and email.
+It makes OfficeFloor easier to adopt, because these are what most applications need first.
+
+OfficeCloud is general purpose.
+Any OfficeFloor developer can use it on its own.
+OfficeBuilder will later generate applications on it, but OfficeCloud does not depend on OfficeBuilder.
+
+| | |
+| --- | --- |
+| Licence | Apache 2.0 |
+| Repository | github.com/officefloor/OfficeCloud |
+| Website | [cloud.officefloor.net](https://cloud.officefloor.net), with documentation and tutorials, in the same way as [officefloor.net](https://officefloor.net) |
+| Depends on | A released OfficeFloor version. Currently 4.0.x |
+| Java | 17 or later, matching OfficeFloor |
+| First cloud | AWS. Azure possibly later |
+
+## Goals
+
+1. **One interface per capability.** Application code asks for "the current user" or "a file store". It never calls an AWS SDK directly.
+2. **The same build in every environment.** Local, UAT and production differ only in configuration.
+3. **Runs fully on a laptop.** No internet and no AWS account needed, using AWS Emulator.
+4. **Zero cost while small.** Every default fits inside AWS Always Free allowances.
+5. **Thin wrappers over maintained libraries.** Standards and vendor SDKs do the work. OfficeCloud adds OfficeFloor integration and the generic interface.
+6. **No Spring.** OfficeFloor alone, for fast start on Lambda.
+7. **Simple enough for AI to wire in.** Each capability has a short, plain description an AI coding model can follow.
+8. **Deployment comes from configuration.** Each module produces its own CloudFormation from its configuration. The application's template is assembled from the modules it uses. See [Deployment](#deployment-with-cloudformation).
+
+## Not in scope
+
+* Payments. That is OfficePayment, which builds on OfficeCloud.
+* AWS account and organisation setup, and the user's AWS sign in. That is OfficeBuilder. OfficeCloud deploys into an account it is given.
+* Azure, in the first release.
+* Front end components, such as sign in screens. See [Open questions](#open-questions).
+
+## Capabilities
+
+| Capability | Generic interface | AWS service | Standard or library underneath | Local |
+| --- | --- | --- | --- | --- |
+| Configuration | Configuration | Systems Manager Parameter Store, standard parameters | AWS SDK for Java 2.x | AWS Emulator, or a local file |
+| Secrets | Secrets | Parameter Store secure strings, AWS managed key | AWS SDK for Java 2.x | AWS Emulator, or generated values |
+| Database | Standard JDBC `DataSource` | Aurora DSQL | JDBC, PostgreSQL driver, IAM token sign in | AWS Emulator if it supports DSQL. Otherwise plain PostgreSQL |
+| Sign in | Current user | Cognito, Essentials tier | OpenID Connect, with a standard Java OIDC library such as Nimbus | AWS Emulator |
+| File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
+| Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
+| Hosting | None. The application is unchanged | Lambda, with a function URL | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
+| Deployment | Deployment contribution | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | Direct API calls to AWS Emulator |
+
+**Why these AWS services.**
+
+* **Parameter Store, not Secrets Manager.** Standard parameters are believed to be free. Secrets Manager charges per secret per month.
+* **Aurora DSQL.** A lasting free allowance of 100,000 DPUs and 1 GB of storage a month. Costs nothing when idle. Speaks PostgreSQL.
+* **Cognito Essentials.** 10,000 monthly active users free. The Plus tier has no free allowance and must never be used.
+* **Lambda.** Charged per request, with a standing free allowance.
+
+All allowances must be checked against current AWS terms before release.
+
+## How it fits OfficeFloor
+
+Each capability is an OfficeFloor managed object.
+A function declares what it needs as a parameter. OfficeFloor injects it.
+The function never knows which cloud, or which environment, it runs in.
+
+An illustration. The exact OfficeFloor API is settled during implementation.
+
+```java
+public class UploadReceipt {
+
+    public void upload(CurrentUser user, FileStore files, EmailSender email, ReceiptUpload upload) {
+        String key = files.put("receipts/" + user.getId() + "/" + upload.getName(), upload.getContent());
+        email.send(user.getEmail(), "Receipt saved", "We saved " + upload.getName());
+    }
+}
+```
+
+**Existing OfficeFloor modules to reuse.**
+
+| Module | Use |
+| --- | --- |
+| `officeserver_default` | Runs the application as a plain server locally |
+| `officejdbc_postgresql`, `officejdbc_hikari` | Database connections |
+| `officeflyway` | Database migrations. DSQL compatibility must be checked |
+| `officejwt`, `officeweb_security` | Token checks and access control for sign in |
+
+**Not used: `officeserver_sam`.**
+OfficeFloor's existing Lambda server is tied to AWS SAM and its event types.
+OfficeCloud runs the application on Lambda with its own HTTP server implementation instead.
+It takes the function URL event, hands the request to OfficeFloor's HTTP handling, and returns the response.
+Deployment is plain CloudFormation, generated by OfficeCloud. No SAM transform or SAM tooling is needed.
+
+**AWS SDK version.**
+OfficeFloor's existing AWS modules, such as `officenosql_dynamodb`, use AWS SDK for Java 1.x.
+OfficeCloud uses AWS SDK for Java 2.x only. Version 1.x is past end of support. Confirm the date with AWS.
+
+## Deployment with CloudFormation
+
+Each module knows what AWS resources it needs.
+So each module produces its own part of the deployment, from its own configuration.
+OfficeCloud assembles the parts into one CloudFormation template for the application.
+
+**How it works.**
+
+1. The application is configured as usual: which capabilities it uses, and their settings.
+2. OfficeCloud finds every module in use. Each implements a deployment contribution, found through Java's `ServiceLoader`.
+3. OfficeCloud asks each module for its contribution, given that module's configuration and the target environment.
+4. Each contribution returns:
+    * **Resources.** For example, a Cognito user pool, an S3 bucket or a DSQL cluster.
+    * **Permissions.** The least IAM statements the running application needs for that module.
+    * **Settings.** Values the running application needs, such as a bucket name, passed to the Lambda function as environment variables or parameters.
+    * **Outputs.** Values to show or pass on, such as the application's address.
+    * **Cost notes.** The free allowance used, in plain words.
+5. OfficeCloud adds the Lambda function, its function URL and one IAM role holding all the permissions.
+6. The template is written out, so it can be read, reviewed and kept with the code.
+7. OfficeCloud deploys it through a CloudFormation change set. The change set is shown in plain words before it runs.
+
+**An illustration.** The exact interface is settled during implementation.
+
+```java
+public interface DeploymentContribution {
+
+    void contribute(DeploymentContext context);
+}
+
+public class S3FileStoreDeployment implements DeploymentContribution {
+
+    public void contribute(DeploymentContext context) {
+        String bucket = context.addResource("Files", "AWS::S3::Bucket", Map.of(
+            "PublicAccessBlockConfiguration", Map.of("BlockPublicAcls", true, "BlockPublicPolicy", true)));
+        context.allow(List.of("s3:GetObject", "s3:PutObject", "s3:DeleteObject"), context.arn(bucket, "/*"));
+        context.setting("officecloud.files.bucket", context.ref(bucket));
+    }
+}
+```
+
+**Why CloudFormation.**
+
+* **Free.** No charge for AWS resource types.
+* **Safe change.** Change sets show what will change before anything does. A failed deployment rolls back.
+* **Clean removal.** Deleting the stack removes everything it created.
+* **Readable.** The template is plain JSON or YAML that a technical person can review.
+* **No extra tools.** Deployed from Java through AWS SDK for Java 2.x. No AWS command line, SAM or CDK install needed.
+
+**Points to handle.**
+
+* **Secrets are not in the template.** CloudFormation cannot create Parameter Store secure strings. Secrets are written through the API at deployment, from the developer's local secrets file. The template only grants read access to them.
+* **Code upload.** The application's jar must be in S3 before the stack can use it. A small bootstrap stack creates a deployment bucket once per account. The jar is uploaded there, then the application stack refers to it.
+* **Environments.** UAT and production are separate stacks, in separate accounts, from the same template with different parameters.
+* **Local runs.** AWS Emulator's CloudFormation support is reported to be weak. Locally, OfficeCloud creates the same resources through direct API calls, from the same contributions. The template is only deployed to real AWS. The emulator spike should check whether this is still needed.
+* **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default.
+
+**How it is run.**
+A Maven plugin, `officecloud-maven-plugin`, with two goals:
+
+| Goal | Does |
+| --- | --- |
+| `template` | Writes the CloudFormation template for an environment |
+| `deploy` | Uploads the code, writes secrets, and deploys the template through a change set |
+
+OfficeBuilder calls the same Java API rather than the plugin.
+
+## Environments
+
+| | Local | UAT | Production |
+| --- | --- | --- | --- |
+| Where | Developer's laptop | An AWS account | A separate AWS account |
+| Cloud services | AWS Emulator | Real AWS | Real AWS |
+| Data | Sample data, recreated on each start | Test data | Real data |
+| Secrets | Generated locally | Test keys | Live keys |
+
+The environment is chosen by configuration only.
+Local runs point the SDK clients at the emulator endpoint. UAT and production use normal AWS endpoints.
+
+**Working with AWS Emulator.**
+
+* It serves HTTPS on 127.0.0.1:9297 with a self signed certificate that changes on every start.
+* Java cannot use the emulator's trust store directly, because it replaces the JDK's own. OfficeCloud builds a copy of the JDK trust store with the emulator certificate added, on each start.
+* AWS SDK 2.x needs host prefix injection turned off when talking to the emulator.
+* Data is held in memory only. Tables, buckets and sample data must be recreated on every start.
+* It does not check permissions. A missing permission only shows on real AWS.
+
+OfficeCloud handles all of this, so a developer only sets "local".
+
+## Security
+
+* **Secrets never appear in logs, error messages, `toString` output or code.** A secret is held in a dedicated type that does not print its value.
+* **Least access.** Each capability declares the AWS permissions it needs, as an IAM policy fragment. It asks for nothing more.
+* **Credentials come from the standard AWS chain.** OfficeCloud never stores them.
+* **Sign in is never hand written.** Token checks use a maintained OIDC library.
+* **Dependency scanning, a software bill of materials and signed releases** for every release.
+* **No telemetry.** The emulator's telemetry is turned off in local and test use.
+
+## Module layout
+
+Maven Central limits each organisation's monthly file count, and all OfficeFloor projects share one organisation.
+Fewer, larger modules keep releases small.
+
+Suggested default:
+
+| Module | Contents |
+| --- | --- |
+| `officecloud` | Parent build |
+| `officecloud_api` | The generic interfaces. No cloud dependencies |
+| `officecloud_aws` | All AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
+| `officecloud_test` | JUnit support: start AWS Emulator, reset data, and the conformance test suite |
+| `officecloud_maven_plugin` | The `template` and `deploy` goals |
+| `tutorials` | Runnable tutorial projects. Not released to Maven Central |
+
+If `officecloud_aws` grows too large for fast Lambda start, split it per capability later.
+
+Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at `1.0.0`. See [Open questions](#open-questions).
+
+## Testing
+
+1. **Unit tests** run against AWS Emulator, started by `officecloud_test`.
+2. **Conformance tests.** One suite per capability. It must pass against AWS Emulator and against a real AWS test account. Passing both is the evidence that local testing can be trusted.
+3. **Hosting test.** The same tutorial application passes its tests as a plain server locally and on Lambda in AWS, with no code change.
+4. **Template tests.** Each module's contribution is checked from configuration alone, without AWS. The assembled template is validated, and its IAM statements checked for least access.
+5. **Continuous integration** on GitHub Actions. AWS Emulator runs natively on Linux runners.
+6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack.
+
+## Website and tutorials
+
+cloud.officefloor.net is built and published the same way as officefloor.net:
+
+* Maven site, with the same skin as officefloor.net.
+* Published to GitHub Pages by a GitHub Actions workflow, with the custom domain cloud.officefloor.net.
+* DNS: a `cloud` record pointing to GitHub Pages. It does not exist yet.
+
+First tutorials:
+
+1. Getting started: an OfficeFloor application running locally against AWS Emulator.
+2. Configuration and secrets.
+3. Storing data in Aurora DSQL.
+4. Signing users in with Cognito.
+5. Storing files in S3.
+6. Sending email with SES.
+7. Running the same application on Lambda.
+8. Deploying with CloudFormation, from configuration.
+
+Each tutorial is a runnable project in `tutorials`, tested in the build, so the site never shows broken code.
+
+## Milestones
+
+| # | Milestone | Done when |
+| --- | --- | --- |
+| 0 | Repository | Public repository, Apache 2.0 licence, parent build, CI building on JDK 17 |
+| 1 | Emulator spike | Answers: does Java work with the emulator certificate, is DSQL emulated, how well is Cognito emulated, how well does the emulator handle CloudFormation. The answers shape everything after |
+| 2 | Deployment and Lambda | The contribution interface, template assembler, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change |
+| 3 | Configuration and secrets | Both interfaces, AWS implementations, deployment contributions and conformance tests. Every later capability uses them |
+| 4 | Database | DSQL through JDBC with IAM token sign in. Local fallback to PostgreSQL if needed. Known DSQL gaps documented |
+| 5 | Sign in | Current user from Cognito through OIDC, locally and on AWS |
+| 6 | File storage and email | S3 and SES |
+| 7 | Cold start | Cold start measured on Lambda, with and without SnapStart |
+| 8 | First release | Site live at cloud.officefloor.net with tutorials. Version 1.0.0 on Maven Central |
+
+Deployment and Lambda come early, because every capability adds a deployment contribution.
+Configuration and secrets come next, because every other capability reads its settings through them.
+
+## Open questions
+
+1. **Maven namespace.** `net.officefloor.cloud`, or `net.officefloor` with `officecloud_` artifact names?
+2. **Module granularity.** One AWS module, or one per capability? Suggested default above: one.
+3. **Is DSQL emulated?** If not, local runs use PostgreSQL, and a check must keep SQL inside DSQL's supported subset.
+4. **Database migrations.** Does Flyway work with DSQL's limits on schema changes?
+5. **Cognito sign in screens.** Use Cognito's hosted pages, or provide TanStack components? If components, do they live here or in a separate front end package?
+6. **Free allowances across accounts.** Are Lambda and DSQL allowances counted per account, or shared across an AWS Organization? Cognito's is shared.
+7. **Lambda cold start.** Is SnapStart enough for OfficeFloor on Java?
+8. **Emulator version.** Pin a tested version, and move up deliberately. It releases several times a day.
+9. **Lambda front door.** A function URL is free and simple. API Gateway adds features but has its own allowance. Suggested default: function URL.
+10. **Lambda event format.** Write the event types needed directly, or depend on `aws-lambda-java-events`? Suggested default: write the few needed, to keep the jar small.
+11. **Template format.** JSON or YAML? Suggested default: YAML, as it is easier for people to read.
+12. **Is DSQL in CloudFormation** with every setting needed? Check `AWS::DSQL::Cluster`.
+
+## Sources
+
+* [AWS Emulator user guide](https://docs.aws.amazon.com/emulator/latest/userguide/what-is-service.html)
+* [AWS Emulator repository](https://github.com/aws/aws-emulator)
+* [Aurora DSQL pricing](https://aws.amazon.com/rds/aurora/dsql/pricing/)
+* [Amazon Cognito pricing](https://aws.amazon.com/cognito/pricing/)
+* [Maven Central publishing limits](https://central.sonatype.org/publish/maven-central-publishing-limits/)
