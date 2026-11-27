@@ -13,8 +13,10 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | Branch | `main` |
 | Tests | Every feature has tests. Features are shown by runnable tutorial projects, tested in the build |
 
+Layout, as in OfficeFloor: `bom/pom.xml` is the parent of every module and holds the versions. It imports OfficeFloor's BOM, which also brings JUnit, and the AWS SDK for Java 2.x BOM. The root `pom.xml` lists the modules. Run `mvn install` from the root, or `mvn -f bom/pom.xml install`. Versions use `${revision}`, resolved by the flatten plugin on install.
+
 OfficeFloor's own build is a good reference: `~/OfficeFloor/bom/pom.xml` drives its reactor, and `~/OfficeFloor/CONTRIBUTING.md` describes it.
-OfficeFloor skips some integration tests unless environment variables such as `OFFICEFLOOR_DOCKER_AVAILABLE` or `OFFICEFLOOR_AWS_AVAILABLE` are set. OfficeCloud should do the same, for example `OFFICECLOUD_EMULATOR_AVAILABLE` and `OFFICECLOUD_AWS_AVAILABLE`.
+OfficeFloor skips some integration tests unless environment variables such as `OFFICEFLOOR_DOCKER_AVAILABLE` or `OFFICEFLOOR_AWS_AVAILABLE` are set. OfficeCloud does the same: tests marked `@UsesAwsEmulatorTest` are skipped when `OFFICECLOUD_EMULATOR_AVAILABLE` is `false`. `OFFICECLOUD_AWS_AVAILABLE` is planned for real AWS tests.
 
 ## Continuous integration
 
@@ -22,7 +24,7 @@ GitHub Actions, modelled on OfficeFloor's `.github/workflows/`:
 
 | Workflow | Does |
 | --- | --- |
-| `ci.yml` | Build and test on push and pull request. JDK 17 on Linux, Windows and macOS. Emulator tests on Linux, where it runs natively |
+| `ci.yml` | Build and test on push and pull request. JDK 17 on Linux, Windows and macOS. Emulator tests on Linux, where Docker is available on the runners |
 | `aws.yml` | Scheduled. Deploys a test stack to a real AWS test account using GitHub's OIDC sign in, runs the conformance tests, then deletes the stack |
 | `release.yml` | Manual. Signs and deploys to Maven Central |
 | `site.yml` | Builds the Maven site and publishes it to GitHub Pages |

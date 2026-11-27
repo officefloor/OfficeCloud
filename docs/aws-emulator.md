@@ -36,7 +36,8 @@ OfficeFloor runs on Java, so this matters.
 
 * Java does not read the emulator's `ca.pem`. The emulator writes a `truststore.p12` for Java instead.
 * Pointing the JVM at that trust store replaces the JDK's own. Calls to any other HTTPS site then fail.
-* The fix: copy the JDK trust store, add the emulator certificate to the copy, and use the copy.
+* The fix in tests: give each SDK client trust managers for this run's `ca.pem` only. `officecloud_awsemulator` does this.
+* The other fix: copy the JDK trust store, add the emulator certificate to the copy, and use the copy.
 * The certificate changes on every start. The copy must be rebuilt each time.
 * AWS SDK for Java 2.x also needs host prefix injection turned off when talking to the emulator.
 
@@ -70,7 +71,7 @@ Release notes mention Cognito user pool fixes, so some Cognito emulation exists.
 DSQL is not mentioned in the documentation read.
 
 **It changes fast.**
-Pin a tested version. Move up deliberately, after tests pass.
+AWS advises always using the latest release. See open question 8 in [decisions](decisions.md).
 
 ## Fallbacks
 

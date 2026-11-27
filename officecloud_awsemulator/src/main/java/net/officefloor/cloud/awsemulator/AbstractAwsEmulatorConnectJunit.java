@@ -1,0 +1,456 @@
+package net.officefloor.cloud.awsemulator;
+
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.Map;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
+import software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder;
+import software.amazon.awssdk.core.client.config.SdkAdvancedClientOption;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.profiles.Profile;
+import software.amazon.awssdk.profiles.ProfileFile;
+import software.amazon.awssdk.profiles.ProfileProperty;
+import software.amazon.awssdk.regions.Region;
+
+/**
+ * <p>
+ * Connects to a running AWS Emulator.
+ * <p>
+ * The emulator writes new credentials and a new certificate on every start,
+ * under <code>~/.aws/emulator/&lt;port&gt;/</code>. These are read on start, so
+ * clients only ever trust this run's certificate. The JVM trust store is not
+ * changed, so other HTTPS calls are unaffected.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class AbstractAwsEmulatorConnectJunit {
+
+	/**
+	 * Default AWS Emulator port.
+	 */
+	public static final int DEFAULT_PORT = 9297;
+
+	/**
+	 * Default seconds to wait for the emulator to be ready.
+	 */
+	public static final int DEFAULT_START_TIMEOUT = 120;
+
+	/**
+	 * The {@link Region} used. The emulator keeps one Region per running
+	 * emulator, so a single Region is always used.
+	 */
+	public static final Region REGION = Region.US_EAST_1;
+
+	/**
+	 * Account identifier of every emulator.
+	 */
+	public static final String ACCOUNT_ID = "000000000000";
+
+	/**
+	 * System property that, when <code>false</code>, skips starting the
+	 * emulator.
+	 */
+	public static final String AVAILABLE_SYSTEM_PROPERTY = "officecloud.emulator.available";
+
+	/**
+	 * Environment variable that, when <code>false</code>, skips starting the
+	 * emulator.
+	 */
+	public static final String AVAILABLE_ENVIRONMENT_VARIABLE = "OFFICECLOUD_EMULATOR_AVAILABLE";
+
+	/**
+	 * Name of the certificate file written by the emulator.
+	 */
+	public static final String CA_FILE_NAME = "ca.pem";
+
+	/**
+	 * Name of the credentials file written by the emulator.
+	 */
+	public static final String CREDENTIALS_FILE_NAME = "emulator_credentials";
+
+	/**
+	 * Name of the config file written by the emulator.
+	 */
+	public static final String CONFIG_FILE_NAME = "config";
+
+	/**
+	 * Name of the Java trust store file written by the emulator. Not used, as it
+	 * would replace the JDK's trust store.
+	 */
+	public static final String TRUST_STORE_FILE_NAME = "truststore.p12";
+
+	/**
+	 * Indicates if AWS Emulator tests are to be skipped.
+	 *
+	 * @return <code>true</code> to skip AWS Emulator tests.
+	 */
+	public static boolean isSkipAwsEmulator() {
+		String value = System.getProperty(AVAILABLE_SYSTEM_PROPERTY);
+		if (value == null) {
+			value = System.getenv(AVAILABLE_ENVIRONMENT_VARIABLE);
+		}
+		return "false".equalsIgnoreCase(value);
+	}
+
+	/**
+	 * Obtains the directory the emulator writes its files to for the port.
+	 *
+	 * @param port Port.
+	 * @return Directory of the emulator's files.
+	 */
+	public static Path getEmulatorDirectory(int port) {
+		return Path.of(System.getProperty("user.home"), ".aws", "emulator", String.valueOf(port));
+	}
+
+	/**
+	 * <p>
+	 * Configuration.
+	 * <p>
+	 * Follows the builder pattern.
+	 */
+	public static class Configuration {
+
+		/**
+		 * Port.
+		 */
+		private int port = DEFAULT_PORT;
+
+		/**
+		 * Start timeout in seconds.
+		 */
+		private int startTimeout = DEFAULT_START_TIMEOUT;
+
+		/**
+		 * Specifies the port.
+		 *
+		 * @param port Port.
+		 * @return <code>this</code>.
+		 */
+		public Configuration port(int port) {
+			this.port = port;
+			return this;
+		}
+
+		/**
+		 * Specifies the start timeout.
+		 *
+		 * @param startTimeout Start timeout in seconds.
+		 * @return <code>this</code>.
+		 */
+		public Configuration startTimeout(int startTimeout) {
+			this.startTimeout = startTimeout;
+			return this;
+		}
+	}
+
+	/**
+	 * {@link Configuration}.
+	 */
+	protected final Configuration configuration;
+
+	/**
+	 * {@link TrustManager} instances trusting only this run's certificate.
+	 */
+	private TrustManager[] trustManagers = null;
+
+	/**
+	 * {@link AwsCredentialsProvider} for this run's credentials.
+	 */
+	private AwsCredentialsProvider credentialsProvider = null;
+
+	/**
+	 * Instantiate with default {@link Configuration}.
+	 */
+	public AbstractAwsEmulatorConnectJunit() {
+		this(new Configuration());
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param configuration {@link Configuration}.
+	 */
+	public AbstractAwsEmulatorConnectJunit(Configuration configuration) {
+		this.configuration = configuration;
+	}
+
+	/**
+	 * Obtains the port.
+	 *
+	 * @return Port.
+	 */
+	public int getPort() {
+		return this.configuration.port;
+	}
+
+	/**
+	 * Obtains the endpoint of the emulator.
+	 *
+	 * @return Endpoint of the emulator.
+	 */
+	public URI getEndpoint() {
+		return URI.create("https://127.0.0.1:" + this.configuration.port);
+	}
+
+	/**
+	 * Obtains the {@link Region}.
+	 *
+	 * @return {@link Region}.
+	 */
+	public Region getRegion() {
+		return REGION;
+	}
+
+	/**
+	 * Obtains the {@link AwsCredentialsProvider} for this run.
+	 *
+	 * @return {@link AwsCredentialsProvider}.
+	 */
+	public AwsCredentialsProvider getCredentialsProvider() {
+		this.ensureStarted();
+		return this.credentialsProvider;
+	}
+
+	/**
+	 * Obtains the {@link TrustManager} instances that trust only this run's
+	 * certificate.
+	 *
+	 * @return {@link TrustManager} instances.
+	 */
+	public TrustManager[] getTrustManagers() {
+		this.ensureStarted();
+		return this.trustManagers.clone();
+	}
+
+	/**
+	 * <p>
+	 * Configures the AWS SDK client builder to use the emulator, then builds the
+	 * client.
+	 * <p>
+	 * For example:
+	 *
+	 * <pre>
+	 * StsClient sts = emulator.client(StsClient.builder());
+	 * </pre>
+	 *
+	 * @param <B>     Client builder type.
+	 * @param <C>     Client type.
+	 * @param builder AWS SDK client builder.
+	 * @return Client connected to the emulator.
+	 */
+	public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> C client(B builder) {
+		return this.configure(builder).build();
+	}
+
+	/**
+	 * Configures the AWS SDK client builder to use the emulator. Allows further
+	 * configuration before building.
+	 *
+	 * @param <B>     Client builder type.
+	 * @param <C>     Client type.
+	 * @param builder AWS SDK client builder.
+	 * @return Configured builder.
+	 */
+	public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder) {
+		TrustManager[] trust = this.getTrustManagers();
+		builder.endpointOverride(this.getEndpoint());
+		builder.region(this.getRegion());
+		builder.credentialsProvider(this.getCredentialsProvider());
+		builder.httpClientBuilder(UrlConnectionHttpClient.builder().tlsTrustManagersProvider(() -> trust));
+		builder.overrideConfiguration(
+				(override) -> override.putAdvancedOption(SdkAdvancedClientOption.DISABLE_HOST_PREFIX_INJECTION, true));
+		return builder;
+	}
+
+	/**
+	 * Starts the emulator, or connects to it if already running.
+	 *
+	 * @throws Exception If fails to start.
+	 */
+	protected void startAwsEmulator() throws Exception {
+
+		// Avoid starting if skipped
+		if (isSkipAwsEmulator()) {
+			System.out.println("AWS Emulator not available. Set " + AVAILABLE_ENVIRONMENT_VARIABLE
+					+ " to other than false to use it.");
+			return;
+		}
+
+		// Extend the start (such as starting Docker)
+		this.extendStart();
+
+		// Wait for the emulator to be ready
+		this.waitUntilReady();
+	}
+
+	/**
+	 * Allows overriding to extend starting.
+	 *
+	 * @throws Exception Possible start failure.
+	 */
+	protected void extendStart() throws Exception {
+		// Does nothing by default
+	}
+
+	/**
+	 * Stops the emulator.
+	 *
+	 * @throws Exception If fails to stop.
+	 */
+	protected void stopAwsEmulator() throws Exception {
+
+		// Avoid stopping if skipped
+		if (isSkipAwsEmulator()) {
+			return;
+		}
+
+		try {
+			// Clear this run's details
+			this.trustManagers = null;
+			this.credentialsProvider = null;
+
+		} finally {
+			// Extend the stop
+			this.extendStop();
+		}
+	}
+
+	/**
+	 * Allows overriding to extend stopping.
+	 *
+	 * @throws Exception Possible stop failure.
+	 */
+	protected void extendStop() throws Exception {
+		// Does nothing by default
+	}
+
+	/**
+	 * Ensures the emulator is started.
+	 */
+	private void ensureStarted() {
+		if (this.trustManagers == null) {
+			throw new IllegalStateException(isSkipAwsEmulator()
+					? "AWS Emulator skipped, as " + AVAILABLE_ENVIRONMENT_VARIABLE + " is false"
+					: "AWS Emulator not started. Register the extension with @RegisterExtension");
+		}
+	}
+
+	/**
+	 * Waits for the emulator to be ready, then loads this run's certificate and
+	 * credentials.
+	 *
+	 * @throws Exception If fails to connect in time.
+	 */
+	protected void waitUntilReady() throws Exception {
+		Path directory = getEmulatorDirectory(this.configuration.port);
+		Path caFile = directory.resolve(CA_FILE_NAME);
+		Path credentialsFile = directory.resolve(CREDENTIALS_FILE_NAME);
+		URI health = this.getEndpoint().resolve("/__admin/health");
+
+		// Try until ready or timed out (files are rewritten on each start)
+		long endTime = System.currentTimeMillis() + (this.configuration.startTimeout * 1000L);
+		Exception lastFailure = null;
+		while (System.currentTimeMillis() < endTime) {
+			try {
+				if (Files.isRegularFile(caFile) && Files.isRegularFile(credentialsFile)) {
+
+					// Trust only this run's certificate
+					TrustManager[] trust = loadTrustManagers(caFile);
+
+					// Check the emulator is healthy
+					SSLContext ssl = SSLContext.getInstance("TLS");
+					ssl.init(null, trust, null);
+					HttpClient http = HttpClient.newBuilder().sslContext(ssl).connectTimeout(Duration.ofSeconds(5))
+							.build();
+					HttpResponse<String> response = http.send(
+							HttpRequest.newBuilder(health).timeout(Duration.ofSeconds(5)).GET().build(),
+							HttpResponse.BodyHandlers.ofString());
+					if ((response.statusCode() == 200) && ("ok".equals(response.body().trim()))) {
+
+						// Ready, so load this run's credentials
+						this.credentialsProvider = loadCredentials(credentialsFile);
+						this.trustManagers = trust;
+						return;
+					}
+					lastFailure = new IllegalStateException("AWS Emulator health check returned status "
+							+ response.statusCode());
+				}
+			} catch (Exception ex) {
+				lastFailure = ex; // not ready yet
+			}
+
+			// Try again shortly
+			Thread.sleep(200);
+		}
+
+		// Timed out
+		throw new IllegalStateException("AWS Emulator not ready on port " + this.configuration.port + " within "
+				+ this.configuration.startTimeout + " seconds", lastFailure);
+	}
+
+	/**
+	 * Loads {@link TrustManager} instances trusting only the certificates in the
+	 * file.
+	 *
+	 * @param caFile PEM certificate file.
+	 * @return {@link TrustManager} instances.
+	 * @throws Exception If fails to load the certificates.
+	 */
+	private static TrustManager[] loadTrustManagers(Path caFile) throws Exception {
+		KeyStore keyStore = KeyStore.getInstance(KeyStore.getDefaultType());
+		keyStore.load(null, null);
+		Collection<? extends Certificate> certificates;
+		try (InputStream input = Files.newInputStream(caFile)) {
+			certificates = CertificateFactory.getInstance("X.509").generateCertificates(input);
+		}
+		if (certificates.isEmpty()) {
+			throw new IllegalStateException("No certificate in " + caFile);
+		}
+		int index = 0;
+		for (Certificate certificate : certificates) {
+			keyStore.setCertificateEntry("aws-emulator-" + (index++), certificate);
+		}
+		TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+		factory.init(keyStore);
+		return factory.getTrustManagers();
+	}
+
+	/**
+	 * Loads this run's credentials. The values are never logged.
+	 *
+	 * @param credentialsFile Credentials file written by the emulator.
+	 * @return {@link AwsCredentialsProvider}.
+	 */
+	private static AwsCredentialsProvider loadCredentials(Path credentialsFile) {
+		ProfileFile profiles = ProfileFile.builder().content(credentialsFile).type(ProfileFile.Type.CREDENTIALS)
+				.build();
+		Map<String, Profile> all = profiles.profiles();
+		Profile profile = all.containsKey("default") ? all.get("default")
+				: all.values().stream().findFirst().orElseThrow(
+						() -> new IllegalStateException("No profile in AWS Emulator credentials file"));
+		String accessKey = profile.property(ProfileProperty.AWS_ACCESS_KEY_ID).orElseThrow(
+				() -> new IllegalStateException("No access key in AWS Emulator credentials file"));
+		String secretKey = profile.property(ProfileProperty.AWS_SECRET_ACCESS_KEY).orElseThrow(
+				() -> new IllegalStateException("No secret key in AWS Emulator credentials file"));
+		return StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey));
+	}
+
+}

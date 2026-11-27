@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<name>OfficeCloud BOM</name>
+	<description>OfficeCloud Bill of Materials (BOM)</description>
+
+	<groupId>net.officefloor.cloud</groupId>
+	<artifactId>bom</artifactId>
+	<version>${revision}</version>
+	<packaging>pom</packaging>
+	<url>https://cloud.officefloor.net/</url>
+	<licenses>
+		<license>
+			<name>Apache License, Version 2.0</name>
+			<url>https://www.apache.org/licenses/LICENSE-2.0</url>
+			<distribution>repo</distribution>
+		</license>
+	</licenses>
+	<scm>
+		<connection>scm:git:https://github.com/officefloor/OfficeCloud.git</connection>
+		<developerConnection>scm:git:git@github.com:officefloor/OfficeCloud.git</developerConnection>
+		<url>https://github.com/officefloor/OfficeCloud</url>
+	</scm>
+	<issueManagement>
+		<system>GitHub</system>
+		<url>https://github.com/officefloor/OfficeCloud/issues</url>
+	</issueManagement>
+	<developers>
+		<developer>
+			<id>sagenschneider</id>
+			<name>Daniel Sagenschneider</name>
+			<email>daniel@officefloor.net</email>
+			<roles>
+				<role>Founder</role>
+				<role>Administrator</role>
+				<role>Developer</role>
+			</roles>
+		</developer>
+	</developers>
+	<modules>
+		<module>../</module>
+	</modules>
+	<properties>
+		<revision>1.0.0-SNAPSHOT</revision>
+		<officefloor-version>4.0.2</officefloor-version>
+		<aws-sdk-version>2.59.10</aws-sdk-version>
+	</properties>
+	<dependencyManagement>
+		<dependencies>
+			<!-- ================================================ -->
+			<!-- OfficeCloud -->
+			<!-- ================================================ -->
+			<dependency>
+				<groupId>net.officefloor.cloud</groupId>
+				<artifactId>officecloud_awsemulator</artifactId>
+				<version>${revision}</version>
+			</dependency>
+			<dependency>
+				<groupId>net.officefloor.cloud</groupId>
+				<artifactId>officecloud_secrets</artifactId>
+				<version>${revision}</version>
+			</dependency>
+			<dependency>
+				<groupId>net.officefloor.cloud</groupId>
+				<artifactId>officecloud_login</artifactId>
+				<version>${revision}</version>
+			</dependency>
+			<!-- ================================================ -->
+			<!-- OfficeFloor (also brings the JUnit BOM) -->
+			<!-- ================================================ -->
+			<dependency>
+				<groupId>net.officefloor</groupId>
+				<artifactId>bom</artifactId>
+				<version>${officefloor-version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- ================================================ -->
+			<!-- AWS SDK for Java 2.x only -->
+			<!-- ================================================ -->
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>${aws-sdk-version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+</project>

@@ -75,4 +75,4 @@ Suggestions that have not been agreed go in as suggested defaults, never as deci
 
 ## Status
 
-Design only. No code yet. The next step is [milestone 1, the emulator spike](docs/milestone-1-emulator-spike.md).
+Build skeleton in place: `bom`, the root `pom.xml`, `officecloud_awsemulator`, `officecloud_secrets` and `officecloud_login`. `officecloud_awsemulator` starts AWS Emulator in Docker for JUnit 5 tests. `officecloud_secrets` provides secrets as a managed object, tested against the emulator. Modules are built in this order: secrets, database (JPA), then sign in, which reads its Cognito details through secrets. Also: [milestone 1, the emulator spike](docs/milestone-1-emulator-spike.md), starting with a Cognito test against AWS Emulator in `officecloud_login`.

@@ -5,13 +5,13 @@
 Find out how well AWS Emulator supports what OfficeCloud needs, from Java, before designing the modules in detail.
 The answers decide how local testing works for every capability.
 
-This is throwaway exploration. Keep the code in a `spike` directory, outside the released modules.
+Tests live in the module they explore, starting with Cognito in `officecloud_login`. Code that turns out to be throwaway is removed before release.
 Write the findings into the Results section below, then update [decisions](decisions.md) and the other documents they affect.
 
 ## Before starting
 
 * Read [AWS Emulator](aws-emulator.md).
-* Install the emulator's Linux package, or build a Docker image from AWS's short Dockerfile.
+* Use `officecloud_awsemulator`. Its `AwsEmulatorExtension` builds the Docker image on first use and starts the emulator.
 * Pin the version used, and record it below.
 * Turn telemetry off.
 
@@ -38,11 +38,11 @@ Write the findings into the Results section below, then update [decisions](decis
 
 ## Results
 
-Emulator version used: not yet recorded.
+Emulator version used: 1.0.639, in Docker, built 27 November 2026.
 
 | # | Answer | Notes |
 | --- | --- | --- |
-| 1 | | |
+| 1 | Partly. Java 17 with SDK 2.x calls STS `GetCallerIdentity` and gets account `000000000000` | Done without a trust store copy: each client gets trust managers for `ca.pem` only, so the JVM trust store is untouched. A normal HTTPS call from the same JVM is not yet tested |
 | 2 | | |
 | 3 | | |
 | 4 | | |
@@ -51,4 +51,4 @@ Emulator version used: not yet recorded.
 | 7 | | |
 | 8 | | |
 | 9 | | |
-| 10 | | |
+| 10 | Partly. Under 6 seconds from test start to tests done, with the image already built. The first image build took about 2 minutes | Memory not yet measured |

@@ -191,7 +191,7 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 **Working with AWS Emulator.**
 
 * It serves HTTPS on 127.0.0.1:9297 with a self signed certificate that changes on every start.
-* Java cannot use the emulator's trust store directly, because it replaces the JDK's own. OfficeCloud builds a copy of the JDK trust store with the emulator certificate added, on each start.
+* Java cannot use the emulator's trust store directly, because it replaces the JDK's own. `officecloud_awsemulator` instead gives each SDK client trust managers for this run's certificate only. The JVM trust store is not changed. Whether the running application needs a trust store copy is still for milestone 1.
 * AWS SDK 2.x needs host prefix injection turned off when talking to the emulator.
 * Data is held in memory only. Tables, buckets and sample data must be recreated on every start.
 * It does not check permissions. A missing permission only shows on real AWS.
@@ -212,14 +212,18 @@ OfficeCloud handles all of this, so a developer only sets "local".
 Maven Central limits each organisation's monthly file count, and all OfficeFloor projects share one organisation.
 Fewer, larger modules keep releases small.
 
-Suggested default:
+Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemulator` for emulator test support, `officecloud_secrets` for secrets, and `officecloud_login` for sign in. Database gets its own module, using JPA. The rest is a suggested default.
 
 | Module | Contents |
 | --- | --- |
-| `officecloud` | Parent build |
+| `bom` | Parent of every module. Versions, and imports of OfficeFloor's BOM and the AWS SDK for Java 2.x BOM. Drives the reactor, as in OfficeFloor |
+| `officecloud` | The root `pom.xml`. Lists the modules and holds shared build plugins |
+| `officecloud_awsemulator` | Test support. Builds the AWS Emulator Docker image, and JUnit 5 extensions that start it or connect to it and give AWS SDK clients set up for it |
+| `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
+| `officecloud_login` | Sign in with Cognito, and the user's security permissions injected into OfficeFloor functions. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
-| `officecloud_aws` | All AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
-| `officecloud_test` | JUnit support: start AWS Emulator, reset data, and the conformance test suite |
+| `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
+| `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
 | `officecloud_maven_plugin` | The `template` and `deploy` goals |
 | `tutorials` | Runnable tutorial projects. Not released to Maven Central |
 
@@ -229,11 +233,11 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
 
 ## Testing
 
-1. **Unit tests** run against AWS Emulator, started by `officecloud_test`.
+1. **Unit tests** run against AWS Emulator, started in Docker by `officecloud_awsemulator`.
 2. **Conformance tests.** One suite per capability. It must pass against AWS Emulator and against a real AWS test account. Passing both is the evidence that local testing can be trusted.
 3. **Hosting test.** The same tutorial application passes its tests as a plain server locally and on Lambda in AWS, with no code change.
 4. **Template tests.** Each module's contribution is checked from configuration alone, without AWS. The assembled template is validated, and its IAM statements checked for least access.
-5. **Continuous integration** on GitHub Actions. AWS Emulator runs natively on Linux runners.
+5. **Continuous integration** on GitHub Actions. AWS Emulator runs in Docker, or natively on Linux runners through `AwsEmulatorConnectExtension`.
 6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack.
 
 ## Website and tutorials
