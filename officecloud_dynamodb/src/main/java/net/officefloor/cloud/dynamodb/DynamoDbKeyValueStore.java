@@ -1,0 +1,247 @@
+package net.officefloor.cloud.dynamodb;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+import net.officefloor.cloud.store.KeyValueStore;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.BillingMode;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
+import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
+import software.amazon.awssdk.services.dynamodb.model.KeyType;
+import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
+import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
+import software.amazon.awssdk.services.dynamodb.model.TimeToLiveStatus;
+
+/**
+ * <p>
+ * {@link KeyValueStore} kept in a DynamoDB table.
+ * <p>
+ * Each entry is one item: the key in {@link #KEY_ATTRIBUTE}, the values as a
+ * map in {@link #VALUES_ATTRIBUTE}, and the expiry in seconds since the epoch
+ * in {@link #EXPIRES_AT_ATTRIBUTE}. DynamoDB's time to live removes expired
+ * items, but only within a few days, so every read checks the expiry itself.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class DynamoDbKeyValueStore implements KeyValueStore {
+
+	/**
+	 * Name of the key attribute, the table's partition key.
+	 */
+	public static final String KEY_ATTRIBUTE = "pk";
+
+	/**
+	 * Name of the attribute holding the values.
+	 */
+	public static final String VALUES_ATTRIBUTE = "values";
+
+	/**
+	 * Name of the expiry attribute, used for the table's time to live.
+	 */
+	public static final String EXPIRES_AT_ATTRIBUTE = "expiresAt";
+
+	/**
+	 * Default read and write capacity units for a table. Fixed capacity is inside
+	 * the DynamoDB Always Free allowance of 25 of each, whereas on demand tables
+	 * are charged from the first request.
+	 */
+	public static final long DEFAULT_CAPACITY_UNITS = 5;
+
+	/**
+	 * <p>
+	 * Creates the table for a {@link KeyValueStore}, if it does not exist, and
+	 * turns on time to live.
+	 * <p>
+	 * Used to set up AWS Emulator. On AWS the table comes from the deployment.
+	 *
+	 * @param client        {@link DynamoDbClient}.
+	 * @param tableName     Name of the table.
+	 * @param readCapacity  Read capacity units.
+	 * @param writeCapacity Write capacity units.
+	 */
+	public static void createTable(DynamoDbClient client, String tableName, long readCapacity, long writeCapacity) {
+
+		// Create the table if not exists
+		boolean isExists;
+		try {
+			client.describeTable((request) -> request.tableName(tableName));
+			isExists = true;
+		} catch (ResourceNotFoundException ex) {
+			isExists = false;
+		}
+		if (!isExists) {
+			client.createTable((request) -> request.tableName(tableName)
+					.keySchema(KeySchemaElement.builder().attributeName(KEY_ATTRIBUTE).keyType(KeyType.HASH).build())
+					.attributeDefinitions(AttributeDefinition.builder().attributeName(KEY_ATTRIBUTE)
+							.attributeType(ScalarAttributeType.S).build())
+					.billingMode(BillingMode.PROVISIONED).provisionedThroughput(
+							(throughput) -> throughput.readCapacityUnits(readCapacity).writeCapacityUnits(writeCapacity)));
+			client.waiter().waitUntilTableExists((request) -> request.tableName(tableName));
+		}
+
+		// Turn on time to live if not on
+		TimeToLiveStatus ttlStatus = client.describeTimeToLive((request) -> request.tableName(tableName))
+				.timeToLiveDescription().timeToLiveStatus();
+		if ((ttlStatus != TimeToLiveStatus.ENABLED) && (ttlStatus != TimeToLiveStatus.ENABLING)) {
+			client.updateTimeToLive((request) -> request.tableName(tableName)
+					.timeToLiveSpecification((ttl) -> ttl.enabled(true).attributeName(EXPIRES_AT_ATTRIBUTE)));
+		}
+	}
+
+	/**
+	 * {@link DynamoDbClient}.
+	 */
+	private final DynamoDbClient client;
+
+	/**
+	 * Name of the table.
+	 */
+	private final String tableName;
+
+	/**
+	 * {@link Clock} to check expiry.
+	 */
+	private final Clock clock;
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param client    {@link DynamoDbClient}.
+	 * @param tableName Name of the table.
+	 * @param clock     {@link Clock} to check expiry.
+	 */
+	public DynamoDbKeyValueStore(DynamoDbClient client, String tableName, Clock clock) {
+		this.client = client;
+		this.tableName = tableName;
+		this.clock = clock;
+	}
+
+	/**
+	 * Obtains the name of the table.
+	 *
+	 * @return Name of the table.
+	 */
+	public String getTableName() {
+		return this.tableName;
+	}
+
+	/**
+	 * Creates the key for the item.
+	 *
+	 * @param key Key.
+	 * @return Key for the item.
+	 */
+	private static Map<String, AttributeValue> itemKey(String key) {
+		if ((key == null) || (key.isEmpty())) {
+			throw new IllegalArgumentException("Must provide a key");
+		}
+		return Map.of(KEY_ATTRIBUTE, AttributeValue.fromS(key));
+	}
+
+	/**
+	 * Creates the item.
+	 *
+	 * @param key       Key.
+	 * @param values    Values.
+	 * @param expiresAt Expiry. May be <code>null</code>.
+	 * @return Item.
+	 */
+	private static Map<String, AttributeValue> item(String key, Map<String, String> values, Instant expiresAt) {
+		if (values == null) {
+			throw new IllegalArgumentException("Must provide values");
+		}
+		Map<String, AttributeValue> attributes = new HashMap<>(values.size());
+		for (Map.Entry<String, String> entry : values.entrySet()) {
+			if ((entry.getKey() == null) || (entry.getValue() == null)) {
+				throw new IllegalArgumentException("Value names and values must not be null");
+			}
+			attributes.put(entry.getKey(), AttributeValue.fromS(entry.getValue()));
+		}
+		Map<String, AttributeValue> item = new HashMap<>(itemKey(key));
+		item.put(VALUES_ATTRIBUTE, AttributeValue.fromM(attributes));
+		if (expiresAt != null) {
+			item.put(EXPIRES_AT_ATTRIBUTE, AttributeValue.fromN(String.valueOf(expiresAt.getEpochSecond())));
+		}
+		return item;
+	}
+
+	/**
+	 * Obtains the current time in seconds since the epoch.
+	 *
+	 * @return Current time in seconds since the epoch.
+	 */
+	private long now() {
+		return this.clock.instant().getEpochSecond();
+	}
+
+	/*
+	 * ===================== KeyValueStore ========================
+	 */
+
+	@Override
+	public Optional<Map<String, String>> get(String key) {
+
+		// Strongly consistent, so a value just stored is seen
+		Map<String, AttributeValue> item = this.client
+				.getItem((request) -> request.tableName(this.tableName).key(itemKey(key)).consistentRead(true)).item();
+		if ((item == null) || (item.isEmpty())) {
+			return Optional.empty();
+		}
+
+		// Expired items may remain until removed by time to live
+		AttributeValue expiresAt = item.get(EXPIRES_AT_ATTRIBUTE);
+		if ((expiresAt != null) && (Long.parseLong(expiresAt.n()) <= this.now())) {
+			return Optional.empty();
+		}
+
+		// Return the values
+		Map<String, String> values = new HashMap<>();
+		AttributeValue valuesAttribute = item.get(VALUES_ATTRIBUTE);
+		if (valuesAttribute != null) {
+			for (Map.Entry<String, AttributeValue> entry : valuesAttribute.m().entrySet()) {
+				values.put(entry.getKey(), entry.getValue().s());
+			}
+		}
+		return Optional.of(Collections.unmodifiableMap(values));
+	}
+
+	@Override
+	public boolean putIfAbsent(String key, Map<String, String> values, Instant expiresAt) {
+		try {
+			this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt))
+					.conditionExpression("attribute_not_exists(#pk) OR #expiresAt <= :now")
+					.expressionAttributeNames(Map.of("#pk", KEY_ATTRIBUTE, "#expiresAt", EXPIRES_AT_ATTRIBUTE))
+					.expressionAttributeValues(Map.of(":now", AttributeValue.fromN(String.valueOf(this.now())))));
+			return true;
+		} catch (ConditionalCheckFailedException ex) {
+			return false;
+		}
+	}
+
+	@Override
+	public void put(String key, Map<String, String> values, Instant expiresAt) {
+		this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt)));
+	}
+
+	@Override
+	public void delete(String key) {
+		this.client.deleteItem((request) -> request.tableName(this.tableName).key(itemKey(key)));
+	}
+
+	/*
+	 * ======================= Object ===========================
+	 */
+
+	@Override
+	public String toString() {
+		return "KeyValueStore[" + this.tableName + "]";
+	}
+
+}

@@ -70,6 +70,11 @@
 			</dependency>
 			<dependency>
 				<groupId>net.officefloor.cloud</groupId>
+				<artifactId>officecloud_dynamodb</artifactId>
+				<version>${revision}</version>
+			</dependency>
+			<dependency>
+				<groupId>net.officefloor.cloud</groupId>
 				<artifactId>officecloud_authentication</artifactId>
 				<version>${revision}</version>
 			</dependency>

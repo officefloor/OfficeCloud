@@ -201,7 +201,7 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 
 **Planned: sessions held on the server.**
 The app client secret stays on the server, and so will every token.
-On sign in the server stores the tokens in a session in DynamoDB and sets one `HttpOnly` cookie holding only the session id.
+On sign in the server stores the tokens in a session in the key value store from `officecloud_dynamodb` and sets one `HttpOnly` cookie holding only the session id.
 The browser never sees a token, so `login` returns only the user, `refresh` is no longer called by the front end, and requests carry the cookie instead of a bearer token.
 The front end knows it is signed in when `GET <base>/me` returns `200`.
 In TanStack, a Query `me` query feeds a Router `beforeLoad` guard. No sign in library is needed.
@@ -234,7 +234,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 Maven Central limits each organisation's monthly file count, and all OfficeFloor projects share one organisation.
 Fewer, larger modules keep releases small.
 
-Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemulator` for emulator test support, `officecloud_secrets` for secrets, `officecloud_database` for the database through JPA, and `officecloud_authentication` for sign in. The rest is a suggested default.
+Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemulator` for emulator test support, `officecloud_secrets` for secrets, `officecloud_database` for the database through JPA, `officecloud_dynamodb` for the key value store, and `officecloud_authentication` for sign in. The rest is a suggested default.
 
 | Module | Contents |
 | --- | --- |
@@ -243,6 +243,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_awsemulator` | Test support. Builds the AWS Emulator Docker image, and JUnit 5 extensions that start it or connect to it and give AWS SDK clients set up for it |
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
+| `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
 | `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoHttpSecurity` to check Cognito access tokens with OfficeFloor's JWT security, `CognitoClaims` as the current user, standard sign in endpoints, and `CognitoExtension` for tests. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
