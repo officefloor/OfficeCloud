@@ -57,7 +57,7 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | --- | --- | --- | --- | --- |
 | Configuration | Configuration | Systems Manager Parameter Store, standard parameters | AWS SDK for Java 2.x | AWS Emulator, or a local file |
 | Secrets | Secrets | Parameter Store secure strings, AWS managed key | AWS SDK for Java 2.x | AWS Emulator, or generated values |
-| Database | Standard JDBC `DataSource` | Aurora DSQL | JDBC, PostgreSQL driver, IAM token sign in | AWS Emulator if it supports DSQL. Otherwise plain PostgreSQL |
+| Database | Standard JDBC `DataSource`, used through JPA | Aurora DSQL | JDBC, PostgreSQL driver, HikariCP, Hibernate, IAM token from the AWS SDK | PostgreSQL 16 in Docker, reached the same way, until AWS Emulator's DSQL runs JPA |
 | Sign in | Current user | Cognito, Essentials tier | OpenID Connect, with a standard Java OIDC library such as Nimbus | AWS Emulator |
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
 | Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
@@ -212,7 +212,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 Maven Central limits each organisation's monthly file count, and all OfficeFloor projects share one organisation.
 Fewer, larger modules keep releases small.
 
-Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemulator` for emulator test support, `officecloud_secrets` for secrets, and `officecloud_login` for sign in. Database gets its own module, using JPA. The rest is a suggested default.
+Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemulator` for emulator test support, `officecloud_secrets` for secrets, `officecloud_database` for the database through JPA, and `officecloud_login` for sign in. The rest is a suggested default.
 
 | Module | Contents |
 | --- | --- |
@@ -220,6 +220,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud` | The root `pom.xml`. Lists the modules and holds shared build plugins |
 | `officecloud_awsemulator` | Test support. Builds the AWS Emulator Docker image, and JUnit 5 extensions that start it or connect to it and give AWS SDK clients set up for it |
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
+| `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_login` | Sign in with Cognito, and the user's security permissions injected into OfficeFloor functions. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
@@ -269,7 +270,7 @@ Each tutorial is a runnable project in `tutorials`, tested in the build, so the 
 | 1 | Emulator spike | Answers: does Java work with the emulator certificate, is DSQL emulated, how well is Cognito emulated, how well does the emulator handle CloudFormation. The answers shape everything after |
 | 2 | Deployment and Lambda | The contribution interface, template assembler, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change |
 | 3 | Configuration and secrets | Both interfaces, AWS implementations, deployment contributions and conformance tests. Every later capability uses them |
-| 4 | Database | DSQL through JDBC with IAM token sign in. Local fallback to PostgreSQL if needed. Known DSQL gaps documented |
+| 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented |
 | 5 | Sign in | Current user from Cognito through OIDC, locally and on AWS |
 | 6 | File storage and email | S3 and SES |
 | 7 | Cold start | Cold start measured on Lambda, with and without SnapStart |

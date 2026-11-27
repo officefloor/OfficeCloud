@@ -45,7 +45,7 @@ Emulator version used: 1.0.639, in Docker, built 27 November 2026.
 | 1 | Partly. Java 17 with SDK 2.x calls STS `GetCallerIdentity` and gets account `000000000000` | Done without a trust store copy: each client gets trust managers for `ca.pem` only, so the JVM trust store is untouched. A normal HTTPS call from the same JVM is not yet tested |
 | 2 | | |
 | 3 | | |
-| 4 | | |
+| 4 | Partly. On 1.0.639 the emulator creates DSQL clusters, reports the endpoint `127.0.0.1`, serves a PostgreSQL endpoint, and accepts SDK tokens. It cannot yet run JPA | Each cluster gets a port from `EMULATOR_LISTENER_PORT_RANGE`, not reported by the API. The endpoint is SQLite behind PostgreSQL's simple query protocol only: JDBC parameters other than strings fail, as do `::` casts, `timestamp with time zone`, catalog views and decimal scale. Reported to AWS as aws/aws-emulator#698 and #699. Local tests use PostgreSQL 16 instead |
 | 5 | | |
 | 6 | | |
 | 7 | | |

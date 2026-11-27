@@ -49,6 +49,11 @@ public class AbstractAwsEmulatorConnectJunit {
 	public static final int DEFAULT_PORT = 9297;
 
 	/**
+	 * Default number of ports for resource endpoints, such as a DSQL cluster.
+	 */
+	public static final int DEFAULT_LISTENER_PORT_COUNT = 10;
+
+	/**
 	 * Default seconds to wait for the emulator to be ready.
 	 */
 	public static final int DEFAULT_START_TIMEOUT = 120;
@@ -139,6 +144,26 @@ public class AbstractAwsEmulatorConnectJunit {
 		private int startTimeout = DEFAULT_START_TIMEOUT;
 
 		/**
+		 * Number of ports for resource endpoints.
+		 */
+		private int listenerPortCount = DEFAULT_LISTENER_PORT_COUNT;
+
+		/**
+		 * <p>
+		 * Specifies the number of ports for resource endpoints, such as a DSQL
+		 * cluster. They follow the emulator's port.
+		 * <p>
+		 * Each resource with an endpoint takes one port, in the order created.
+		 * 
+		 * @param listenerPortCount Number of ports.
+		 * @return <code>this</code>.
+		 */
+		public Configuration listenerPortCount(int listenerPortCount) {
+			this.listenerPortCount = listenerPortCount;
+			return this;
+		}
+
+		/**
 		 * Specifies the port.
 		 *
 		 * @param port Port.
@@ -199,6 +224,24 @@ public class AbstractAwsEmulatorConnectJunit {
 	 */
 	public int getPort() {
 		return this.configuration.port;
+	}
+
+	/**
+	 * Obtains the first port for resource endpoints, such as a DSQL cluster.
+	 * 
+	 * @return First port for resource endpoints.
+	 */
+	public int getFirstListenerPort() {
+		return this.configuration.port + 1;
+	}
+
+	/**
+	 * Obtains the last port for resource endpoints.
+	 * 
+	 * @return Last port for resource endpoints.
+	 */
+	public int getLastListenerPort() {
+		return this.configuration.port + this.configuration.listenerPortCount;
 	}
 
 	/**

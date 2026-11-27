@@ -1,0 +1,156 @@
+package net.officefloor.cloud.database;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
+import jakarta.persistence.EntityManager;
+import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
+import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
+import net.officefloor.cloud.database.test.LocalDatabaseExtension;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.compile.test.managedobject.ManagedObjectLoaderUtil;
+import net.officefloor.compile.test.managedobject.ManagedObjectTypeBuilder;
+import net.officefloor.compile.test.officefloor.CompileOfficeFloor;
+import net.officefloor.frame.api.manage.OfficeFloor;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.jpa.JpaManagedObjectSource;
+import net.officefloor.jpa.JpaManagedObjectSource.DependencyType;
+import net.officefloor.jpa.hibernate.HibernateJpaManagedObjectSource;
+import net.officefloor.plugin.section.clazz.Parameter;
+
+/**
+ * Tests JPA through {@link DatabaseDataSourceManagedObjectSource}, against the
+ * local database.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class DatabaseJpaTest {
+
+	@RegisterExtension
+	@Order(1)
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+
+	@RegisterExtension
+	@Order(2)
+	static final LocalDatabaseExtension database = new LocalDatabaseExtension(emulator);
+
+	private static final OffsetDateTime CREATED = OffsetDateTime.of(2026, 11, 27, 10, 30, 0, 0, ZoneOffset.UTC);
+
+	/**
+	 * Ensure correct specification.
+	 */
+	@Test
+	public void specification() {
+		ManagedObjectLoaderUtil.validateSpecification(DatabaseDataSourceManagedObjectSource.class,
+				DatabaseDataSourceManagedObjectSource.PROPERTY_ENDPOINT, "Cluster endpoint");
+	}
+
+	/**
+	 * Ensure correct meta-data.
+	 */
+	@Test
+	public void metaData() {
+		ManagedObjectTypeBuilder type = ManagedObjectLoaderUtil.createManagedObjectTypeBuilder();
+		type.setObjectClass(javax.sql.DataSource.class);
+		ManagedObjectLoaderUtil.validateManagedObjectType(type, DatabaseDataSourceManagedObjectSource.class,
+				DatabaseDataSourceManagedObjectSource.PROPERTY_ENDPOINT, "test.dsql.us-east-1.on.aws",
+				DatabaseDataSourceManagedObjectSource.PROPERTY_REGION, "us-east-1");
+	}
+
+	/**
+	 * Ensure an entity is saved through JPA, then found again.
+	 */
+	@UsesAwsEmulatorTest
+	public void saveAndFind() throws Throwable {
+
+		// Save through JPA
+		try (OfficeFloor officeFloor = compile()) {
+			CompileOfficeFloor.invokeProcess(officeFloor, "SECTION.save", "first note");
+		}
+		UUID id = NoteSection.savedId;
+		assertNotNull(id, "Should save note");
+
+		// Check directly in the database
+		try (Connection connection = database.getConnection()) {
+			ResultSet rs = connection.createStatement()
+					.executeQuery("SELECT text, count, done, amount FROM note WHERE id = '" + id + "'");
+			assertTrue(rs.next(), "Should store note");
+			assertEquals("first note", rs.getString("text"));
+			assertEquals(3, rs.getInt("count"));
+			assertTrue(rs.getBoolean("done"));
+			assertEquals(new BigDecimal("1.50"), rs.getBigDecimal("amount"), "Should keep decimal scale");
+		}
+
+		// Find through JPA (schema is kept, as only created on start up)
+		NoteSection.found = null;
+		try (OfficeFloor officeFloor = compile(false)) {
+			CompileOfficeFloor.invokeProcess(officeFloor, "SECTION.find", id);
+		}
+		Note found = NoteSection.found;
+		assertNotNull(found, "Should find note");
+		assertEquals("first note", found.getText());
+		assertEquals(3, found.getCount());
+		assertTrue(found.isDone());
+		assertEquals(new BigDecimal("1.50"), found.getAmount());
+		assertTrue(CREATED.isEqual(found.getCreated()), "Incorrect created: " + found.getCreated());
+	}
+
+	private static OfficeFloor compile() throws Exception {
+		return compile(true);
+	}
+
+	private static OfficeFloor compile(boolean isCreateSchema) throws Exception {
+		CompileOfficeFloor compile = new CompileOfficeFloor();
+		compile.office((context) -> {
+
+			// Data source to DSQL (locally, PostgreSQL)
+			OfficeManagedObjectSource dataSource = context.getOfficeArchitect().addOfficeManagedObjectSource(
+					"DATA_SOURCE", DatabaseDataSourceManagedObjectSource.class.getName());
+			database.configure(dataSource);
+			dataSource.addOfficeManagedObject("DATA_SOURCE", ManagedObjectScope.THREAD);
+
+			// JPA, using the data source
+			OfficeManagedObjectSource jpa = context.getOfficeArchitect().addOfficeManagedObjectSource("JPA",
+					HibernateJpaManagedObjectSource.class.getName());
+			jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "test");
+			jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
+			if (!isCreateSchema) {
+				jpa.addProperty("jakarta.persistence.schema-generation.database.action", "none");
+			}
+			jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);
+
+			context.addSection("SECTION", NoteSection.class);
+		});
+		return compile.compileAndOpenOfficeFloor();
+	}
+
+	public static class NoteSection {
+
+		static volatile UUID savedId;
+
+		private static volatile Note found;
+
+		public void save(@Parameter String text, EntityManager entityManager) {
+			Note note = new Note(text, 3, true, new BigDecimal("1.50"), CREATED);
+			entityManager.persist(note);
+			savedId = note.getId();
+		}
+
+		public void find(@Parameter UUID id, EntityManager entityManager) {
+			found = entityManager.find(Note.class, id);
+		}
+	}
+
+}

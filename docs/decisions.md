@@ -19,7 +19,7 @@ Record every decision here as it is made, then update the other documents it aff
 | Local testing | Against AWS Emulator, released by AWS on 11 November 2026 under CC0. No AWS account needed while building |
 | Configuration | Systems Manager Parameter Store, standard parameters |
 | Secrets | Parameter Store secure strings, encrypted with an AWS managed key. Not Secrets Manager |
-| Database | Aurora DSQL, through JDBC |
+| Database | Aurora DSQL, through JDBC and JPA (Hibernate, through OfficeFloor's `HibernateJpaManagedObjectSource`) |
 | Sign in | Cognito, Essentials tier, through OpenID Connect. Never the Plus tier |
 | File storage | S3 |
 | Email | SES |
@@ -36,6 +36,10 @@ Record every decision here as it is made, then update the other documents it aff
 | Sign in module | `officecloud_login`, its own module. Cognito sign in, and the user's security permissions injected into OfficeFloor functions. Simpler than Spring Security |
 | Where emulator tests live | In the module they test, starting with Cognito in `officecloud_login`. Not a separate `spike` directory |
 | Secrets module | `officecloud_secrets`, its own module. Application code gets a `Secrets` managed object from `SecretsManagedObjectSource`, and reads each value as a `Secret` that never prints its value. Values come from Parameter Store secure strings. `SecretsExtension` loads secrets into AWS Emulator for tests |
+| Database module | `officecloud_database`. `DatabaseDataSourceManagedObjectSource` provides a pooled `DataSource` that signs each connection in with a DSQL IAM token made by the AWS SDK. No database password exists. JPA takes the `DataSource` with `persistence.dependency=datasource` |
+| One database connection path | The same code in every environment: the AWS SDK makes the token, JDBC connects to the configured endpoint and port. Only configuration differs |
+| Local database, for now | PostgreSQL 16 in Docker, started by `LocalDatabaseExtension`, reachable from this machine only and accepting any token. AWS Emulator's DSQL cannot yet run JPA's SQL (aws/aws-emulator#698, #699). `EmulatorDsqlJpaTest` fails once it can, which is the signal to switch the local endpoint to the emulator |
+| Emulator resource endpoints | `officecloud_awsemulator` sets `EMULATOR_LISTENER_PORT_RANGE` and publishes the range on 127.0.0.1, 10 ports after the emulator's port by default. Resources such as DSQL clusters take ports from it in creation order |
 | Module per capability | Secrets, database (through JPA) and sign in each get their own module, built in that order. Sign in reads its Cognito details through secrets |
 | Emulator test support | `officecloud_awsemulator`, its own module. Builds the AWS Emulator Docker image with OfficeFloor's `officedocker_test`, and provides JUnit 5 extensions: `AwsEmulatorExtension` starts it in Docker, `AwsEmulatorConnectExtension` connects to one already running. Tests marked `@UsesAwsEmulatorTest` are skipped when `OFFICECLOUD_EMULATOR_AVAILABLE` is `false` |
 
@@ -45,7 +49,7 @@ Each has a suggested default so work can continue.
 
 1. **Maven namespace.** `net.officefloor.cloud`, or `net.officefloor` with `officecloud_` artifact names? Suggested default: `net.officefloor.cloud`. The build uses it for now, at version `1.0.0-SNAPSHOT`.
 2. **Module granularity.** Decided for secrets, database and sign in: one module each. Still open for configuration, file storage and email. Suggested default: one module each, to match. Maven Central file count limits favour fewer modules, so test support stays inside each module rather than in separate `_test` modules.
-3. **Is DSQL emulated?** If not, local runs use plain PostgreSQL, and a check must keep SQL inside DSQL's supported subset. Answered by milestone 1.
+3. **Is DSQL emulated?** Answered: partly. Clusters, endpoints and SDK tokens work. The SQL engine does not yet run JPA. See milestone 1, question 4. Still open: a check that keeps SQL inside DSQL's supported subset, since local PostgreSQL accepts more than DSQL. Suggested default: run `DatabaseJpaTest` against a real DSQL cluster in the scheduled AWS runs.
 4. **Database migrations.** Does Flyway, through OfficeFloor's `officeflyway`, work within DSQL's limits on schema changes?
 5. **Cognito sign in screens.** Cognito's hosted pages, or TanStack components? If components, here or in a separate front end package? Suggested default: hosted pages first.
 6. **Free allowances across accounts.** Are Lambda and DSQL allowances per account, or shared across an AWS Organization? Cognito's is shared. Check AWS's own pages.
@@ -61,3 +65,4 @@ Each has a suggested default so work can continue.
 16. **Front end hosting.** S3 with CloudFront for the TanStack front end belongs to which project? Suggested default: OfficeCloud provides a storage and hosting contribution, so the template is complete.
 17. **Secret names in Parameter Store.** Suggested default: `<path><name>`, with the path set by the `path` property and defaulting to `/officecloud/`. Each application should set its own path, so least access can grant read on that path only.
 18. **Secret caching.** Suggested default: each secret is read once and held for the life of the application. A rotated secret is picked up on restart. Fewest calls, and fastest after the first read.
+19. **Hibernate on real DSQL.** Hibernate's standard PostgreSQL dialect is used. Not yet tried against a real DSQL cluster, which lacks some PostgreSQL features. Suggested default: UUID identifiers, no sequences, and schema created by migrations rather than Hibernate. Check in the first real AWS run.

@@ -65,6 +65,11 @@
 			</dependency>
 			<dependency>
 				<groupId>net.officefloor.cloud</groupId>
+				<artifactId>officecloud_database</artifactId>
+				<version>${revision}</version>
+			</dependency>
+			<dependency>
+				<groupId>net.officefloor.cloud</groupId>
 				<artifactId>officecloud_login</artifactId>
 				<version>${revision}</version>
 			</dependency>

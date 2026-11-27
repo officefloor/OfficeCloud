@@ -23,6 +23,7 @@
 	<modules>
 		<module>officecloud_awsemulator</module>
 		<module>officecloud_secrets</module>
+		<module>officecloud_database</module>
 		<module>officecloud_login</module>
 	</modules>
 	<properties>

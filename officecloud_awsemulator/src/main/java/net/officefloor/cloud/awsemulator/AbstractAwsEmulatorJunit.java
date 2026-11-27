@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 
 import com.github.dockerjava.api.model.Bind;
@@ -86,11 +87,14 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 	 * If a container for the port is already running, it is used.
 	 *
 	 * @param port              Port for the emulator.
+	 * @param listenerPortCount Number of ports, following the emulator's port,
+	 *                          for resource endpoints such as a DSQL cluster.
 	 * @param dockerNetworkName Docker network name.
 	 * @return {@link DockerContainerInstance} for the running emulator.
 	 * @throws Exception If fails to start.
 	 */
-	public static DockerContainerInstance startAwsEmulator(int port, String dockerNetworkName) throws Exception {
+	public static DockerContainerInstance startAwsEmulator(int port, int listenerPortCount, String dockerNetworkName)
+			throws Exception {
 
 		// Ensure the image is available
 		ensureImageAvailable();
@@ -111,16 +115,26 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 		// Start the container
 		final String containerName = IMAGE_NAME + "-" + port;
 		final String containerDirectory = CONTAINER_HOME + "/.aws/emulator/" + port;
+		// Publish the emulator port and resource endpoint ports, on loopback only
+		List<PortBinding> bindings = new ArrayList<>();
+		List<ExposedPort> exposed = new ArrayList<>();
+		for (int publish = port; publish <= (port + listenerPortCount); publish++) {
+			bindings.add(new PortBinding(Binding.bindIpAndPort("127.0.0.1", publish), ExposedPort.tcp(publish)));
+			exposed.add(ExposedPort.tcp(publish));
+		}
+		List<String> env = new ArrayList<>(List.of("EMULATOR_TELEMETRY=off"));
+		if (listenerPortCount > 0) {
+			env.add("EMULATOR_LISTENER_PORT_RANGE=" + (port + 1) + "-" + (port + listenerPortCount));
+		}
+
 		return OfficeFloorDockerUtil.ensureContainerAvailable(containerName, IMAGE_NAME, TAG_NAME,
 				(docker, imageName) -> {
-					HostConfig hostConfig = HostConfig.newHostConfig()
-							.withPortBindings(
-									new PortBinding(Binding.bindIpAndPort("127.0.0.1", port), ExposedPort.tcp(port)))
+					HostConfig hostConfig = HostConfig.newHostConfig().withPortBindings(bindings)
 							.withBinds(new Bind(hostDirectory.toString(), new Volume(containerDirectory)))
 							.withCapDrop(Capability.ALL).withSecurityOpts(List.of("no-new-privileges"))
 							.withReadonlyRootfs(true).withNetworkMode(dockerNetworkName);
 					var create = docker.createContainerCmd(imageName).withName(containerName)
-							.withExposedPorts(ExposedPort.tcp(port)).withEnv("EMULATOR_TELEMETRY=off")
+							.withExposedPorts(exposed).withEnv(env)
 							.withCmd("-p", String.valueOf(port)).withHostConfig(hostConfig);
 					if (containerUser != null) {
 						create.withUser(containerUser);
@@ -158,7 +172,8 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 	@Override
 	protected void extendStart() throws Exception {
 		this.network = OfficeFloorDockerUtil.ensureNetworkAvailable(NETWORK_NAME);
-		this.emulator = startAwsEmulator(this.getPort(), NETWORK_NAME);
+		this.emulator = startAwsEmulator(this.getPort(),
+				this.getLastListenerPort() - this.getPort(), NETWORK_NAME);
 	}
 
 	@Override
