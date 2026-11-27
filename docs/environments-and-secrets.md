@@ -1,0 +1,66 @@
+# Environments and secrets
+
+## Three environments
+
+Every application has three environments. The same build moves from one to the next. Only configuration changes.
+
+| | Local | UAT | Production |
+| --- | --- | --- | --- |
+| Purpose | Build and try | Test with real services before launch | Live |
+| Where | Developer's laptop | An AWS account | A separate AWS account |
+| Cloud services | AWS Emulator | Real AWS | Real AWS |
+| Vendor services | Emulators | Test accounts and sandboxes | Live accounts |
+| Data | Sample data, recreated on each start | Test data | Real data |
+| Keys | Generated locally | Test keys | Live keys |
+
+**Moving between environments.**
+
+1. Local to UAT: the developer chooses to try it for real. Source is pushed to their AWS account first.
+2. UAT to production: the developer signs off UAT. Live keys are supplied, and the same build is deployed.
+
+## AWS accounts
+
+AWS best practice is a separate account per environment. The account is AWS's strongest isolation boundary.
+A mistake, leaked key or runaway cost in UAT cannot touch production.
+
+OfficeBuilder creates an AWS Organization with three accounts:
+
+| Account | Holds |
+| --- | --- |
+| Management | Billing only. No workloads, as AWS advises |
+| Production | The live application, its data and its source code |
+| UAT | The test environment, using vendor test accounts |
+
+Accounts created inside an organisation need no extra sign up or card. One bill.
+OfficeCloud does not create accounts. It deploys into whichever account it is given.
+
+## Where secrets live
+
+* The developer's secrets stay on their own machine, in a single file in their home directory, readable only by them. This is the same approach as the AWS command line's credentials file.
+* Secrets never go into code, repositories, templates or logs.
+* A deployed application still needs some secrets at run time, such as a live payment key.
+* At deployment, only those are copied from the local file into Parameter Store secure strings in that environment's account.
+* The running application reads them through OfficeCloud's secrets interface.
+* Permission to deploy does not include permission to read the application's secrets.
+
+**The secrets interface must:**
+
+* Never return secrets to logs, error messages or `toString` output.
+* Hold a secret in a dedicated type that does not print its value.
+* Keep secrets out of reach of anyone with read only access.
+
+**Points to check.**
+
+* A container reading the file from the home directory must not loosen its permissions.
+* Windows file permissions differ from macOS and Linux. Restricting the file to one user must be tested there.
+* If the machine is lost, the file is lost. Vendor keys can be issued again and the old ones revoked.
+
+## Credentials for AWS
+
+* OfficeCloud uses the standard AWS credential chain. It never stores credentials.
+* Locally, it uses the emulator's generated keys, under `~/.aws/emulator/<port>/`.
+* In CI, real AWS runs use GitHub's OIDC sign in to AWS for short lived credentials. Never stored keys.
+
+## Team working
+
+No shared secrets. Each person signs in individually, to AWS and to any vendor, with their own identity.

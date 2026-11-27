@@ -13,7 +13,18 @@ Documentation and tutorials will be at [cloud.officefloor.net](https://cloud.off
 
 ## Status
 
-Early design. Nothing is released yet. See the [design](docs/design.md).
+Early design. Nothing is released yet.
+
+## Documents
+
+* [Design](docs/design.md)
+* [Decisions and open questions](docs/decisions.md)
+* [Milestone 1: emulator spike](docs/milestone-1-emulator-spike.md)
+* [AWS Emulator](docs/aws-emulator.md)
+* [AWS services](docs/aws-services.md)
+* [Environments and secrets](docs/environments-and-secrets.md)
+* [Module contract](docs/module-contract.md)
+* [Build and release](docs/build-and-release.md)
 
 ## Licence
 

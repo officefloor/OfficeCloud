@@ -21,6 +21,18 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | Java | 17 or later, matching OfficeFloor |
 | First cloud | AWS. Azure possibly later |
 
+## Related documents
+
+| Document | What it holds |
+| --- | --- |
+| [Decisions](decisions.md) | Every decision, and the open questions |
+| [Milestone 1: emulator spike](milestone-1-emulator-spike.md) | The next piece of work |
+| [AWS Emulator](aws-emulator.md) | Emulator facts, limits and Java set up |
+| [AWS services](aws-services.md) | Services, free allowances and design rules |
+| [Environments and secrets](environments-and-secrets.md) | Local, UAT, production, accounts and secrets |
+| [Module contract](module-contract.md) | What every module must provide |
+| [Build and release](build-and-release.md) | Build conventions, CI, Maven Central and the website |
+
 ## Goals
 
 1. **One interface per capability.** Application code asks for "the current user" or "a file store". It never calls an AWS SDK directly.
@@ -264,18 +276,7 @@ Configuration and secrets come next, because every other capability reads its se
 
 ## Open questions
 
-1. **Maven namespace.** `net.officefloor.cloud`, or `net.officefloor` with `officecloud_` artifact names?
-2. **Module granularity.** One AWS module, or one per capability? Suggested default above: one.
-3. **Is DSQL emulated?** If not, local runs use PostgreSQL, and a check must keep SQL inside DSQL's supported subset.
-4. **Database migrations.** Does Flyway work with DSQL's limits on schema changes?
-5. **Cognito sign in screens.** Use Cognito's hosted pages, or provide TanStack components? If components, do they live here or in a separate front end package?
-6. **Free allowances across accounts.** Are Lambda and DSQL allowances counted per account, or shared across an AWS Organization? Cognito's is shared.
-7. **Lambda cold start.** Is SnapStart enough for OfficeFloor on Java?
-8. **Emulator version.** Pin a tested version, and move up deliberately. It releases several times a day.
-9. **Lambda front door.** A function URL is free and simple. API Gateway adds features but has its own allowance. Suggested default: function URL.
-10. **Lambda event format.** Write the event types needed directly, or depend on `aws-lambda-java-events`? Suggested default: write the few needed, to keep the jar small.
-11. **Template format.** JSON or YAML? Suggested default: YAML, as it is easier for people to read.
-12. **Is DSQL in CloudFormation** with every setting needed? Check `AWS::DSQL::Cluster`.
+Open questions and every decision made so far are kept in [decisions](decisions.md).
 
 ## Sources
 

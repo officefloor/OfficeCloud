@@ -1,0 +1,71 @@
+# Build and release
+
+## Build conventions
+
+Follow OfficeFloor's conventions, so the projects feel like one family.
+
+| | |
+| --- | --- |
+| JDK | 17. Temurin in CI. Code must compile and run on JDK 17 |
+| Maven | 3.9.x. No wrapper committed in OfficeFloor |
+| Indentation | Tabs, as in OfficeFloor |
+| OfficeFloor dependency | 4.0.2 from Maven Central, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
+| Branch | `main` |
+| Tests | Every feature has tests. Features are shown by runnable tutorial projects, tested in the build |
+
+OfficeFloor's own build is a good reference: `~/OfficeFloor/bom/pom.xml` drives its reactor, and `~/OfficeFloor/CONTRIBUTING.md` describes it.
+OfficeFloor skips some integration tests unless environment variables such as `OFFICEFLOOR_DOCKER_AVAILABLE` or `OFFICEFLOOR_AWS_AVAILABLE` are set. OfficeCloud should do the same, for example `OFFICECLOUD_EMULATOR_AVAILABLE` and `OFFICECLOUD_AWS_AVAILABLE`.
+
+## Continuous integration
+
+GitHub Actions, modelled on OfficeFloor's `.github/workflows/`:
+
+| Workflow | Does |
+| --- | --- |
+| `ci.yml` | Build and test on push and pull request. JDK 17 on Linux, Windows and macOS. Emulator tests on Linux, where it runs natively |
+| `aws.yml` | Scheduled. Deploys a test stack to a real AWS test account using GitHub's OIDC sign in, runs the conformance tests, then deletes the stack |
+| `release.yml` | Manual. Signs and deploys to Maven Central |
+| `site.yml` | Builds the Maven site and publishes it to GitHub Pages |
+
+OfficeFloor's release uses `actions/setup-java` with `server-id: central`, the secrets `SONATYPE_USERNAME`, `SONATYPE_PASSWORD`, `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`, and runs `mvn clean deploy`.
+
+## Maven Central limits
+
+Facts from Sonatype, checked 26 November 2026.
+
+* **Limits apply per organisation**, across all its namespaces. OfficeFloor, OfficeCloud and OfficePayment share one allowance if published under one organisation.
+* **Three monthly measures:** release count, file count and release size.
+* **No numbers are published.** They show in Sonatype's Usage Center. Limits are set where the top 10 percent of publishers begin. In the 90 days before publication, that was about 7 releases, 1,167 files and 78 MB a month.
+* **File count includes** signatures, checksums, source jars and javadoc jars.
+* **What counts as one release is not defined.** It may be each module or each upload.
+* **Going over** starts a 30 day grace period. After that, releases over the limit are refused. Published artifacts are never removed.
+* **Higher limits can be requested** from Sonatype support.
+
+So:
+
+* Keep modules few. File count is likely the first limit reached.
+* Release only when something changed, on OfficeCloud's own cycle.
+* Tutorials are not released to Maven Central.
+* Keep modules general purpose and useful to any OfficeFloor developer.
+
+Sources: [Maven Central publishing limits](https://central.sonatype.org/publish/maven-central-publishing-limits/), [Publisher tiers, 8 September 2026](https://central.sonatype.org/news/20260908_publisher_tiers_commercial_use/), [Reducing publishing usage](https://central.sonatype.org/publish/reducing-publishing-usage/).
+
+## Website: cloud.officefloor.net
+
+Built and published the same way as officefloor.net:
+
+* **Built with Maven site**, using the Fluido skin as OfficeFloor does. See `~/OfficeFloor/src/site/site.xml`.
+* **Published to GitHub Pages** by `site.yml`. OfficeFloor publishes with `peaceiris/actions-gh-pages@v4` to `officefloor/officefloor.github.io`. For OfficeCloud, suggested default: publish to this repository's `gh-pages` branch with a `CNAME` file of `cloud.officefloor.net`.
+* **DNS:** officefloor.net is served by GitHub Pages. A `cloud` CNAME record pointing to `officefloor.github.io` is needed. It does not exist yet.
+* **Tutorials** come from the runnable projects in `tutorials`, so the site never shows broken code.
+
+First tutorials:
+
+1. Getting started: an OfficeFloor application running locally against AWS Emulator.
+2. Configuration and secrets.
+3. Storing data in Aurora DSQL.
+4. Signing users in with Cognito.
+5. Storing files in S3.
+6. Sending email with SES.
+7. Running the same application on Lambda.
+8. Deploying with CloudFormation, from configuration.

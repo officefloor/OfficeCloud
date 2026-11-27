@@ -1,0 +1,78 @@
+# OfficeCloud
+
+Cloud services for OfficeFloor applications: configuration, secrets, database, sign in, file storage and email.
+Each module also produces its own CloudFormation from its configuration, so an application's deployment is assembled from the modules it uses.
+
+Public repository: https://github.com/officefloor/OfficeCloud. Licence: Apache 2.0.
+
+## Read first
+
+| Document | What it holds |
+| --- | --- |
+| [docs/design.md](docs/design.md) | The design: purpose, capabilities, deployment, modules, testing, milestones |
+| [docs/decisions.md](docs/decisions.md) | Every decision made so far, and the open questions with suggested defaults |
+| [docs/milestone-1-emulator-spike.md](docs/milestone-1-emulator-spike.md) | The next piece of work, step by step |
+| [docs/aws-emulator.md](docs/aws-emulator.md) | AWS Emulator facts, limits and how Java must be set up for it |
+| [docs/aws-services.md](docs/aws-services.md) | The AWS services used, their free allowances and design rules |
+| [docs/environments-and-secrets.md](docs/environments-and-secrets.md) | Local, UAT and production, AWS accounts, and where secrets live |
+| [docs/module-contract.md](docs/module-contract.md) | What every OfficeCloud module must provide |
+| [docs/build-and-release.md](docs/build-and-release.md) | Build conventions, CI, Maven Central limits and the website |
+
+## Where this fits
+
+OfficeCloud is the first of three projects built on OfficeFloor, in this order:
+
+1. **OfficeCloud.** This repository. The current focus.
+2. **OfficePayment.** Stripe, then PayPal, then Square. Builds on OfficeCloud for configuration and secrets.
+3. **OfficeBuilder.** A builder that runs in Docker on a person's laptop. It uses an AI coding model to generate OfficeFloor applications on OfficeCloud and OfficePayment, tests them locally against AWS Emulator, and deploys them into the person's own AWS account.
+
+OfficeCloud must stay general purpose. Any OfficeFloor developer can use it on its own. It must not depend on OfficePayment or OfficeBuilder.
+
+The people OfficeBuilder serves are often non technical, and the promise is that nothing costs money while an application is small.
+So every default in OfficeCloud must fit inside AWS Always Free allowances, and nothing may surprise a user with a bill.
+
+## OfficeFloor
+
+* Source: `~/OfficeFloor` locally, and https://github.com/officefloor/OfficeFloor.
+* Released version: 4.0.2 on Maven Central, group `net.officefloor`.
+* Java 17 is the lowest supported version. Code must compile and run on JDK 17.
+* Maven 3.9.x. Source is tab indented. Match the surrounding style.
+* Good examples of managed object sources to follow:
+    * `~/OfficeFloor/persistence/officejdbc/src/main/java/net/officefloor/jdbc/`
+    * `~/OfficeFloor/persistence/officenosql_dynamodb/src/main/java/net/officefloor/nosql/dynamodb/`
+* Tutorials, including cloud ones: `~/OfficeFloor/tutorials/cloud/`.
+
+## Rules
+
+* **No Spring** in OfficeCloud. OfficeFloor alone, for fast start on Lambda.
+* **AWS SDK for Java 2.x only.** Never 1.x, even though older OfficeFloor modules use it.
+* **Do not use `officeserver_sam`.** OfficeCloud has its own Lambda HTTP server.
+* **No SAM, CDK or AWS command line** at deployment. Plain CloudFormation, deployed from Java through change sets.
+* **Never AWS Secrets Manager** by default. It charges per secret. Use Parameter Store secure strings.
+* **Never Cognito Plus.** It has no free allowance. Set the Essentials tier explicitly.
+* **Secrets never appear** in logs, error messages, `toString` output, code, templates or repositories.
+* **Least access.** Each module declares only the IAM permissions it uses.
+* **Every capability runs locally** against AWS Emulator, with no internet and no AWS account.
+* **All dependencies must be Apache 2.0 compatible.**
+* **No telemetry.** Turn the emulator's telemetry off.
+
+## Writing style for documents and replies
+
+* Short sentences.
+* No dashes of any kind in prose, including em dashes and hyphens used as separators. Use commas, colons, full stops or a new sentence. Compound words are written as separate words, such as "non technical" and "self signed".
+* Plain words over jargon.
+* Code identifiers and file names keep their real spelling.
+
+## Recording decisions
+
+When a decision is made in a session, record it before moving on:
+
+1. Add it to the Decided table in [docs/decisions.md](docs/decisions.md).
+2. Remove or update the matching open question.
+3. Update every other document the decision affects, including [docs/design.md](docs/design.md).
+
+Suggestions that have not been agreed go in as suggested defaults, never as decisions.
+
+## Status
+
+Design only. No code yet. The next step is [milestone 1, the emulator spike](docs/milestone-1-emulator-spike.md).
