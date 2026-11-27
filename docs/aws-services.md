@@ -20,6 +20,7 @@ All figures here must be checked against current AWS terms before release. They 
 | Secrets | Parameter Store secure strings, AWS managed key | Believed free | Secrets Manager charges per secret per month. Avoid |
 | Database | Aurora DSQL | 100,000 DPUs and 1 GB storage a month, on both plans | $8 per million DPUs and $0.33 per GB month in US East above that. No DPU charge when idle |
 | Sign in | Cognito, Lite or Essentials | 10,000 monthly active users a month | Per account or organisation, not per user pool. Plus tier has no allowance |
+| Sign in sessions | DynamoDB, provisioned capacity, Standard table class | 25 GB, 25 read and 25 write capacity units a month | On demand tables get no free requests. Use provisioned capacity, 5 and 5 by default, with no auto scaling |
 | File storage | S3 | Check current allowance | Block public access by default |
 | Email | SES | Check current allowance | Starts in a sandbox that only sends to verified addresses |
 | Running code | Lambda | Standing monthly allowance of requests and compute | Java cold starts need testing, with SnapStart |

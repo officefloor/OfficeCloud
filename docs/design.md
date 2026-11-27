@@ -190,7 +190,7 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 
 **Sign in from a front end.**
 
-`CognitoHttpSecurity.addLoginEndpoints` adds these under a base path chosen by the application:
+`CognitoHttpSecurity.addLoginEndpoints` adds these under a base path chosen by the application. As built today:
 
 | Endpoint | Request | Response |
 | --- | --- | --- |
@@ -199,7 +199,16 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 | `POST <base>/logout` | Bearer token | `204`. Signs out of every session and clears the cookie |
 | `GET <base>/me` | Bearer token | `200` JSON `{"subject", "username", "groups"}`, or `401` |
 
-The front end knows it is signed in when it holds an access token that has not expired, and confirms it with `GET <base>/me`. On `401` it calls refresh. If refresh fails, it shows the sign in screen. After sign out, an access token already issued stays valid until it expires, so the front end must discard it. On a page reload the in memory access token is lost, so the front end first calls refresh, which works from the cookie. The front end and the API share one origin. See open questions 5 and 16 in [decisions](decisions.md).
+**Planned: sessions held on the server.**
+The app client secret stays on the server, and so will every token.
+On sign in the server stores the tokens in a session in DynamoDB and sets one `HttpOnly` cookie holding only the session id.
+The browser never sees a token, so `login` returns only the user, `refresh` is no longer called by the front end, and requests carry the cookie instead of a bearer token.
+The front end knows it is signed in when `GET <base>/me` returns `200`.
+In TanStack, a Query `me` query feeds a Router `beforeLoad` guard. No sign in library is needed.
+The server refreshes expired access tokens itself, with the client secret.
+Sign out deletes the session, so it takes effect at once.
+The front end and the API share one origin.
+See open questions 5, 16, 22 and 24 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
 
