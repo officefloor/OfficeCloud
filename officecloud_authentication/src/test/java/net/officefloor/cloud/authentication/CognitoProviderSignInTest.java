@@ -319,11 +319,11 @@ public class CognitoProviderSignInTest {
 	}
 
 	private static void assertContinue(MockHttpResponse response, String path, boolean isSignedIn) {
-		assertEquals(HttpStatus.OK, response.getStatus());
+		String html = response.getEntity(StandardCharsets.UTF_8);
+		assertEquals(HttpStatus.OK, response.getStatus(), html);
 		assertEquals("no-store", response.getHeader("Cache-Control").getValue());
 		assertEquals("no-referrer", response.getHeader("Referrer-Policy").getValue(), "Code must not leak");
 		String expected = isSignedIn ? path : path + (path.contains("?") ? "&" : "?") + "signin=failed";
-		String html = response.getEntity(StandardCharsets.UTF_8);
 		assertTrue(html.contains("content=\"0;url=" + expected.replace("&", "&amp;") + "\""),
 				"Should continue to " + expected + ": " + html);
 

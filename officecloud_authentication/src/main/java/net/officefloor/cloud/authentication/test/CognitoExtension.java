@@ -22,6 +22,7 @@ import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.authentication.CognitoConnect;
 import net.officefloor.cloud.authentication.CognitoUserPoolSettings;
 import net.officefloor.cloud.authentication.SessionCipher;
+import net.officefloor.cloud.authentication.captcha.AltchaCaptcha;
 import net.officefloor.cloud.authentication.provider.AppleSignIn;
 import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.secrets.Secret;
@@ -357,6 +358,9 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 
 		// Key to encrypt the session tokens
 		this.secrets.putSecret(SessionCipher.DEFAULT_KEY_SECRET, SessionCipher.generateKey());
+
+		// Key for the CAPTCHA on self sign up
+		this.secrets.putSecret(AltchaCaptcha.DEFAULT_KEY_SECRET, AltchaCaptcha.generateKey());
 
 		// Create the users
 		for (User user : this.users) {

@@ -99,6 +99,18 @@ public class CognitoLoginManagedObjectSource
 	 */
 	public static final String PROPERTY_SIGN_UP = "sign.up";
 
+	/**
+	 * Property for the role, a Cognito group, needed to invite users.
+	 */
+	public static final String PROPERTY_ADMIN_ROLE = "admin.role";
+
+	/**
+	 * Default role needed to invite users.
+	 */
+	public static final String DEFAULT_ADMIN_ROLE = "admin";
+
+	private String adminRole;
+
 	private String mfaIssuer;
 
 	private boolean isSignUpEnabled;
@@ -140,6 +152,10 @@ public class CognitoLoginManagedObjectSource
 		this.issuer = mosContext.getProperty(PROPERTY_ISSUER, null);
 		this.mfaIssuer = mosContext.getProperty(PROPERTY_MFA_ISSUER, DEFAULT_MFA_ISSUER);
 		this.isSignUpEnabled = Boolean.parseBoolean(mosContext.getProperty(PROPERTY_SIGN_UP, "false"));
+		this.adminRole = mosContext.getProperty(PROPERTY_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
+		if (this.adminRole.isBlank()) {
+			throw new IllegalArgumentException(PROPERTY_ADMIN_ROLE + " must name a role");
+		}
 		if (this.issuer == null) {
 			this.issuer = CognitoLogin.getAwsIssuer(this.userPoolId);
 		}
@@ -172,6 +188,7 @@ public class CognitoLoginManagedObjectSource
 				this.issuer, this.providers, this.hostedLogin);
 		this.service.mfaIssuer = this.mfaIssuer;
 		this.service.isSignUpEnabled = this.isSignUpEnabled;
+		this.service.adminRole = this.adminRole;
 
 		// Close the client on stop
 		context.addService(new ManagedObjectService<None>() {

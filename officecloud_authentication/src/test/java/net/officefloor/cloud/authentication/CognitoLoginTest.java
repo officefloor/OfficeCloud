@@ -288,6 +288,7 @@ public class CognitoLoginTest {
 		assertEquals(HttpStatus.NOT_FOUND,
 				server.send(post("/auth/signup").header("Content-Type", "application/json").entity(body)).getStatus());
 		assertEquals(HttpStatus.NOT_FOUND, server.send(post("/auth/signup/confirm")).getStatus());
+		assertEquals(HttpStatus.NOT_FOUND, server.send(MockHttpServer.mockRequest("/auth/captcha")).getStatus());
 	}
 
 	@UsesAwsEmulatorTest
@@ -379,7 +380,8 @@ public class CognitoLoginTest {
 		session.put(CognitoSessions.LAST_USED_AT, encryption(sessionId).encrypt(String.valueOf(lastUsed)));
 		store.put(key, session, Instant.now().plusSeconds(3600));
 
-		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
+		MockHttpResponse me = get("/auth/me", sessionId);
+		assertEquals(HttpStatus.UNAUTHORIZED, me.getStatus(), me.getEntity(StandardCharsets.UTF_8));
 		assertTrue(store.get(key).isEmpty(), "Session should be removed");
 	}
 

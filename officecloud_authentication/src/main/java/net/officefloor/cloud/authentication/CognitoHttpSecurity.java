@@ -3,6 +3,7 @@ package net.officefloor.cloud.authentication;
 import java.util.function.Consumer;
 
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
+import net.officefloor.cloud.authentication.captcha.AltchaCaptchaManagedObjectSource;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.compile.properties.PropertyConfigurable;
 import net.officefloor.compile.spi.office.OfficeArchitect;
@@ -116,6 +117,13 @@ public class CognitoHttpSecurity {
 		office.link(sessions.getOfficeManagedObjectDependency(CognitoSessionsManagedObjectSource.Dependencies.LOGIN.name()),
 				login);
 
+		// CAPTCHA for self sign up, recording used solutions in the same store
+		OfficeManagedObject captcha = office
+				.addOfficeManagedObjectSource(name + "_CAPTCHA", AltchaCaptchaManagedObjectSource.class.getName())
+				.addOfficeManagedObject(name + "_CAPTCHA", ManagedObjectScope.THREAD);
+		office.link(captcha.getOfficeManagedObjectDependency(
+				AltchaCaptchaManagedObjectSource.Dependencies.STORE.name()), store);
+
 		// Security from the session cookie
 		return security.addHttpSecurity(name, CognitoSessionHttpSecuritySource.class.getName());
 	}
@@ -144,6 +152,10 @@ public class CognitoHttpSecurity {
 	 * <code>/signup/resend</code>, when users may sign themselves up</li>
 	 * <li><code>POST &lt;base&gt;/password/forgot</code>,
 	 * <code>/password/reset</code> and <code>/password/change</code></li>
+	 * <li><code>GET &lt;base&gt;/captcha</code>, the challenge to solve before
+	 * signing up</li>
+	 * <li><code>POST &lt;base&gt;/users</code>, for an administrator to invite a
+	 * user</li>
 	 * </ul>
 	 * Use with {@link #addCognitoSecurity}.
 	 *
@@ -162,7 +174,8 @@ public class CognitoHttpSecurity {
 				{ "POST", "/login/password", "loginPassword" }, { "POST", "/signup", "signUp" },
 				{ "POST", "/signup/confirm", "signUpConfirm" }, { "POST", "/signup/resend", "signUpResend" },
 				{ "POST", "/password/forgot", "passwordForgot" }, { "POST", "/password/reset", "passwordReset" },
-				{ "POST", "/password/change", "passwordChange" } };
+				{ "POST", "/password/change", "passwordChange" }, { "GET", "/captcha", "captcha" },
+				{ "POST", "/users", "inviteUser" } };
 		for (String[] route : routes) {
 			office.link(web.getHttpInput(false, route[0], base + route[1]).getInput(),
 					endpoints.getOfficeSectionInput(route[2]));

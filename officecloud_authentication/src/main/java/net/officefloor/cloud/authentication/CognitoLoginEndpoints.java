@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.cloud.authentication.captcha.Captcha;
 import net.officefloor.server.http.HttpRequest;
 import net.officefloor.server.http.HttpRequestCookie;
 import net.officefloor.server.http.HttpResponse;
@@ -17,6 +18,7 @@ import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
 import net.officefloor.web.HttpPathParameter;
 import net.officefloor.web.security.HttpAccess;
+import net.officefloor.web.security.HttpAccessControl;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -34,6 +36,11 @@ import tools.jackson.databind.ObjectMapper;
  * @author Daniel Sagenschneider
  */
 public class CognitoLoginEndpoints {
+
+	/**
+	 * Message when the CAPTCHA is not solved.
+	 */
+	public static final String CAPTCHA_FAILED = "Please complete the check that you are a person";
 
 	/**
 	 * Reads and writes JSON.
@@ -168,8 +175,9 @@ public class CognitoLoginEndpoints {
 
 	/**
 	 * <code>POST signup</code>: signs a new user up with
-	 * <code>{"username", "password", "email"}</code>. Cognito emails a code to
-	 * confirm the email. Answers <code>202</code> with
+	 * <code>{"username", "password", "email", "captcha"}</code>, where
+	 * <code>captcha</code> is the solution to the challenge from
+	 * <code>GET captcha</code>. Cognito emails a code to confirm the email. Answers <code>202</code> with
 	 * <code>{"codeSentTo"}</code>, the masked email. Only when sign up is turned
 	 * on, otherwise <code>404</code>.
 	 *
@@ -178,12 +186,19 @@ public class CognitoLoginEndpoints {
 	 * @param crossSiteCheck {@link CrossSiteCheck}.
 	 * @throws IOException If fails to write the response.
 	 */
-	public void signUp(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck)
-			throws IOException {
+	public void signUp(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck,
+			Captcha captcha) throws IOException {
 		if (!checkSignUp(connection, login, crossSiteCheck)) {
 			return;
 		}
 		JsonNode body = readJson(connection.getRequest());
+
+		// A person, not a script, must be signing up
+		if (!captcha.verify(body.path("captcha").asString(null))) {
+			sendError(connection, HttpStatus.BAD_REQUEST, CAPTCHA_FAILED);
+			return;
+		}
+
 		String username = body.path("username").asString(null);
 		String password = body.path("password").asString(null);
 		String email = body.path("email").asString(null);
@@ -341,6 +356,66 @@ public class CognitoLoginEndpoints {
 			return;
 		}
 		sendNoContent(connection);
+	}
+
+	/**
+	 * <code>GET captcha</code>: the challenge to solve before signing up, as
+	 * ALTCHA's challenge JSON. Only when sign up is turned on, otherwise
+	 * <code>404</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param login      {@link CognitoLogin}.
+	 * @param captcha    {@link Captcha}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void captcha(ServerHttpConnection connection, CognitoLogin login, Captcha captcha) throws IOException {
+		if (!login.isSignUpEnabled()) {
+			sendError(connection, HttpStatus.NOT_FOUND, "Sign up is not available");
+			return;
+		}
+		HttpResponse response = connection.getResponse();
+		response.setStatus(HttpStatus.OK);
+		response.setContentType("application/json", StandardCharsets.UTF_8);
+		response.getHeaders().addHeader("Cache-Control", "no-store");
+		response.getEntityWriter().write(captcha.createChallenge());
+	}
+
+	/**
+	 * <code>POST users</code>: invites a user, with
+	 * <code>{"username", "email"}</code>. The signed in user must have the
+	 * administrator role, <code>admin</code> unless configured otherwise.
+	 * Cognito emails the new user a temporary password. Answers
+	 * <code>201</code>, <code>400</code> if refused, <code>401</code> if not
+	 * signed in, or <code>403</code> without the role.
+	 *
+	 * @param caller         {@link HttpAccessControl} of the signed in user.
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param login          {@link CognitoLogin}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void inviteUser(HttpAccessControl caller, ServerHttpConnection connection, CognitoLogin login)
+			throws IOException {
+		JsonNode body = readJson(connection.getRequest());
+		String username = body.path("username").asString(null);
+		String email = body.path("email").asString(null);
+		try {
+			if (!caller.inRole(login.getAdminRole())) {
+				throw new NotPermittedException(login.getAdminRole());
+			}
+			if (isBlank(username) || isBlank(email)) {
+				sendError(connection, HttpStatus.BAD_REQUEST, "Provide username and email");
+				return;
+			}
+			login.invite(caller, username, email);
+		} catch (NotPermittedException ex) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Not permitted");
+			return;
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage());
+			return;
+		}
+		connection.getResponse().getHeaders().addHeader("Cache-Control", "no-store");
+		connection.getResponse().setStatus(HttpStatus.CREATED);
 	}
 
 	/**

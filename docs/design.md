@@ -199,9 +199,11 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 | `GET <base>/me` | The session cookie | `200` JSON `{"subject", "username", "groups"}`, or `401` |
 | `POST <base>/login/mfa` | JSON `{"code"}` from the authenticator app, after `POST <base>/login` answered `202` `{"challenge": "MFA"}` | `200` as for `login`. `401` for a wrong code, which may be tried again |
 | `POST <base>/login/password` | JSON `{"password"}`, after `POST <base>/login` answered `202` `{"challenge": "NEW_PASSWORD"}` on first sign in after an invitation | As for `login`, or `202` `{"challenge": "MFA"}`. `400` if the password is not acceptable |
-| `POST <base>/signup` | JSON `{"username", "password", "email"}` | `202` JSON `{"codeSentTo"}`, a masked email. `400` if refused. `404` when sign up is off, the default |
+| `GET <base>/captcha` | None | `200` ALTCHA challenge JSON, to solve before signing up. `404` when sign up is off |
+| `POST <base>/signup` | JSON `{"username", "password", "email", "captcha"}`, the CAPTCHA solution | `202` JSON `{"codeSentTo"}`, a masked email. `400` if refused. `404` when sign up is off, the default |
 | `POST <base>/signup/confirm` | JSON `{"username", "code"}` | `204`. `400` for a wrong code |
 | `POST <base>/signup/resend` | JSON `{"username"}` | `202` |
+| `POST <base>/users` | JSON `{"username", "email"}`, and the session cookie of a user with the administrator role | `201`, and Cognito emails a temporary password. `403` without the role |
 | `POST <base>/password/forgot` | JSON `{"username"}`, a user name or verified email | `202`, the same for an unknown user |
 | `POST <base>/password/reset` | JSON `{"username", "code", "password"}` | `204`. `400` for a wrong code or a password not accepted |
 | `POST <base>/password/change` | JSON `{"password", "newPassword"}`, and the session cookie | `204`. `400` if the new password is not accepted, `401` if the current one is wrong |
@@ -225,8 +227,8 @@ The front end and the API share one origin.
 Password guessing is slowed by WAF rate rules on sign in and on code requests and checks, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
 Sign in through Google, Facebook, Apple, Amazon and LinkedIn is built, through Cognito's hosted sign in with the server running the code flow. Each provider is a `SignInProvider`. Any other OpenID Connect provider is added with `OpenIdConnectSignIn`. LinkedIn and other OpenID Connect providers are charged above 50 users a month.
 Users may turn on MFA with an authenticator app. Text messages are never used.
-Password users are invited by the application, or sign themselves up when the application turns that on. They sign in by user name or verified email, and can reset or change their password.
-See open questions 5, 16, 21, 22, 24, 26, 27, 29, 30 and 32 in [decisions](decisions.md).
+Password users are invited by an administrator, or sign themselves up after solving a CAPTCHA when the application turns that on. They sign in by user name or verified email, and can reset or change their password.
+See open questions 5, 15, 16, 21, 22, 24, 26, 27, 29, 30, 32 and 33 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
 
@@ -267,7 +269,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
-| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, sign in through third party providers in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, and MFA with an authenticator app, invitations, sign up and password reset, and `CognitoExtension` with `LocalHostedLogin`, `Totp` and `CognitoMailbox` for tests. Simpler than Spring Security |
+| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, sign in through third party providers in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, and MFA with an authenticator app, invitations by an administrator, sign up with a CAPTCHA behind the generic `Captcha` interface, password reset, and `CognitoExtension` with `LocalHostedLogin`, `Totp`, `CognitoMailbox` and `AltchaSolver` for tests. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |

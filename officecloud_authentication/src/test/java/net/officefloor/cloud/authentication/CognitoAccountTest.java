@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.security.Principal;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterAll;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import net.officefloor.activity.compose.build.ComposeArchitect;
 import net.officefloor.activity.compose.build.ComposeEmployer;
+import net.officefloor.cloud.authentication.test.AltchaSolver;
 import net.officefloor.cloud.authentication.test.CognitoExtension;
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
@@ -32,6 +36,7 @@ import net.officefloor.server.http.mock.MockHttpRequestBuilder;
 import net.officefloor.server.http.mock.MockHttpResponse;
 import net.officefloor.server.http.mock.MockHttpServer;
 import net.officefloor.web.compile.WebCompileOfficeFloor;
+import net.officefloor.web.security.HttpAccessControl;
 import net.officefloor.web.security.build.HttpSecurityArchitect;
 import net.officefloor.web.security.build.HttpSecurityArchitectEmployer;
 import tools.jackson.databind.JsonNode;
@@ -50,6 +55,10 @@ public class CognitoAccountTest {
 
 	private static final String NEW_PASSWORD = "Another-Passw0rd!";
 
+	private static final String ADMIN = "account-admin";
+
+	private static final String PLAIN = "account-plain";
+
 	private static final ObjectMapper mapper = new ObjectMapper();
 
 	@RegisterExtension
@@ -62,7 +71,8 @@ public class CognitoAccountTest {
 
 	@RegisterExtension
 	@Order(3)
-	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).selfSignUp().emailCodes();
+	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).selfSignUp().emailCodes()
+			.user(ADMIN, PASSWORD, "admin").user(PLAIN, PASSWORD);
 
 	@RegisterExtension
 	@Order(4)
@@ -108,8 +118,7 @@ public class CognitoAccountTest {
 
 	@UsesAwsEmulatorTest
 	public void signUp() throws Exception {
-		MockHttpResponse signedUp = post("/auth/signup",
-				Map.of("username", "new-user", "password", PASSWORD, "email", "new.user@example.com"));
+		MockHttpResponse signedUp = signUp("new-user", PASSWORD, "new.user@example.com");
 		assertEquals(HttpStatus.ACCEPTED, signedUp.getStatus());
 		String sentTo = json(signedUp).path("codeSentTo").asString();
 		assertTrue(sentTo.contains("***"), "Masked: " + sentTo);
@@ -132,7 +141,7 @@ public class CognitoAccountTest {
 
 	@UsesAwsEmulatorTest
 	public void signUpResend() throws Exception {
-		post("/auth/signup", Map.of("username", "resend-user", "password", PASSWORD, "email", "resend@example.com"));
+		signUp("resend-user", PASSWORD, "resend@example.com");
 		cognito.emailedCode("resend-user");
 		assertEquals(HttpStatus.ACCEPTED, post("/auth/signup/resend", Map.of("username", "resend-user")).getStatus());
 		String code = cognito.emailedCode("resend-user");
@@ -144,17 +153,16 @@ public class CognitoAccountTest {
 
 	@UsesAwsEmulatorTest
 	public void signUpRefused() throws Exception {
-		post("/auth/signup", Map.of("username", "taken-user", "password", PASSWORD, "email", "taken@example.com"));
-		MockHttpResponse taken = post("/auth/signup",
-				Map.of("username", "taken-user", "password", PASSWORD, "email", "other@example.com"));
+		signUp("taken-user", PASSWORD, "taken@example.com");
+		MockHttpResponse taken = signUp("taken-user", PASSWORD, "other@example.com");
 		assertEquals(HttpStatus.BAD_REQUEST, taken.getStatus());
 
-		MockHttpResponse weak = post("/auth/signup",
-				Map.of("username", "weak-user", "password", "short", "email", "weak@example.com"));
+		MockHttpResponse weak = signUp("weak-user", "short", "weak@example.com");
 		assertEquals(HttpStatus.BAD_REQUEST, weak.getStatus());
 		assertEquals(PasswordException.PASSWORD_NOT_ACCEPTED, json(weak).path("error").asString());
 
-		assertEquals(HttpStatus.BAD_REQUEST, post("/auth/signup", Map.of("username", "missing")).getStatus());
+		assertEquals(HttpStatus.BAD_REQUEST,
+				post("/auth/signup", Map.of("username", "missing", "captcha", captcha())).getStatus());
 
 		MockHttpResponse otherSite = server.send(postRequest("/auth/signup").header("Sec-Fetch-Site", "cross-site")
 				.entity(mapper.writeValueAsString(
@@ -162,16 +170,88 @@ public class CognitoAccountTest {
 		assertEquals(HttpStatus.FORBIDDEN, otherSite.getStatus());
 	}
 
+	@UsesAwsEmulatorTest
+	public void signUpNeedsCaptcha() throws Exception {
+		Map<String, String> details = Map.of("username", "bot-user", "password", PASSWORD, "email", "bot@example.com");
+
+		// No solution
+		MockHttpResponse none = post("/auth/signup", details);
+		assertEquals(HttpStatus.BAD_REQUEST, none.getStatus());
+		assertEquals(CognitoLoginEndpoints.CAPTCHA_FAILED, json(none).path("error").asString());
+
+		// Made up solution
+		Map<String, String> madeUp = new HashMap<>(details);
+		madeUp.put("captcha", Base64.getEncoder().encodeToString(
+				"{\"algorithm\":\"SHA-256\",\"challenge\":\"x\",\"number\":1,\"salt\":\"s\",\"signature\":\"y\"}"
+						.getBytes(StandardCharsets.UTF_8)));
+		assertEquals(HttpStatus.BAD_REQUEST, post("/auth/signup", madeUp).getStatus());
+
+		// Solution used once only
+		String solution = captcha();
+		Map<String, String> solved = new HashMap<>(details);
+		solved.put("captcha", solution);
+		assertEquals(HttpStatus.ACCEPTED, post("/auth/signup", solved).getStatus());
+		Map<String, String> reused = new HashMap<>(details);
+		reused.put("username", "bot-user-two");
+		reused.put("email", "bot2@example.com");
+		reused.put("captcha", solution);
+		MockHttpResponse replay = post("/auth/signup", reused);
+		assertEquals(HttpStatus.BAD_REQUEST, replay.getStatus());
+		assertEquals(CognitoLoginEndpoints.CAPTCHA_FAILED, json(replay).path("error").asString());
+	}
+
+	@UsesAwsEmulatorTest
+	public void captchaChallenge() throws Exception {
+		MockHttpResponse response = server.send(MockHttpServer.mockRequest("/auth/captcha"));
+		assertEquals(HttpStatus.OK, response.getStatus());
+		assertEquals("no-store", response.getHeader("Cache-Control").getValue());
+		JsonNode challenge = json(response);
+		assertEquals("SHA-256", challenge.path("algorithm").asString());
+		assertEquals(64, challenge.path("challenge").asString().length());
+		assertTrue(challenge.path("salt").asString().contains("?expires="));
+		assertEquals(64, challenge.path("signature").asString().length());
+	}
+
 	/*
 	 * ========================== Invitation =============================
 	 */
 
 	@UsesAwsEmulatorTest
+	public void inviteNeedsAdminRole() throws Exception {
+		assertEquals(HttpStatus.UNAUTHORIZED, inviteRequest(null, "nobody-invited", "n@example.com").getStatus(),
+				"Not signed in");
+		MockHttpResponse plain = inviteRequest(signIn(PLAIN), "plain-invited", "p@example.com");
+		assertEquals(HttpStatus.FORBIDDEN, plain.getStatus());
+		MockHttpResponse otherSite = server.send(postRequest("/auth/users").header("Sec-Fetch-Site", "cross-site")
+				.cookie(CognitoSessions.SESSION_COOKIE, adminSession())
+				.entity(mapper.writeValueAsString(Map.of("username", "site-invited", "email", "s@example.com"))));
+		assertEquals(HttpStatus.UNAUTHORIZED, otherSite.getStatus(), "Not from another site");
+		assertEquals(HttpStatus.BAD_REQUEST, inviteRequest(adminSession(), "", "").getStatus());
+
+		// The Java API checks the role too
+		assertThrows(NotPermittedException.class,
+				() -> login().invite(accessControl(false), "api-invited", "api@example.com"));
+		assertThrows(NotPermittedException.class, () -> login().invite(null, "api-invited", "api@example.com"));
+		login().invite(accessControl(true), "api-invited", "api@example.com");
+		assertNotNull(cognito.emailedCode("api-invited"));
+	}
+
+	@UsesAwsEmulatorTest
+	public void invitedUserHasNoRoles() throws Exception {
+		invite("roleless-user", "roleless@example.com");
+		String temporary = cognito.emailedCode("roleless-user");
+		MockHttpResponse signedIn = loginPassword(
+				login("roleless-user", temporary).getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue(), PASSWORD);
+		assertEquals(HttpStatus.OK, signedIn.getStatus());
+		assertEquals(0, json(signedIn).path("groups").size(), "Inviting grants no roles");
+	}
+
+	@UsesAwsEmulatorTest
 	public void invitation() throws Exception {
-		login().invite("invited-user", "invited@example.com");
+		invite("invited-user", "invited@example.com");
 		String temporary = cognito.emailedCode("invited-user");
-		assertThrows(LoginFailedException.class, () -> login().invite("invited-user", "again@example.com"),
-				"User name taken");
+		assertEquals(HttpStatus.BAD_REQUEST, inviteRequest(adminSession(), "invited-user", "again@example.com")
+				.getStatus(), "User name taken");
 
 		// First sign in asks for a new password
 		MockHttpResponse first = login("invited@example.com", temporary);
@@ -206,7 +286,7 @@ public class CognitoAccountTest {
 
 	@UsesAwsEmulatorTest
 	public void resetPassword() throws Exception {
-		login().invite("reset-user", "reset@example.com");
+		invite("reset-user", "reset@example.com");
 		String temporary = cognito.emailedCode("reset-user");
 		loginPassword(login("reset-user", temporary).getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue(),
 				PASSWORD);
@@ -258,7 +338,7 @@ public class CognitoAccountTest {
 
 	@UsesAwsEmulatorTest
 	public void changePassword() throws Exception {
-		login().invite("change-user", "change@example.com");
+		invite("change-user", "change@example.com");
 		String temporary = cognito.emailedCode("change-user");
 		MockHttpResponse signedIn = loginPassword(
 				login("change-user", temporary).getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue(), PASSWORD);
@@ -279,6 +359,62 @@ public class CognitoAccountTest {
 	/*
 	 * ========================= Helpers ===========================
 	 */
+
+	private static String adminSessionToken;
+
+	private static String adminSession() throws Exception {
+		if (adminSessionToken == null) {
+			adminSessionToken = signIn(ADMIN);
+		}
+		return adminSessionToken;
+	}
+
+	private static String signIn(String username) throws Exception {
+		MockHttpResponse response = login(username, PASSWORD);
+		assertEquals(HttpStatus.OK, response.getStatus(), "Should sign in " + username);
+		return response.getCookie(CognitoSessions.SESSION_COOKIE).getValue();
+	}
+
+	private static MockHttpResponse inviteRequest(String session, String username, String email) throws Exception {
+		return post("/auth/users", session, Map.of("username", username, "email", email));
+	}
+
+	private static void invite(String username, String email) throws Exception {
+		MockHttpResponse response = inviteRequest(adminSession(), username, email);
+		assertEquals(HttpStatus.CREATED, response.getStatus(), "Should invite " + username);
+	}
+
+	private static String captcha() {
+		MockHttpResponse response = server.send(MockHttpServer.mockRequest("/auth/captcha"));
+		assertEquals(HttpStatus.OK, response.getStatus(), "Should obtain challenge");
+		return AltchaSolver.solve(response.getEntity(StandardCharsets.UTF_8));
+	}
+
+	private static MockHttpResponse signUp(String username, String password, String email) throws Exception {
+		return post("/auth/signup",
+				Map.of("username", username, "password", password, "email", email, "captcha", captcha()));
+	}
+
+	private static HttpAccessControl accessControl(boolean isAdmin) {
+		return new HttpAccessControl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public String getAuthenticationScheme() {
+				return "Test";
+			}
+
+			@Override
+			public Principal getPrincipal() {
+				return () -> "test";
+			}
+
+			@Override
+			public boolean inRole(String role) {
+				return isAdmin && "admin".equals(role);
+			}
+		};
+	}
 
 	private static CognitoLogin login() {
 		Secret clientSecret = new Secret(CognitoLoginManagedObjectSource.DEFAULT_CLIENT_SECRET,

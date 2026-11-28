@@ -11,6 +11,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.secrets.Secrets;
+import net.officefloor.web.security.HttpAccessControl;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AliasExistsException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
@@ -89,6 +90,8 @@ public class CognitoLogin {
 		String mfaIssuer = "OfficeCloud";
 
 		boolean isSignUpEnabled = false;
+
+		String adminRole = CognitoLoginManagedObjectSource.DEFAULT_ADMIN_ROLE;
 
 		Service(CognitoIdentityProviderClient client, String userPoolId, String clientId, String clientSecretName,
 				String issuer) {
@@ -527,16 +530,26 @@ public class CognitoLogin {
 	 * Invites a user. Cognito emails a temporary password, which the user
 	 * replaces on first signing in.
 	 * <p>
-	 * Only for the application's own trusted code, such as an administrator's
-	 * function, as it creates the user directly. The email is marked verified, as
-	 * receiving the temporary password proves it.
+	 * The signed in user must have the administrator role, from
+	 * {@link #getAdminRole()}. Inviting only creates the user. It gives no roles:
+	 * granting roles is a separate action, so inviting cannot be used to create
+	 * more administrators. The email is marked verified, as receiving the
+	 * temporary password proves it.
 	 *
+	 * @param caller   {@link HttpAccessControl} of the signed in user inviting.
 	 * @param username User name. Not an email address, as the email is an alias.
 	 * @param email    Email.
-	 * @throws LoginFailedException If the user name or email is taken or not
-	 *                              valid.
+	 * @throws NotPermittedException If the signed in user does not have the
+	 *                               administrator role.
+	 * @throws LoginFailedException  If the user name or email is taken or not
+	 *                               valid.
 	 */
-	public void invite(String username, String email) throws LoginFailedException {
+	public void invite(HttpAccessControl caller, String username, String email)
+			throws NotPermittedException, LoginFailedException {
+		String role = this.service.adminRole;
+		if ((caller == null) || (!caller.inRole(role))) {
+			throw new NotPermittedException(role);
+		}
 		try {
 			this.service.client.adminCreateUser((request) -> request.userPoolId(this.service.userPoolId)
 					.username(username).desiredDeliveryMediums(DeliveryMediumType.EMAIL)
@@ -547,6 +560,15 @@ public class CognitoLogin {
 		} catch (InvalidParameterException ex) {
 			throw new LoginFailedException("Check the user name and email", ex);
 		}
+	}
+
+	/**
+	 * Obtains the role, a Cognito group, needed to invite users.
+	 *
+	 * @return Role needed to invite users.
+	 */
+	public String getAdminRole() {
+		return this.service.adminRole;
 	}
 
 	/**
