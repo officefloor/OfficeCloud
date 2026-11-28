@@ -263,6 +263,7 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 		this.userPoolId = this.client
 				.createUserPool((request) -> CognitoUserPoolSettings.userPool(request.poolName("officecloud")))
 				.userPool().id();
+		this.client.setUserPoolMfaConfig((request) -> CognitoUserPoolSettings.mfa(request, this.userPoolId));
 
 		// Third party providers, with made up details
 		if (this.providers.size() > 0) {

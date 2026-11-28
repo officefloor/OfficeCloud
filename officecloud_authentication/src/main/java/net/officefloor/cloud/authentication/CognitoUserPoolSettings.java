@@ -14,6 +14,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAut
 import software.amazon.awssdk.services.cognitoidentityprovider.model.OAuthFlowType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PreventUserExistenceErrorTypes;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.RecoveryOptionNameType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.SetUserPoolMfaConfigRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.TimeUnitsType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolMfaType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTierType;
@@ -24,7 +25,8 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTie
  * the emulator set up and the deployment use the same ones.
  * <p>
  * The pool is always on the Essentials tier. Sign in errors never reveal
- * whether a user exists. Passwords follow NIST SP 800-63B: a minimum length,
+ * whether a user exists. Users may turn on codes from an authenticator app.
+ * Passwords follow NIST SP 800-63B: a minimum length,
  * with no rules on the kinds of characters.
  *
  * @author Daniel Sagenschneider
@@ -87,10 +89,25 @@ public class CognitoUserPoolSettings {
 				.accountRecoverySetting(AccountRecoverySettingType.builder()
 						.recoveryMechanisms((mechanism) -> mechanism.name(RecoveryOptionNameType.VERIFIED_EMAIL)
 								.priority(1))
-						.build())
+						.build());
+	}
 
-				// MFA is not yet supported by the sign in endpoints
-				.mfaConfiguration(UserPoolMfaType.OFF);
+	/**
+	 * <p>
+	 * Applies the MFA settings, once the user pool exists: each user may turn on
+	 * codes from an authenticator app.
+	 * <p>
+	 * Authenticator apps only. Text message codes cost money and can be
+	 * intercepted. Email codes need SES set up.
+	 *
+	 * @param request    {@link SetUserPoolMfaConfigRequest.Builder}.
+	 * @param userPoolId User pool identifier.
+	 * @return The same {@link SetUserPoolMfaConfigRequest.Builder}.
+	 */
+	public static SetUserPoolMfaConfigRequest.Builder mfa(SetUserPoolMfaConfigRequest.Builder request,
+			String userPoolId) {
+		return request.userPoolId(userPoolId).mfaConfiguration(UserPoolMfaType.OPTIONAL)
+				.softwareTokenMfaConfiguration((totp) -> totp.enabled(true));
 	}
 
 	/**

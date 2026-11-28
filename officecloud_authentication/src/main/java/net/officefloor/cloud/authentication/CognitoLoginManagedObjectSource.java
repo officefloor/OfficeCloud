@@ -83,6 +83,18 @@ public class CognitoLoginManagedObjectSource
 	 */
 	public static final String PROPERTY_CALLBACK_URL = "callback.url";
 
+	/**
+	 * Property for the name shown for this application in authenticator apps.
+	 */
+	public static final String PROPERTY_MFA_ISSUER = "mfa.issuer";
+
+	/**
+	 * Default name shown in authenticator apps.
+	 */
+	public static final String DEFAULT_MFA_ISSUER = "OfficeCloud";
+
+	private String mfaIssuer;
+
 	private String userPoolId;
 
 	private List<SignInProvider> providers;
@@ -118,6 +130,7 @@ public class CognitoLoginManagedObjectSource
 		this.clientId = mosContext.getProperty(PROPERTY_CLIENT_ID);
 		this.clientSecretName = mosContext.getProperty(PROPERTY_CLIENT_SECRET, DEFAULT_CLIENT_SECRET);
 		this.issuer = mosContext.getProperty(PROPERTY_ISSUER, null);
+		this.mfaIssuer = mosContext.getProperty(PROPERTY_MFA_ISSUER, DEFAULT_MFA_ISSUER);
 		if (this.issuer == null) {
 			this.issuer = CognitoLogin.getAwsIssuer(this.userPoolId);
 		}
@@ -148,6 +161,7 @@ public class CognitoLoginManagedObjectSource
 		CognitoIdentityProviderClient client = this.connection.getClientFactory().get();
 		this.service = new CognitoLogin.Service(client, this.userPoolId, this.clientId, this.clientSecretName,
 				this.issuer, this.providers, this.hostedLogin);
+		this.service.mfaIssuer = this.mfaIssuer;
 
 		// Close the client on stop
 		context.addService(new ManagedObjectService<None>() {

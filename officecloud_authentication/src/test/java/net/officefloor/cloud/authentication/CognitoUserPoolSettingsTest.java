@@ -18,6 +18,7 @@ import net.officefloor.cloud.secrets.Secret;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.GetUserPoolMfaConfigResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.InvalidPasswordException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PasswordHistoryPolicyViolationException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PasswordPolicyType;
@@ -77,7 +78,13 @@ public class CognitoUserPoolSettingsTest {
 	public void userPool_settings() {
 		UserPoolType pool = userPool();
 		assertEquals(UserPoolTierType.ESSENTIALS, pool.userPoolTier(), "Never Plus");
-		assertEquals(UserPoolMfaType.OFF, pool.mfaConfiguration());
+		assertEquals(UserPoolMfaType.OPTIONAL, pool.mfaConfiguration(), "Each user may turn on MFA");
+		GetUserPoolMfaConfigResponse mfa = cognito.getClient()
+				.getUserPoolMfaConfig((request) -> request.userPoolId(cognito.getUserPoolId()));
+		assertEquals(UserPoolMfaType.OPTIONAL, mfa.mfaConfiguration());
+		assertTrue(mfa.softwareTokenMfaConfiguration().enabled(), "Authenticator apps");
+		assertTrue((mfa.smsMfaConfiguration() == null) || (mfa.smsMfaConfiguration().smsConfiguration() == null),
+				"Never text messages");
 		assertTrue(pool.adminCreateUserConfig().allowAdminCreateUserOnly(), "No self sign up");
 		assertFalse(pool.usernameConfiguration().caseSensitive(), "User names ignore case");
 		assertEquals(1, pool.accountRecoverySetting().recoveryMechanisms().size());

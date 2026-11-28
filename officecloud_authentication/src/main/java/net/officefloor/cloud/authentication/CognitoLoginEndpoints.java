@@ -60,29 +60,79 @@ public class CognitoLoginEndpoints {
 		}
 
 		// Read the credentials
-		String username;
-		String password;
-		try (InputStream entity = request.getEntity()) {
-			JsonNode body = mapper.readTree(entity);
-			username = (body == null) ? null : body.path("username").asString(null);
-			password = (body == null) ? null : body.path("password").asString(null);
-		} catch (Exception ex) {
-			username = null;
-			password = null;
-		}
+		JsonNode body = readJson(request);
+		String username = body.path("username").asString(null);
+		String password = body.path("password").asString(null);
 		if (isBlank(username) || isBlank(password)) {
 			sendError(connection, HttpStatus.BAD_REQUEST, "Provide username and password");
 			return;
 		}
 
 		// Sign in
-		CognitoSessions.NewSession session;
+		CognitoSessions.Started started;
 		try {
-			session = sessions.start(username, password);
+			started = sessions.begin(username, password);
 		} catch (LoginFailedException ex) {
 			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
 			return;
 		}
+
+		// Authenticator code needed, to POST login/mfa
+		if (started.isMfaRequired()) {
+			setMfaCookie(connection.getResponse(), started.getMfaCookie(),
+					CognitoSessions.MFA_DURATION.getSeconds());
+			sendJson(connection, HttpStatus.ACCEPTED, Map.of("mfaRequired", true));
+			return;
+		}
+		signedIn(connection, sessions, started.getSession());
+	}
+
+	/**
+	 * <code>POST login/mfa</code>: finishes signing in with
+	 * <code>{"code"}</code> from the user's authenticator app, after
+	 * <code>POST login</code> answered <code>202</code>. A wrong code may be
+	 * tried again while the sign in lasts.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param sessions       {@link CognitoSessions}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void loginMfa(ServerHttpConnection connection, CognitoSessions sessions, CrossSiteCheck crossSiteCheck)
+			throws IOException {
+		HttpRequest request = connection.getRequest();
+		if (crossSiteCheck.isCrossSiteChange(request)) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Sign in from another site is not allowed");
+			return;
+		}
+		HttpRequestCookie mfaCookie = request.getCookies().getCookie(CognitoSessions.MFA_COOKIE);
+		String code = readJson(request).path("code").asString(null);
+		CognitoSessions.NewSession session;
+		try {
+			session = sessions.completeMfa(mfaCookie == null ? null : mfaCookie.getValue(), code);
+		} catch (MfaCodeException ex) {
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage()); // may try again
+			return;
+		} catch (LoginFailedException ex) {
+			setMfaCookie(connection.getResponse(), "", 0);
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+			return;
+		}
+		setMfaCookie(connection.getResponse(), "", 0);
+		signedIn(connection, sessions, session);
+	}
+
+	/**
+	 * Completes a sign in: replaces any previous session and sends the user.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @param session    {@link CognitoSessions.NewSession}.
+	 * @throws IOException If fails to write the response.
+	 */
+	private static void signedIn(ServerHttpConnection connection, CognitoSessions sessions,
+			CognitoSessions.NewSession session) throws IOException {
+		HttpRequest request = connection.getRequest();
 
 		// Replace any previous session, so a session token is never reused
 		String previousSessionToken = CognitoSessionHttpSecuritySource.getSessionToken(request);
@@ -211,6 +261,97 @@ public class CognitoLoginEndpoints {
 	}
 
 	/**
+	 * <code>GET mfa</code>: whether the signed in user is asked for an
+	 * authenticator code, as <code>{"enabled"}</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @throws IOException If fails to write the response.
+	 */
+	@HttpAccess
+	public void mfa(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		try {
+			boolean isEnabled = sessions.isMfaEnabled(sessionToken(connection));
+			sendJson(connection, HttpStatus.OK, Map.of("enabled", isEnabled));
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+		}
+	}
+
+	/**
+	 * <code>POST mfa/setup</code>: starts setting up an authenticator app.
+	 * Answers <code>{"secret", "uri"}</code>: the secret to type in, and the
+	 * <code>otpauth://</code> address to show as a QR code. Finish with
+	 * <code>POST mfa/confirm</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @throws IOException If fails to write the response.
+	 */
+	@HttpAccess
+	public void mfaSetup(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		try {
+			CognitoSessions.MfaSetup setup = sessions.setUpMfa(sessionToken(connection));
+			Map<String, Object> body = new LinkedHashMap<>();
+			body.put("secret", setup.getSecret());
+			body.put("uri", setup.getUri());
+			sendJson(connection, HttpStatus.OK, body);
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+		}
+	}
+
+	/**
+	 * <code>POST mfa/confirm</code>: finishes setting up an authenticator app
+	 * with <code>{"code"}</code> it shows. From then on its code is asked for at
+	 * sign in. Answers <code>204</code>, or <code>400</code> for a wrong code.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @throws IOException If fails to write the response.
+	 */
+	@HttpAccess
+	public void mfaConfirm(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		String code = readJson(connection.getRequest()).path("code").asString(null);
+		try {
+			sessions.confirmMfa(sessionToken(connection), code);
+		} catch (MfaCodeException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage());
+			return;
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+			return;
+		}
+		sendNoContent(connection);
+	}
+
+	/**
+	 * <code>POST mfa/disable</code>: stops asking for an authenticator code, with
+	 * <code>{"password", "code"}</code>. Both are needed, so an open session
+	 * alone cannot turn it off. Answers <code>204</code>, or <code>401</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @throws IOException If fails to write the response.
+	 */
+	@HttpAccess
+	public void mfaDisable(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		JsonNode body = readJson(connection.getRequest());
+		String password = body.path("password").asString(null);
+		if (isBlank(password)) {
+			sendError(connection, HttpStatus.BAD_REQUEST, "Provide password and code");
+			return;
+		}
+		try {
+			sessions.disableMfa(sessionToken(connection), password, body.path("code").asString(null));
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+			return;
+		}
+		sendNoContent(connection);
+	}
+
+	/**
 	 * <code>GET me</code>: the signed in user.
 	 *
 	 * @param user       {@link CognitoClaims}.
@@ -301,6 +442,53 @@ public class CognitoLoginEndpoints {
 				.write("<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url="
 						+ escaped + "\"><title>Signing in</title></head><body><a href=\"" + escaped
 						+ "\">Continue</a></body></html>");
+	}
+
+	/**
+	 * Sets the cookie holding a sign in waiting for the authenticator code.
+	 *
+	 * @param response  {@link HttpResponse}.
+	 * @param mfaCookie Value. Empty with a zero age to clear the cookie.
+	 * @param maxAge    Age of the cookie in seconds.
+	 */
+	private static void setMfaCookie(HttpResponse response, String mfaCookie, long maxAge) {
+		response.getCookies().setCookie(CognitoSessions.MFA_COOKIE, mfaCookie, (cookie) -> cookie.setHttpOnly(true)
+				.setSecure(true).setPath("/").setMaxAge(maxAge).addExtension("SameSite=Strict"));
+	}
+
+	/**
+	 * Reads the JSON body.
+	 *
+	 * @param request {@link HttpRequest}.
+	 * @return JSON body, or an empty object if none or not JSON.
+	 */
+	private static JsonNode readJson(HttpRequest request) {
+		try (InputStream entity = request.getEntity()) {
+			JsonNode body = mapper.readTree(entity);
+			return ((body == null) || (!body.isObject())) ? mapper.createObjectNode() : body;
+		} catch (Exception ex) {
+			return mapper.createObjectNode();
+		}
+	}
+
+	/**
+	 * Obtains the session token of the signed in user.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @return Session token.
+	 */
+	private static String sessionToken(ServerHttpConnection connection) {
+		return CognitoSessionHttpSecuritySource.getSessionToken(connection.getRequest());
+	}
+
+	/**
+	 * Sends <code>204</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 */
+	private static void sendNoContent(ServerHttpConnection connection) {
+		connection.getResponse().getHeaders().addHeader("Cache-Control", "no-store");
+		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
 
 	private static boolean isBlank(String value) {

@@ -1,5 +1,6 @@
 package net.officefloor.cloud.authentication;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -91,6 +92,23 @@ public class CognitoSessions {
 	 * session value.
 	 */
 	private static final String SIGN_IN_BINDING = "officecloud.signin";
+
+	/**
+	 * Name of the cookie holding a sign in waiting for the authenticator code.
+	 * <code>SameSite=Strict</code>, as the code is given on this site.
+	 */
+	public static final String MFA_COOKIE = "__Host-officecloud_mfa";
+
+	/**
+	 * Time allowed to give the authenticator code, which is as long as Cognito
+	 * keeps the sign in open.
+	 */
+	public static final Duration MFA_DURATION = Duration.ofMinutes(CognitoUserPoolSettings.AUTH_SESSION_MINUTES);
+
+	/**
+	 * Binds the encrypted waiting sign in to its purpose.
+	 */
+	private static final String MFA_BINDING = "officecloud.mfa";
 
 	/**
 	 * Names of the session values.
@@ -269,6 +287,92 @@ public class CognitoSessions {
 	}
 
 	/**
+	 * Result of starting to sign in with a user name and password.
+	 */
+	public static class Started {
+
+		private final NewSession session;
+
+		private final String mfaCookie;
+
+		private Started(NewSession session, String mfaCookie) {
+			this.session = session;
+			this.mfaCookie = mfaCookie;
+		}
+
+		/**
+		 * Indicates if an authenticator code is needed to finish signing in.
+		 *
+		 * @return <code>true</code> if an authenticator code is needed.
+		 */
+		public boolean isMfaRequired() {
+			return this.session == null;
+		}
+
+		/**
+		 * Obtains the session, when signed in.
+		 *
+		 * @return {@link NewSession}, or <code>null</code> if a code is needed.
+		 */
+		public NewSession getSession() {
+			return this.session;
+		}
+
+		/**
+		 * Obtains the value of the {@link CognitoSessions#MFA_COOKIE}, when a code
+		 * is needed.
+		 *
+		 * @return Value of the cookie, or <code>null</code> if signed in.
+		 */
+		public String getMfaCookie() {
+			return this.mfaCookie;
+		}
+
+		@Override
+		public String toString() {
+			return "Started[" + (this.isMfaRequired() ? "mfa" : "signed in") + ", ****]";
+		}
+	}
+
+	/**
+	 * Details to set up an authenticator app.
+	 */
+	public static class MfaSetup {
+
+		private final String secret;
+
+		private final String uri;
+
+		private MfaSetup(String secret, String uri) {
+			this.secret = secret;
+			this.uri = uri;
+		}
+
+		/**
+		 * Obtains the secret, in base32, for typing into an authenticator app.
+		 *
+		 * @return Secret.
+		 */
+		public String getSecret() {
+			return this.secret;
+		}
+
+		/**
+		 * Obtains the <code>otpauth://</code> address, for showing as a QR code.
+		 *
+		 * @return Address for the authenticator app.
+		 */
+		public String getUri() {
+			return this.uri;
+		}
+
+		@Override
+		public String toString() {
+			return "MfaSetup[****]";
+		}
+	}
+
+	/**
 	 * Start of signing in through a third party provider.
 	 */
 	public static class SignInStart {
@@ -364,6 +468,197 @@ public class CognitoSessions {
 	private final Clock clock;
 
 	/**
+	 * Encrypts values to hold in a browser cookie, with a random secret kept in
+	 * the cookie and the secret key, so nothing is stored on the server.
+	 *
+	 * @param binding  Purpose of the cookie, so one cannot be used as another.
+	 * @param values   Values.
+	 * @param duration Time the values may be used for.
+	 * @return Cookie value.
+	 */
+	private String seal(String binding, Map<String, Object> values, Duration duration) {
+		Map<String, Object> sealed = new LinkedHashMap<>(values);
+		sealed.put("expires", this.clock.instant().plus(duration).getEpochSecond());
+		String cookieSecret = randomValue();
+		return cookieSecret + TOKEN_SEPARATOR
+				+ this.cipher.forSession(cookieSecret, binding).encrypt(mapper.writeValueAsString(sealed));
+	}
+
+	/**
+	 * Decrypts values held in a browser cookie by
+	 * {@link #seal(String, Map, Duration)}.
+	 *
+	 * @param binding Purpose of the cookie.
+	 * @param cookie  Cookie value.
+	 * @return Values, or empty if missing, changed or expired.
+	 */
+	private Optional<JsonNode> unseal(String binding, String cookie) {
+		if ((cookie == null) || (cookie.isBlank())) {
+			return Optional.empty();
+		}
+		int separator = cookie.indexOf(TOKEN_SEPARATOR);
+		if (separator <= 0) {
+			return Optional.empty();
+		}
+		JsonNode values;
+		try {
+			values = mapper.readTree(this.cipher.forSession(cookie.substring(0, separator), binding)
+					.decrypt(cookie.substring(separator + 1)));
+		} catch (RuntimeException ex) {
+			return Optional.empty();
+		}
+		if (values.path("expires").asLong(0) <= this.clock.instant().getEpochSecond()) {
+			return Optional.empty();
+		}
+		return Optional.of(values);
+	}
+
+	/**
+	 * Starts signing in with a user name and password. Users with an
+	 * authenticator app must then give its code to
+	 * {@link #completeMfa(String, String)}.
+	 *
+	 * @param username User name.
+	 * @param password Password.
+	 * @return {@link Started}.
+	 * @throws LoginFailedException If fails to sign in.
+	 */
+	public Started begin(String username, String password) throws LoginFailedException {
+		CognitoLogin.LoginStep step = this.login.signIn(username, password);
+		if (!step.isMfaRequired()) {
+			return new Started(this.startSession(step.getTokens()), null);
+		}
+
+		// Hold Cognito's session in the browser until the code is given
+		Map<String, Object> pending = new LinkedHashMap<>();
+		pending.put("username", step.getUsername());
+		pending.put("session", step.getMfaSession());
+		return new Started(null, this.seal(MFA_BINDING, pending, MFA_DURATION));
+	}
+
+	/**
+	 * Finishes signing in with the code from the user's authenticator app.
+	 *
+	 * @param mfaCookie Value of the {@link #MFA_COOKIE}.
+	 * @param code      Code from the authenticator app.
+	 * @return {@link NewSession}.
+	 * @throws MfaCodeException     If the code is wrong. The user may try again.
+	 * @throws LoginFailedException If the sign in has expired.
+	 */
+	public NewSession completeMfa(String mfaCookie, String code) throws LoginFailedException {
+		Optional<JsonNode> pending = this.unseal(MFA_BINDING, mfaCookie);
+		if (pending.isEmpty()) {
+			throw new LoginFailedException(CognitoLogin.SIGN_IN_EXPIRED, null);
+		}
+		if ((code == null) || (!code.matches("[0-9]{6}"))) {
+			throw new MfaCodeException(null);
+		}
+		return this.startSession(this.login.respondToMfa(pending.get().path("username").asString(""),
+				pending.get().path("session").asString(""), code));
+	}
+
+	/**
+	 * Obtains the access token of a session.
+	 *
+	 * @param sessionToken Session token.
+	 * @return Access token.
+	 * @throws LoginFailedException If not signed in.
+	 */
+	private String accessToken(String sessionToken) throws LoginFailedException {
+		return this.current(sessionToken).map((values) -> values.get(ACCESS_TOKEN))
+				.orElseThrow(() -> new LoginFailedException("Not signed in", null));
+	}
+
+	/**
+	 * Indicates whether the signed in user is asked for an authenticator code at
+	 * sign in.
+	 *
+	 * @param sessionToken Session token.
+	 * @return <code>true</code> if asked for an authenticator code.
+	 * @throws LoginFailedException If not signed in.
+	 */
+	public boolean isMfaEnabled(String sessionToken) throws LoginFailedException {
+		return this.login.isSoftwareTokenEnabled(this.accessToken(sessionToken));
+	}
+
+	/**
+	 * Starts setting up an authenticator app for the signed in user.
+	 *
+	 * @param sessionToken Session token.
+	 * @return {@link MfaSetup}, with the secret for the authenticator app.
+	 * @throws LoginFailedException If not signed in.
+	 */
+	public MfaSetup setUpMfa(String sessionToken) throws LoginFailedException {
+		String accessToken = this.accessToken(sessionToken);
+		String username = readClaims(accessToken).getUsername();
+		String secret = this.login.associateSoftwareToken(accessToken);
+		String issuer = this.login.getMfaIssuer();
+		String uri = "otpauth://totp/" + uriEncode(issuer) + ":" + uriEncode(username) + "?secret=" + secret
+				+ "&issuer=" + uriEncode(issuer) + "&algorithm=SHA1&digits=6&period=30";
+		return new MfaSetup(secret, uri);
+	}
+
+	/**
+	 * Finishes setting up an authenticator app, with a code it shows. From then
+	 * on its code is asked for at sign in.
+	 *
+	 * @param sessionToken Session token.
+	 * @param code         Code from the authenticator app.
+	 * @throws MfaCodeException     If the code is wrong.
+	 * @throws LoginFailedException If not signed in.
+	 */
+	public void confirmMfa(String sessionToken, String code) throws LoginFailedException {
+		if ((code == null) || (!code.matches("[0-9]{6}"))) {
+			throw new MfaCodeException(null);
+		}
+		this.login.verifySoftwareToken(this.accessToken(sessionToken), code);
+	}
+
+	/**
+	 * Stops asking the signed in user for an authenticator code. Needs the
+	 * password and a current code, so a session alone, such as one left open on
+	 * a shared computer, cannot turn it off.
+	 *
+	 * @param sessionToken Session token.
+	 * @param password     User's password.
+	 * @param code         Code from the authenticator app.
+	 * @throws MfaCodeException     If the code is wrong.
+	 * @throws LoginFailedException If not signed in, or the password is wrong.
+	 */
+	public void disableMfa(String sessionToken, String password, String code) throws LoginFailedException {
+		String username = readClaims(this.accessToken(sessionToken)).getUsername();
+
+		// Check the password and code by signing in again
+		CognitoLogin.LoginStep step = this.login.signIn(username, password);
+		LoginTokens tokens;
+		if (step.isMfaRequired()) {
+			if ((code == null) || (!code.matches("[0-9]{6}"))) {
+				throw new MfaCodeException(null);
+			}
+			tokens = this.login.respondToMfa(step.getUsername(), step.getMfaSession(), code);
+		} else {
+			tokens = step.getTokens(); // already off
+		}
+
+		// Turn off, then discard the tokens of the check
+		try {
+			this.login.disableSoftwareToken(tokens.getAccessToken());
+		} finally {
+			this.login.revoke(tokens.getRefreshToken());
+		}
+	}
+
+	/**
+	 * Encodes a part of the authenticator address.
+	 *
+	 * @param value Value.
+	 * @return Encoded value.
+	 */
+	private static String uriEncode(String value) {
+		return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+	}
+
+	/**
 	 * Starts signing in through a third party provider.
 	 *
 	 * @param providerId Identifier of the provider, such as <code>google</code>.
@@ -392,11 +687,7 @@ public class CognitoSessions {
 		flow.put("verifier", codeVerifier);
 		flow.put("provider", provider.get().getId());
 		flow.put("return", safeReturnPath(returnPath));
-		flow.put("expires", this.clock.instant().plus(SIGN_IN_DURATION).getEpochSecond());
-		String flowSecret = randomValue();
-		String flowCookie = flowSecret + TOKEN_SEPARATOR
-				+ this.cipher.forSession(flowSecret, SIGN_IN_BINDING).encrypt(mapper.writeValueAsString(flow));
-		return Optional.of(new SignInStart(authorizeUrl, flowCookie));
+		return Optional.of(new SignInStart(authorizeUrl, this.seal(SIGN_IN_BINDING, flow, SIGN_IN_DURATION)));
 	}
 
 	/**
@@ -406,24 +697,11 @@ public class CognitoSessions {
 	 * @return {@link SignInFlow}, or empty if missing, changed or expired.
 	 */
 	public Optional<SignInFlow> openSignIn(String flowCookie) {
-		if ((flowCookie == null) || (flowCookie.isBlank())) {
+		Optional<JsonNode> opened = this.unseal(SIGN_IN_BINDING, flowCookie);
+		if (opened.isEmpty()) {
 			return Optional.empty();
 		}
-		int separator = flowCookie.indexOf(TOKEN_SEPARATOR);
-		if (separator <= 0) {
-			return Optional.empty();
-		}
-		JsonNode flow;
-		try {
-			String flowSecret = flowCookie.substring(0, separator);
-			String encrypted = flowCookie.substring(separator + 1);
-			flow = mapper.readTree(this.cipher.forSession(flowSecret, SIGN_IN_BINDING).decrypt(encrypted));
-		} catch (RuntimeException ex) {
-			return Optional.empty();
-		}
-		if (flow.path("expires").asLong(0) <= this.clock.instant().getEpochSecond()) {
-			return Optional.empty();
-		}
+		JsonNode flow = opened.get();
 		return Optional.of(new SignInFlow(flow.path("state").asString(""), flow.path("verifier").asString(""),
 				safeReturnPath(flow.path("return").asString("/"))));
 	}

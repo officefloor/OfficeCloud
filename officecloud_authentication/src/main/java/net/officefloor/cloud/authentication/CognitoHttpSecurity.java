@@ -132,6 +132,12 @@ public class CognitoHttpSecurity {
 	 * third party provider such as Google</li>
 	 * <li><code>GET &lt;base&gt;/callback</code>, where Cognito returns the
 	 * browser after a third party sign in</li>
+	 * <li><code>POST &lt;base&gt;/login/mfa</code>, to finish signing in with an
+	 * authenticator code</li>
+	 * <li><code>GET &lt;base&gt;/mfa</code>, <code>POST &lt;base&gt;/mfa/setup</code>,
+	 * <code>POST &lt;base&gt;/mfa/confirm</code> and
+	 * <code>POST &lt;base&gt;/mfa/disable</code>, to manage the signed in user's
+	 * authenticator app</li>
 	 * </ul>
 	 * Use with {@link #addCognitoSecurity}.
 	 *
@@ -144,7 +150,9 @@ public class CognitoHttpSecurity {
 		OfficeSection endpoints = office.addOfficeSection("COGNITO_LOGIN_ENDPOINTS",
 				ClassSectionSource.class.getName(), CognitoLoginEndpoints.class.getName());
 		String[][] routes = { { "POST", "/login", "login" }, { "POST", "/logout", "logout" }, { "GET", "/me", "me" },
-				{ "GET", "/login/{provider}", "signIn" }, { "GET", "/callback", "callback" } };
+				{ "GET", "/login/{provider}", "signIn" }, { "GET", "/callback", "callback" },
+				{ "POST", "/login/mfa", "loginMfa" }, { "GET", "/mfa", "mfa" }, { "POST", "/mfa/setup", "mfaSetup" },
+				{ "POST", "/mfa/confirm", "mfaConfirm" }, { "POST", "/mfa/disable", "mfaDisable" } };
 		for (String[] route : routes) {
 			office.link(web.getHttpInput(false, route[0], base + route[1]).getInput(),
 					endpoints.getOfficeSectionInput(route[2]));
