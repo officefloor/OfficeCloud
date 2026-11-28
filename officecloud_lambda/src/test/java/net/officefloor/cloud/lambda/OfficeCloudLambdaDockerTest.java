@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import javax.net.ssl.SSLContext;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Order;
@@ -106,6 +108,32 @@ public class OfficeCloudLambdaDockerTest {
 				HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/items/none")).GET().build(),
 				BodyHandlers.ofString());
 		assertEquals(404, missing.statusCode());
+	}
+
+	@UsesAwsEmulatorTest
+	public void filesKeptInS3() throws Exception {
+		URI file = functionUrl.getUrl().resolve("/api/files/note.txt");
+
+		// Store, through the function, into the bucket named by the stack's setting
+		HttpResponse<String> put = client.send(HttpRequest.newBuilder(file).header("Content-Type", "text/plain")
+				.PUT(HttpRequest.BodyPublishers.ofString("A note")).build(), BodyHandlers.ofString());
+		assertEquals(204, put.statusCode(), put.body());
+		HttpResponse<String> get = client.send(HttpRequest.newBuilder(file).GET().build(), BodyHandlers.ofString());
+		assertEquals(200, get.statusCode(), get.body());
+		assertEquals("A note", get.body());
+
+		// Download address made in the function, in path style, used from outside
+		HttpResponse<String> address = client.send(
+				HttpRequest.newBuilder(URI.create(file + "?download")).GET().build(), BodyHandlers.ofString());
+		assertEquals(200, address.statusCode(), address.body());
+		URI download = URI.create(address.body());
+		assertEquals("localhost", download.getHost(), "Path style, not a bucket host name");
+		SSLContext ssl = SSLContext.getInstance("TLS");
+		ssl.init(null, emulator.getTrustManagers(), null);
+		HttpResponse<String> downloaded = HttpClient.newBuilder().sslContext(ssl).build()
+				.send(HttpRequest.newBuilder(download).GET().build(), BodyHandlers.ofString());
+		assertEquals(200, downloaded.statusCode(), downloaded.body());
+		assertEquals("A note", downloaded.body());
 	}
 
 	@UsesAwsEmulatorTest

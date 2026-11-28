@@ -7,6 +7,9 @@ import java.util.Optional;
 
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
+import net.officefloor.cloud.s3.FileStoreManagedObjectSource;
+import net.officefloor.cloud.storage.FileStore;
+import net.officefloor.cloud.storage.StoredFile;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.compile.impl.ApplicationOfficeFloorSource;
 import net.officefloor.compile.spi.office.OfficeArchitect;
@@ -69,7 +72,8 @@ public class DockerTestApplication implements OfficeExtensionServiceFactory, Off
 	 * Services the requests.
 	 */
 	public static class Items {
-		public void service(ServerHttpConnection connection, KeyValueStore store) throws IOException {
+		public void service(ServerHttpConnection connection, KeyValueStore store, FileStore files)
+				throws IOException {
 			HttpRequest request = connection.getRequest();
 			HttpResponse response = connection.getResponse();
 			String path = request.getUri();
@@ -81,6 +85,31 @@ public class DockerTestApplication implements OfficeExtensionServiceFactory, Off
 			// Settings reach the function
 			if (path.equals("/api/greeting")) {
 				response.getEntityWriter().write(AwsDeployment.environmentSetting(GREETING_SETTING));
+				return;
+			}
+
+			// Files kept in S3, in AWS Emulator, with the bucket from a stack setting
+			if (path.startsWith("/api/files/")) {
+				String fileKey = "files/" + path.substring("/api/files/".length());
+				if (request.getMethod().getEnum() == HttpMethod.HttpMethodEnum.PUT) {
+					files.put(fileKey, request.getEntity().readAllBytes(), "text/plain");
+					response.setStatus(HttpStatus.NO_CONTENT);
+					return;
+				}
+				if (request.getUri().endsWith("?download")) {
+					response.getEntityWriter()
+							.write(files.downloadUrl(fileKey, java.time.Duration.ofMinutes(5), null).toString());
+					return;
+				}
+				Optional<StoredFile> file = files.get(fileKey);
+				if (file.isEmpty()) {
+					response.setStatus(HttpStatus.NOT_FOUND);
+					return;
+				}
+				try (StoredFile stored = file.get()) {
+					response.setContentType(stored.getContentType(), null);
+					response.getEntity().write(stored.getContent().readAllBytes());
+				}
 				return;
 			}
 
@@ -127,6 +156,9 @@ public class DockerTestApplication implements OfficeExtensionServiceFactory, Off
 				KeyValueStoreManagedObjectSource.class.getName());
 		store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, TABLE);
 		store.addOfficeManagedObject("STORE", ManagedObjectScope.THREAD);
+		OfficeManagedObjectSource files = officeArchitect.addOfficeManagedObjectSource("FILES",
+				FileStoreManagedObjectSource.class.getName());
+		files.addOfficeManagedObject("FILES", ManagedObjectScope.THREAD);
 		officeArchitect.addOfficeSection("SERVICE", ClassSectionSource.class.getName(), Items.class.getName());
 	}
 
