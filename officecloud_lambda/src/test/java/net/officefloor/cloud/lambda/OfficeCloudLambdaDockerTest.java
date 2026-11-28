@@ -1,0 +1,144 @@
+package net.officefloor.cloud.lambda;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+
+import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
+import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
+import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
+import net.officefloor.cloud.awsemulator.lambda.JavaLambdaContainer;
+import net.officefloor.cloud.awsemulator.lambda.LocalFunctionUrl;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.compile.OfficeFloorCompiler;
+
+/**
+ * End to end: the application runs in AWS's Lambda Java image, is reached over
+ * real HTTPS through a local function URL, and uses DynamoDB in AWS Emulator.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class OfficeCloudLambdaDockerTest {
+
+	@RegisterExtension
+	@Order(1)
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+
+	private static JavaLambdaContainer lambda;
+
+	private static LocalFunctionUrl functionUrl;
+
+	private static HttpClient client;
+
+	@BeforeAll
+	public static void start() throws Exception {
+		if (AbstractAwsEmulatorConnectJunit.isSkipAwsEmulator()) {
+			return;
+		}
+
+		// Describe the application while compiling, and deploy what it needs
+		DockerTestApplication.describing = true;
+		try {
+			OfficeFloorCompiler compiler = OfficeFloorCompiler.newOfficeFloorCompiler(null);
+			if (compiler.compile("OfficeFloor") == null) {
+				throw new IllegalStateException("Failed to compile the application");
+			}
+		} finally {
+			DockerTestApplication.describing = false;
+		}
+		emulator.getDeployment().ensureDeployed();
+
+		// Run the application in the Lambda image, behind a local function URL
+		lambda = new JavaLambdaContainer(emulator,
+				new JavaLambdaContainer.Configuration(OfficeCloudLambda.class.getName() + "::handleRequest")
+						.currentClassPath().environment(DockerTestApplication.ENVIRONMENT_VARIABLE, "true")
+						.environment(AwsDeployment.environmentVariable(DockerTestApplication.GREETING_SETTING),
+								"Hello from the template"));
+		functionUrl = new LocalFunctionUrl(new LocalFunctionUrl.Configuration(lambda));
+		client = HttpClient.newBuilder().sslContext(functionUrl.getSslContext()).build();
+	}
+
+	@AfterAll
+	public static void stop() throws Exception {
+		if (functionUrl != null) {
+			functionUrl.close();
+		}
+		if (lambda != null) {
+			lambda.close();
+		}
+	}
+
+	@UsesAwsEmulatorTest
+	public void itemsKeptInDynamoDb() throws Exception {
+		URI item = functionUrl.getUrl().resolve("/api/items/first");
+
+		// Store, through the function, into DynamoDB
+		HttpResponse<String> put = client.send(HttpRequest.newBuilder(item).header("Content-Type", "text/plain")
+				.PUT(HttpRequest.BodyPublishers.ofString("First item")).build(), BodyHandlers.ofString());
+		assertEquals(204, put.statusCode(), put.body());
+		List<String> cookies = put.headers().allValues("Set-Cookie");
+		assertEquals(1, cookies.size(), cookies.toString());
+		assertTrue(cookies.get(0).startsWith("__Host-officecloud_test=saved"), cookies.get(0));
+		assertTrue(cookies.get(0).contains("Secure"), cookies.get(0));
+
+		// Read it back
+		HttpResponse<String> get = client.send(HttpRequest.newBuilder(item).GET().build(), BodyHandlers.ofString());
+		assertEquals(200, get.statusCode(), get.body());
+		assertEquals("First item", get.body());
+		assertEquals("text/plain", get.headers().firstValue("Content-Type").orElse(null));
+
+		// Unknown item
+		HttpResponse<String> missing = client.send(
+				HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/items/none")).GET().build(),
+				BodyHandlers.ofString());
+		assertEquals(404, missing.statusCode());
+	}
+
+	@UsesAwsEmulatorTest
+	public void settingsArriveAsEnvironmentVariables() throws Exception {
+		HttpResponse<String> response = client.send(
+				HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/greeting")).GET().build(),
+				BodyHandlers.ofString());
+		assertEquals(200, response.statusCode(), response.body());
+		assertEquals("Hello from the template", response.body());
+	}
+
+	@UsesAwsEmulatorTest
+	public void frontEndSharesOriginWithFunction(@TempDir Path frontEnd) throws Exception {
+		Files.writeString(frontEnd.resolve("index.html"), "<html>Front end</html>");
+		try (LocalFunctionUrl cloudFront = new LocalFunctionUrl(
+				new LocalFunctionUrl.Configuration(lambda).frontEnd(frontEnd, "/api/"))) {
+			HttpClient browser = HttpClient.newBuilder().sslContext(cloudFront.getSslContext()).build();
+
+			// Front end, including paths of the front end's own routing
+			for (String path : new String[] { "/", "/index.html", "/account/settings" }) {
+				HttpResponse<String> page = browser.send(
+						HttpRequest.newBuilder(cloudFront.getUrl().resolve(path)).GET().build(),
+						BodyHandlers.ofString());
+				assertEquals(200, page.statusCode(), path);
+				assertEquals("<html>Front end</html>", page.body(), path);
+			}
+
+			// Function, on the same origin
+			HttpResponse<String> api = browser.send(
+					HttpRequest.newBuilder(cloudFront.getUrl().resolve("/api/greeting")).GET().build(),
+					BodyHandlers.ofString());
+			assertEquals("Hello from the template", api.body());
+		}
+	}
+
+}

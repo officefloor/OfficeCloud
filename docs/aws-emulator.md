@@ -59,14 +59,16 @@ A spike on 28 November 2026 showed this works against the emulator:
 
 * The application's jar and its libraries go in `/var/task` and `/var/task/lib`. A plain handler class works without `aws-lambda-java-core`.
 * The Lambda container runs in the emulator container's network, `--network container:<emulator>`, so `https://localhost:9297` reaches the emulator. Reaching it by container name fails, as the emulator's certificate only names `localhost`, `127.0.0.1` and `::1`.
-* The Runtime Interface Emulator listens on a port the emulator container already publishes, such as 9307, set by `--runtime-interface-emulator-address`. A container sharing another's network cannot publish ports of its own.
+* The Runtime Interface Emulator listens on a port the emulator container publishes, set by `--runtime-interface-emulator-address`, as a container sharing another's network cannot publish ports of its own. The emulator uses its listener ports, 9298 to 9307, for itself, so the emulator container also publishes the next port, 9308, for a Lambda function.
 * The AWS SDK reaches the emulator from `AWS_ENDPOINT_URL`, with the run's credentials in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
-* The JVM must trust the JDK's own certificates plus the emulator's CA, as one trust store given by `JAVA_TOOL_OPTIONS`. Nothing writes `truststore.p12` yet, so the test support must build it.
+* The JVM must trust the JDK's own certificates plus the emulator's CA, as one trust store given by `JAVA_TOOL_OPTIONS`. `JavaLambdaContainer` builds it for each run.
 * Settings reach the function as environment variables, as on AWS.
 * The first call took about 1.1 seconds, including JVM start. Later calls took about 10 ms.
 
 Limits: one request at a time, no memory limit and no SnapStart. So it checks behaviour, not timing or load.
 The Runtime Interface Emulator answers only Lambda's invoke call, `POST /2015-03-31/functions/function/invocations`, not function URL requests. So OfficeCloud's test support adds a local function URL: an HTTPS server turning real requests into function URL events and back.
+
+Built in `officecloud_awsemulator`, package `lambda`: `JavaLambdaContainer` runs a handler in the image this way, and `LocalFunctionUrl` is the local function URL, which can also serve a built front end on the same origin, as CloudFront does. `officecloud_lambda`'s `OfficeCloudLambdaDockerTest` runs an application end to end with them: over real HTTPS, in the Lambda image, keeping its data in DynamoDB in the emulator. Still to fix: `S3Connect` uses path style addresses only when a test deployment is present, so S3 from a Lambda container reaching the emulator would use bucket host names, which do not resolve. It should also use path style when `AWS_ENDPOINT_URL` is set.
 Still to check: the base image carries no licence label. If its terms matter, an image can be built from Corretto with the two Apache 2.0 parts.
 
 **CloudFormation fidelity is low.**

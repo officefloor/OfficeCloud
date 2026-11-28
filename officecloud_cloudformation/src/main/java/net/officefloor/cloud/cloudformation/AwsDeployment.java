@@ -187,6 +187,16 @@ public class AwsDeployment {
 	}
 
 	/**
+	 * Obtains the settings the stack produced, keyed by name, such as to pass to
+	 * a function as environment variables. Call after {@link #ensureDeployed()}.
+	 *
+	 * @return Settings recorded so far.
+	 */
+	public Map<String, String> getSettings() {
+		return Map.copyOf(this.settings);
+	}
+
+	/**
 	 * Obtains the {@link CloudFormationTemplate} to add to.
 	 *
 	 * @return {@link CloudFormationTemplate}.

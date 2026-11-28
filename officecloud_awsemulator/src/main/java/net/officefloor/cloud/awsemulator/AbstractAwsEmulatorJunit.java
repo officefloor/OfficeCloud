@@ -81,6 +81,16 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 	}
 
 	/**
+	 * Obtains the name of the emulator's container.
+	 *
+	 * @param port Port for the emulator.
+	 * @return Name of the container.
+	 */
+	public static String getContainerName(int port) {
+		return IMAGE_NAME + "-" + port;
+	}
+
+	/**
 	 * <p>
 	 * Starts AWS Emulator in Docker.
 	 * <p>
@@ -113,12 +123,13 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 		final String containerUser = user;
 
 		// Start the container
-		final String containerName = IMAGE_NAME + "-" + port;
+		final String containerName = getContainerName(port);
 		final String containerDirectory = CONTAINER_HOME + "/.aws/emulator/" + port;
-		// Publish the emulator port and resource endpoint ports, on loopback only
+		// Publish the emulator port, resource endpoint ports and the port for a
+		// Lambda function run next to the emulator, on loopback only
 		List<PortBinding> bindings = new ArrayList<>();
 		List<ExposedPort> exposed = new ArrayList<>();
-		for (int publish = port; publish <= (port + listenerPortCount); publish++) {
+		for (int publish = port; publish <= (port + listenerPortCount + 1); publish++) {
 			bindings.add(new PortBinding(Binding.bindIpAndPort("127.0.0.1", publish), ExposedPort.tcp(publish)));
 			exposed.add(ExposedPort.tcp(publish));
 		}
@@ -167,6 +178,27 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 	 */
 	public AbstractAwsEmulatorJunit(Configuration configuration) {
 		super(configuration);
+	}
+
+	/**
+	 * Obtains the name of the emulator's container, whose network a Lambda
+	 * function container joins.
+	 *
+	 * @return Name of the container.
+	 */
+	public String getContainerName() {
+		return getContainerName(this.getPort());
+	}
+
+	/**
+	 * Obtains the port published for a Lambda function run in the emulator's
+	 * network. It follows the resource endpoint ports, which the emulator uses
+	 * itself.
+	 *
+	 * @return Port for a Lambda function.
+	 */
+	public int getLambdaPort() {
+		return this.getLastListenerPort() + 1;
 	}
 
 	/**
