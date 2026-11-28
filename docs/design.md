@@ -200,7 +200,7 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 
 **Sessions held on the server.**
 The app client secret stays on the server, and so does every token.
-On sign in the server stores the tokens, encrypted, in a session in the key value store from `officecloud_dynamodb` and sets one `HttpOnly` cookie holding only the session id.
+On sign in the server stores the tokens in a session in the key value store from `officecloud_dynamodb` and sets one `HttpOnly` cookie holding a session id and a session secret. The table is keyed by the session id. The session secret is never stored. The tokens are encrypted with a key derived from both the session secret and a secret key in Parameter Store, so reading them needs the table, the secret key and the browser's cookie together.
 The browser never sees a token, and requests carry the cookie, not a bearer token.
 The front end knows it is signed in when `GET <base>/me` returns `200`.
 In TanStack, a Query `me` query feeds a Router `beforeLoad` guard. No sign in library is needed.

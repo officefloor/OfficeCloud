@@ -55,12 +55,12 @@ public class CognitoSessionHttpSecuritySource
 	}
 
 	/**
-	 * Obtains the session id from the request.
+	 * Obtains the session token from the request.
 	 *
 	 * @param request {@link HttpRequest}.
-	 * @return Session id, or <code>null</code> if none.
+	 * @return Session token, or <code>null</code> if none.
 	 */
-	public static String getSessionId(HttpRequest request) {
+	public static String getSessionToken(HttpRequest request) {
 		HttpRequestCookie cookie = request.getCookies().getCookie(CognitoSessions.SESSION_COOKIE);
 		if ((cookie == null) || (cookie.getValue() == null) || (cookie.getValue().isBlank())) {
 			return null;
@@ -74,11 +74,11 @@ public class CognitoSessionHttpSecuritySource
 	 * sites cannot send it.
 	 *
 	 * @param response  {@link HttpResponse}.
-	 * @param sessionId Session id. Empty with a zero age to clear the cookie.
+	 * @param sessionToken Session token. Empty with a zero age to clear the cookie.
 	 * @param maxAge    Age of the cookie in seconds.
 	 */
-	public static void setSessionCookie(HttpResponse response, String sessionId, long maxAge) {
-		response.getCookies().setCookie(CognitoSessions.SESSION_COOKIE, sessionId, (cookie) -> cookie
+	public static void setSessionCookie(HttpResponse response, String sessionToken, long maxAge) {
+		response.getCookies().setCookie(CognitoSessions.SESSION_COOKIE, sessionToken, (cookie) -> cookie
 				.setHttpOnly(true).setSecure(true).setPath("/").setMaxAge(maxAge).addExtension("SameSite=Strict"));
 	}
 
@@ -165,7 +165,7 @@ public class CognitoSessionHttpSecuritySource
 
 	@Override
 	public boolean ratify(Void credentials, RatifyContext<JwtHttpAccessControl> context) {
-		return getSessionId(context.getConnection().getRequest()) != null;
+		return getSessionToken(context.getConnection().getRequest()) != null;
 	}
 
 	@Override
@@ -180,12 +180,12 @@ public class CognitoSessionHttpSecuritySource
 		}
 
 		// Obtain the signed in user
-		String sessionId = getSessionId(request);
-		if (sessionId == null) {
+		String sessionToken = getSessionToken(request);
+		if (sessionToken == null) {
 			return;
 		}
 		CognitoSessions sessions = (CognitoSessions) context.getObject(Dependencies.SESSIONS);
-		Optional<CognitoSessions.SessionUser> user = sessions.authenticate(sessionId);
+		Optional<CognitoSessions.SessionUser> user = sessions.authenticate(sessionToken);
 		if (user.isEmpty()) {
 			setSessionCookie(connection.getResponse(), "", 0);
 			return;
@@ -205,10 +205,10 @@ public class CognitoSessionHttpSecuritySource
 	@Override
 	public void logout(LogoutContext<Dependencies, None> context) throws HttpException {
 		ServerHttpConnection connection = context.getConnection();
-		String sessionId = getSessionId(connection.getRequest());
-		if (sessionId != null) {
+		String sessionToken = getSessionToken(connection.getRequest());
+		if (sessionToken != null) {
 			CognitoSessions sessions = (CognitoSessions) context.getObject(Dependencies.SESSIONS);
-			sessions.end(sessionId);
+			sessions.end(sessionToken);
 		}
 		setSessionCookie(connection.getResponse(), "", 0);
 	}

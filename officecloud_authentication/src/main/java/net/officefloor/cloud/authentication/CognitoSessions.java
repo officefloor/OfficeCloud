@@ -1,7 +1,5 @@
 package net.officefloor.cloud.authentication;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -19,11 +17,13 @@ import tools.jackson.databind.ObjectMapper;
  * <p>
  * Sign in sessions held on the server, so the browser never sees a token.
  * <p>
- * The browser holds only a random session id, in a cookie. The tokens are kept
- * in a {@link KeyValueStore}, under a hash of the session id, so reading the
- * store does not give usable session ids. The tokens are encrypted by the
- * {@link SessionCipher} before they are stored, so reading the store does not
- * give usable tokens either. Expired access tokens are refreshed here, with
+ * The browser holds only the session token, in a cookie. It is two random
+ * values: <code>&lt;session id&gt;.&lt;session secret&gt;</code>. The tokens
+ * are kept in a {@link KeyValueStore}, under the session id. They are
+ * encrypted by the {@link SessionCipher} with a key derived from both the
+ * secret key and the session secret, which is never stored on the server. So
+ * the stored tokens can only be read with the store, the secret key and the
+ * browser's cookie together. Expired access tokens are refreshed here, with
  * the app client secret.
  * <p>
  * The access token is not checked against Cognito's signing keys. It is
@@ -74,18 +74,67 @@ public class CognitoSessions {
 	private static final ObjectMapper mapper = new ObjectMapper();
 
 	/**
-	 * Obtains the key in the {@link KeyValueStore} for the session id.
-	 *
-	 * @param sessionId Session id.
-	 * @return Key in the {@link KeyValueStore}.
+	 * Separates the session id from the session secret in the session token.
 	 */
-	public static String getStoreKey(String sessionId) {
-		try {
-			byte[] hash = MessageDigest.getInstance("SHA-256").digest(sessionId.getBytes(StandardCharsets.UTF_8));
-			return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
-		} catch (Exception ex) {
-			throw new IllegalStateException("Unable to hash session id", ex);
+	private static final char TOKEN_SEPARATOR = '.';
+
+	/**
+	 * Parts of a session token.
+	 */
+	private static class SessionToken {
+
+		private final String storeKey;
+
+		private final String sessionSecret;
+
+		private SessionToken(String storeKey, String sessionSecret) {
+			this.storeKey = storeKey;
+			this.sessionSecret = sessionSecret;
 		}
+	}
+
+	/**
+	 * Reads the session token.
+	 *
+	 * @param sessionToken Session token from the cookie.
+	 * @return {@link SessionToken}, or <code>null</code> if not valid.
+	 */
+	private static SessionToken parseSessionToken(String sessionToken) {
+		if (sessionToken == null) {
+			return null;
+		}
+		int separator = sessionToken.indexOf(TOKEN_SEPARATOR);
+		if ((separator <= 0) || (separator == sessionToken.length() - 1)
+				|| (sessionToken.indexOf(TOKEN_SEPARATOR, separator + 1) >= 0)) {
+			return null;
+		}
+		String sessionId = sessionToken.substring(0, separator);
+		String sessionSecret = sessionToken.substring(separator + 1);
+		return new SessionToken(sessionId, sessionSecret);
+	}
+
+	/**
+	 * Obtains the key in the {@link KeyValueStore} for the session token. It is
+	 * the session id only, so the session secret is never stored.
+	 *
+	 * @param sessionToken Session token from the cookie.
+	 * @return Key in the {@link KeyValueStore}, or <code>null</code> if not a
+	 *         valid session token.
+	 */
+	public static String getStoreKey(String sessionToken) {
+		SessionToken token = parseSessionToken(sessionToken);
+		return (token == null) ? null : token.storeKey;
+	}
+
+	/**
+	 * Creates a random value.
+	 *
+	 * @return Random value, Base64 encoded.
+	 */
+	private static String randomValue() {
+		byte[] bytes = new byte[32];
+		random.nextBytes(bytes);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 
 	/**
@@ -145,22 +194,22 @@ public class CognitoSessions {
 	 */
 	public static class NewSession {
 
-		private final String sessionId;
+		private final String sessionToken;
 
 		private final SessionUser user;
 
-		private NewSession(String sessionId, SessionUser user) {
-			this.sessionId = sessionId;
+		private NewSession(String sessionToken, SessionUser user) {
+			this.sessionToken = sessionToken;
 			this.user = user;
 		}
 
 		/**
-		 * Obtains the session id, for the cookie. Never log it.
+		 * Obtains the session token, for the cookie. Never log it.
 		 *
-		 * @return Session id.
+		 * @return Session token.
 		 */
-		public String getSessionId() {
-			return this.sessionId;
+		public String getSessionToken() {
+			return this.sessionToken;
 		}
 
 		/**
@@ -174,7 +223,7 @@ public class CognitoSessions {
 
 		@Override
 		public String toString() {
-			return "NewSession[" + this.user.getClaims().getUsername() + ", id=****]";
+			return "NewSession[" + this.user.getClaims().getUsername() + ", token=****]";
 		}
 	}
 
@@ -216,16 +265,17 @@ public class CognitoSessions {
 	/**
 	 * Encrypts the tokens for storing.
 	 *
-	 * @param values Session values, with the tokens readable.
-	 * @param key    Store key, binding the tokens to the session.
+	 * @param values     Session values, with the tokens readable.
+	 * @param encryption {@link SessionCipher.SessionEncryption} for the session.
 	 * @return Session values to store.
 	 */
-	private Map<String, String> encrypt(Map<String, String> values, String key) {
+	private static Map<String, String> encrypt(Map<String, String> values,
+			SessionCipher.SessionEncryption encryption) {
 		Map<String, String> stored = new HashMap<>(values);
 		for (String name : ENCRYPTED) {
 			String value = values.get(name);
 			if (value != null) {
-				stored.put(name, this.cipher.encrypt(value, key));
+				stored.put(name, encryption.encrypt(value));
 			}
 		}
 		return stored;
@@ -234,20 +284,72 @@ public class CognitoSessions {
 	/**
 	 * Decrypts the stored tokens.
 	 *
-	 * @param stored Stored session values.
-	 * @param key    Store key, binding the tokens to the session.
+	 * @param stored     Stored session values.
+	 * @param encryption {@link SessionCipher.SessionEncryption} for the session.
 	 * @return Session values, with the tokens readable.
 	 * @throws IllegalArgumentException If unable to decrypt.
 	 */
-	private Map<String, String> decrypt(Map<String, String> stored, String key) throws IllegalArgumentException {
+	private static Map<String, String> decrypt(Map<String, String> stored,
+			SessionCipher.SessionEncryption encryption) throws IllegalArgumentException {
 		Map<String, String> values = new HashMap<>(stored);
 		for (String name : ENCRYPTED) {
 			String value = stored.get(name);
 			if (value != null) {
-				values.put(name, this.cipher.decrypt(value, key));
+				values.put(name, encryption.decrypt(value));
 			}
 		}
 		return values;
+	}
+
+	/**
+	 * Session opened with its session token.
+	 */
+	private static class OpenSession {
+
+		private final String storeKey;
+
+		private final SessionCipher.SessionEncryption encryption;
+
+		private final Map<String, String> values;
+
+		private OpenSession(String storeKey, SessionCipher.SessionEncryption encryption,
+				Map<String, String> values) {
+			this.storeKey = storeKey;
+			this.encryption = encryption;
+			this.values = values;
+		}
+	}
+
+	/**
+	 * Opens the session. Only a session token holding the right session secret
+	 * opens it.
+	 *
+	 * @param sessionToken Session token from the cookie.
+	 * @return {@link OpenSession}, or empty if not a current session or the
+	 *         session secret is wrong.
+	 */
+	private Optional<OpenSession> open(String sessionToken) {
+		SessionToken token = parseSessionToken(sessionToken);
+		if (token == null) {
+			return Optional.empty();
+		}
+		SessionCipher.SessionEncryption encryption;
+		try {
+			encryption = this.cipher.forSession(token.sessionSecret, token.storeKey);
+		} catch (IllegalArgumentException ex) {
+			return Optional.empty();
+		}
+		Optional<Map<String, String>> stored = this.store.get(token.storeKey);
+		if (stored.isEmpty()) {
+			return Optional.empty();
+		}
+		try {
+			return Optional.of(new OpenSession(token.storeKey, encryption, decrypt(stored.get(), encryption)));
+		} catch (IllegalArgumentException ex) {
+			// Wrong session secret, key no longer available, or changed in the store.
+			// Not removed, so a request without the session secret cannot end it.
+			return Optional.empty();
+		}
 	}
 
 	/**
@@ -276,79 +378,72 @@ public class CognitoSessions {
 		values.put(REFRESH_TOKEN, tokens.getRefreshToken());
 		values.put(ACCESS_EXPIRES_AT, String.valueOf(now.getEpochSecond() + tokens.getExpiresInSeconds()));
 		values.put(SESSION_EXPIRES_AT, String.valueOf(sessionExpiresAt.getEpochSecond()));
-		String sessionId;
+		String sessionSecret = randomValue();
+		String sessionToken;
+		Map<String, String> stored;
 		String key;
 		do {
-			byte[] bytes = new byte[32];
-			random.nextBytes(bytes);
-			sessionId = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-			key = getStoreKey(sessionId);
-		} while (!this.store.putIfAbsent(key, this.encrypt(values, key), sessionExpiresAt));
-		return new NewSession(sessionId, user);
+			sessionToken = randomValue() + TOKEN_SEPARATOR + sessionSecret;
+			key = getStoreKey(sessionToken);
+			stored = encrypt(values, this.cipher.forSession(sessionSecret, key));
+		} while (!this.store.putIfAbsent(key, stored, sessionExpiresAt));
+		return new NewSession(sessionToken, user);
 	}
 
 	/**
 	 * Obtains the signed in user for the session, refreshing its tokens if needed.
 	 *
-	 * @param sessionId Session id.
+	 * @param sessionToken Session token from the cookie.
 	 * @return {@link SessionUser}, or empty if not signed in.
 	 */
-	public Optional<SessionUser> authenticate(String sessionId) {
-		return this.current(sessionId).map((values) -> this.toUser(values.get(ACCESS_TOKEN)));
+	public Optional<SessionUser> authenticate(String sessionToken) {
+		return this.current(sessionToken).map((values) -> this.toUser(values.get(ACCESS_TOKEN)));
 	}
 
 	/**
-	 * Ends the session, and signs the user out of every Cognito session.
+	 * Ends the session, and signs the user out of every Cognito session. Does
+	 * nothing without the right session secret.
 	 *
-	 * @param sessionId Session id.
+	 * @param sessionToken Session token from the cookie.
 	 */
-	public void end(String sessionId) {
-		Optional<Map<String, String>> values = this.current(sessionId);
-		if (values.isPresent()) {
-			try {
-				this.login.logout(values.get().get(ACCESS_TOKEN));
-			} catch (LoginFailedException ex) {
-				// Already signed out of Cognito
-			}
+	public void end(String sessionToken) {
+		Optional<Map<String, String>> values = this.current(sessionToken);
+		if (values.isEmpty()) {
+			return;
 		}
-		this.store.delete(getStoreKey(sessionId));
+		try {
+			this.login.logout(values.get().get(ACCESS_TOKEN));
+		} catch (LoginFailedException ex) {
+			// Already signed out of Cognito
+		}
+		this.store.delete(getStoreKey(sessionToken));
 	}
 
 	/**
 	 * Removes the session without signing out of Cognito, such as when replaced
-	 * by a new sign in.
+	 * by a new sign in. Does nothing without the right session secret.
 	 *
-	 * @param sessionId Session id.
+	 * @param sessionToken Session token from the cookie.
 	 */
-	public void discard(String sessionId) {
-		this.store.delete(getStoreKey(sessionId));
+	public void discard(String sessionToken) {
+		this.open(sessionToken).ifPresent((session) -> this.store.delete(session.storeKey));
 	}
 
 	/**
 	 * Obtains the current session values, refreshing the tokens if needed.
 	 *
-	 * @param sessionId Session id.
+	 * @param sessionToken Session token from the cookie.
 	 * @return Session values, or empty if not signed in.
 	 */
-	private Optional<Map<String, String>> current(String sessionId) {
-		if ((sessionId == null) || (sessionId.isBlank())) {
-			return Optional.empty();
-		}
+	private Optional<Map<String, String>> current(String sessionToken) {
 
-		// Obtain the session
-		String key = getStoreKey(sessionId);
-		Optional<Map<String, String>> stored = this.store.get(key);
-		if (stored.isEmpty()) {
+		// Open the session
+		Optional<OpenSession> open = this.open(sessionToken);
+		if (open.isEmpty()) {
 			return Optional.empty();
 		}
-		Map<String, String> values;
-		try {
-			values = this.decrypt(stored.get(), key);
-		} catch (IllegalArgumentException ex) {
-			// Key no longer available, or changed in the store
-			this.store.delete(key);
-			return Optional.empty();
-		}
+		OpenSession session = open.get();
+		Map<String, String> values = session.values;
 
 		// Determine if access token still current
 		long now = this.clock.instant().getEpochSecond();
@@ -363,7 +458,7 @@ public class CognitoSessions {
 		try {
 			tokens = this.login.refresh(values.get(REFRESH_TOKEN));
 		} catch (LoginFailedException ex) {
-			this.store.delete(key);
+			this.store.delete(session.storeKey);
 			return Optional.empty();
 		}
 		Map<String, String> refreshed = new HashMap<>(values);
@@ -374,7 +469,7 @@ public class CognitoSessions {
 		}
 		refreshed.put(ACCESS_EXPIRES_AT, String.valueOf(now + tokens.getExpiresInSeconds()));
 		Instant sessionExpiresAt = Instant.ofEpochSecond(Long.parseLong(values.get(SESSION_EXPIRES_AT)));
-		this.store.put(key, this.encrypt(refreshed, key), sessionExpiresAt);
+		this.store.put(session.storeKey, encrypt(refreshed, session.encryption), sessionExpiresAt);
 		return Optional.of(refreshed);
 	}
 

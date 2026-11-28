@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Base64;
 
 import javax.crypto.Cipher;
+import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -18,9 +19,16 @@ import net.officefloor.cloud.secrets.Secrets;
  * <p>
  * Encrypts the tokens of a session before they are stored, with AES GCM.
  * <p>
- * The key is a secret: 32 random bytes, Base64 encoded. A previous key may also
- * be given, so sessions stored before the key changed can still be read. Each
- * value is bound to its session, so it cannot be moved to another session.
+ * Each session's encryption key is derived, with HMAC SHA 256, from two parts:
+ * <ul>
+ * <li>the key held as a secret: 32 random bytes, Base64 encoded, and</li>
+ * <li>the session secret: a random value held only in the browser's cookie,
+ * never stored on the server.</li>
+ * </ul>
+ * So the stored tokens cannot be read with the secret key alone, nor with the
+ * cookie alone. A previous key may also be given, so sessions stored before the
+ * key changed can still be read. Each value is also bound to its session's
+ * store key.
  *
  * @author Daniel Sagenschneider
  */
@@ -39,7 +47,12 @@ public final class SessionCipher {
 	/**
 	 * Marks the format of an encrypted value.
 	 */
-	private static final String FORMAT = "v1.";
+	private static final String FORMAT = "v2.";
+
+	/**
+	 * Separates the derived keys from other uses of the key.
+	 */
+	private static final byte[] DERIVE_LABEL = "officecloud.session.v2\u0000".getBytes(StandardCharsets.UTF_8);
 
 	private static final int KEY_LENGTH = 32;
 
@@ -89,6 +102,8 @@ public final class SessionCipher {
 
 		private final SecretKeySpec key;
 
+		private final SecretKeySpec hmacKey;
+
 		private final byte[] id;
 
 		/**
@@ -109,10 +124,28 @@ public final class SessionCipher {
 						"Secret '" + name + "' must be " + KEY_LENGTH + " random bytes, Base64 encoded");
 			}
 			this.key = new SecretKeySpec(bytes, "AES");
+			this.hmacKey = new SecretKeySpec(bytes, "HmacSHA256");
 			try {
 				this.id = Arrays.copyOf(MessageDigest.getInstance("SHA-256").digest(bytes), KEY_ID_LENGTH);
 			} catch (Exception ex) {
 				throw new IllegalStateException("Unable to identify session key", ex);
+			}
+		}
+
+		/**
+		 * Derives the encryption key for a session.
+		 *
+		 * @param sessionSecret Session secret.
+		 * @return Encryption key for the session.
+		 */
+		private SecretKeySpec derive(byte[] sessionSecret) {
+			try {
+				Mac mac = Mac.getInstance("HmacSHA256");
+				mac.init(this.hmacKey);
+				mac.update(DERIVE_LABEL);
+				return new SecretKeySpec(mac.doFinal(sessionSecret), "AES");
+			} catch (Exception ex) {
+				throw new IllegalStateException("Unable to derive session key", ex);
 			}
 		}
 	}
@@ -139,73 +172,115 @@ public final class SessionCipher {
 	}
 
 	/**
-	 * Encrypts the value.
+	 * Obtains the cipher for one session.
 	 *
-	 * @param value   Value.
-	 * @param binding Binds the value to its session, such as the store key.
-	 * @return Encrypted value.
+	 * @param sessionSecret Session secret, from the cookie only.
+	 * @param binding       Binds the values to the session, such as its store key.
+	 * @return {@link SessionEncryption} for the session.
+	 * @throws IllegalArgumentException If the session secret is not valid.
 	 */
-	public String encrypt(String value, String binding) {
+	public SessionEncryption forSession(String sessionSecret, String binding) throws IllegalArgumentException {
+		byte[] secret;
 		try {
-			byte[] iv = new byte[IV_LENGTH];
-			random.nextBytes(iv);
-			Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-			cipher.init(Cipher.ENCRYPT_MODE, this.current.key, new GCMParameterSpec(TAG_BITS, iv));
-			cipher.updateAAD(binding.getBytes(StandardCharsets.UTF_8));
-			byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-			ByteBuffer buffer = ByteBuffer.allocate(KEY_ID_LENGTH + IV_LENGTH + encrypted.length);
-			buffer.put(this.current.id).put(iv).put(encrypted);
-			return FORMAT + Base64.getUrlEncoder().withoutPadding().encodeToString(buffer.array());
-		} catch (Exception ex) {
-			throw new IllegalStateException("Unable to encrypt session", ex);
+			secret = Base64.getUrlDecoder().decode(sessionSecret);
+		} catch (IllegalArgumentException ex) {
+			throw new IllegalArgumentException("Not a session secret");
 		}
+		if (secret.length < 16) {
+			throw new IllegalArgumentException("Not a session secret");
+		}
+		return new SessionEncryption(secret, binding.getBytes(StandardCharsets.UTF_8));
 	}
 
 	/**
-	 * Decrypts the value.
-	 *
-	 * @param encrypted Encrypted value.
-	 * @param binding   Binding used to encrypt.
-	 * @return Value.
-	 * @throws IllegalArgumentException If unable to decrypt, such as the key no
-	 *                                  longer being available, or the value being
-	 *                                  changed or moved.
+	 * Encrypts and decrypts the values of one session.
 	 */
-	public String decrypt(String encrypted, String binding) throws IllegalArgumentException {
-		if ((encrypted == null) || (!encrypted.startsWith(FORMAT))) {
-			throw new IllegalArgumentException("Not an encrypted session value");
-		}
-		byte[] bytes;
-		try {
-			bytes = Base64.getUrlDecoder().decode(encrypted.substring(FORMAT.length()));
-		} catch (IllegalArgumentException ex) {
-			throw new IllegalArgumentException("Not an encrypted session value");
-		}
-		if (bytes.length < KEY_ID_LENGTH + IV_LENGTH + (TAG_BITS / 8)) {
-			throw new IllegalArgumentException("Not an encrypted session value");
+	public final class SessionEncryption {
+
+		private final byte[] sessionSecret;
+
+		private final byte[] binding;
+
+		private SessionEncryption(byte[] sessionSecret, byte[] binding) {
+			this.sessionSecret = sessionSecret;
+			this.binding = binding;
 		}
 
-		// Find the key
-		byte[] id = Arrays.copyOfRange(bytes, 0, KEY_ID_LENGTH);
-		Key key;
-		if (Arrays.equals(id, this.current.id)) {
-			key = this.current;
-		} else if ((this.previous != null) && (Arrays.equals(id, this.previous.id))) {
-			key = this.previous;
-		} else {
-			throw new IllegalArgumentException("Session key no longer available");
+		/**
+		 * Encrypts the value, with the current key.
+		 *
+		 * @param value Value.
+		 * @return Encrypted value.
+		 */
+		public String encrypt(String value) {
+			Key current = SessionCipher.this.current;
+			try {
+				byte[] iv = new byte[IV_LENGTH];
+				random.nextBytes(iv);
+				Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+				cipher.init(Cipher.ENCRYPT_MODE, current.derive(this.sessionSecret), new GCMParameterSpec(TAG_BITS, iv));
+				cipher.updateAAD(this.binding);
+				byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+				ByteBuffer buffer = ByteBuffer.allocate(KEY_ID_LENGTH + IV_LENGTH + encrypted.length);
+				buffer.put(current.id).put(iv).put(encrypted);
+				return FORMAT + Base64.getUrlEncoder().withoutPadding().encodeToString(buffer.array());
+			} catch (Exception ex) {
+				throw new IllegalStateException("Unable to encrypt session", ex);
+			}
 		}
 
-		// Decrypt
-		try {
-			Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-			cipher.init(Cipher.DECRYPT_MODE, key.key,
-					new GCMParameterSpec(TAG_BITS, bytes, KEY_ID_LENGTH, IV_LENGTH));
-			cipher.updateAAD(binding.getBytes(StandardCharsets.UTF_8));
-			byte[] value = cipher.doFinal(bytes, KEY_ID_LENGTH + IV_LENGTH, bytes.length - KEY_ID_LENGTH - IV_LENGTH);
-			return new String(value, StandardCharsets.UTF_8);
-		} catch (Exception ex) {
-			throw new IllegalArgumentException("Session value was changed or moved");
+		/**
+		 * Decrypts the value.
+		 *
+		 * @param encrypted Encrypted value.
+		 * @return Value.
+		 * @throws IllegalArgumentException If unable to decrypt, such as the wrong
+		 *                                  session secret, the key no longer being
+		 *                                  available, or the value being changed or
+		 *                                  moved.
+		 */
+		public String decrypt(String encrypted) throws IllegalArgumentException {
+			if ((encrypted == null) || (!encrypted.startsWith(FORMAT))) {
+				throw new IllegalArgumentException("Not an encrypted session value");
+			}
+			byte[] bytes;
+			try {
+				bytes = Base64.getUrlDecoder().decode(encrypted.substring(FORMAT.length()));
+			} catch (IllegalArgumentException ex) {
+				throw new IllegalArgumentException("Not an encrypted session value");
+			}
+			if (bytes.length < KEY_ID_LENGTH + IV_LENGTH + (TAG_BITS / 8)) {
+				throw new IllegalArgumentException("Not an encrypted session value");
+			}
+
+			// Find the key
+			byte[] id = Arrays.copyOfRange(bytes, 0, KEY_ID_LENGTH);
+			Key key;
+			if (Arrays.equals(id, SessionCipher.this.current.id)) {
+				key = SessionCipher.this.current;
+			} else if ((SessionCipher.this.previous != null) && (Arrays.equals(id, SessionCipher.this.previous.id))) {
+				key = SessionCipher.this.previous;
+			} else {
+				throw new IllegalArgumentException("Session key no longer available");
+			}
+
+			// Decrypt
+			try {
+				Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+				cipher.init(Cipher.DECRYPT_MODE, key.derive(this.sessionSecret),
+						new GCMParameterSpec(TAG_BITS, bytes, KEY_ID_LENGTH, IV_LENGTH));
+				cipher.updateAAD(this.binding);
+				byte[] value = cipher.doFinal(bytes, KEY_ID_LENGTH + IV_LENGTH,
+						bytes.length - KEY_ID_LENGTH - IV_LENGTH);
+				return new String(value, StandardCharsets.UTF_8);
+			} catch (Exception ex) {
+				throw new IllegalArgumentException("Unable to decrypt session value");
+			}
+		}
+
+		@Override
+		public String toString() {
+			return "SessionEncryption[****]";
 		}
 	}
 

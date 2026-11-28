@@ -77,14 +77,14 @@ public class CognitoLoginEndpoints {
 			return;
 		}
 
-		// Replace any previous session, so a session id is never reused
-		String previousSessionId = CognitoSessionHttpSecuritySource.getSessionId(request);
-		if (previousSessionId != null) {
-			sessions.discard(previousSessionId);
+		// Replace any previous session, so a session token is never reused
+		String previousSessionToken = CognitoSessionHttpSecuritySource.getSessionToken(request);
+		if (previousSessionToken != null) {
+			sessions.discard(previousSessionToken);
 		}
 
-		// Only the session id goes to the browser
-		CognitoSessionHttpSecuritySource.setSessionCookie(connection.getResponse(), session.getSessionId(),
+		// Only the session token goes to the browser
+		CognitoSessionHttpSecuritySource.setSessionCookie(connection.getResponse(), session.getSessionToken(),
 				CognitoSessions.SESSION_DURATION.getSeconds());
 		sendUser(connection, session.getUser().getClaims(), session.getUser().getGroups());
 	}
@@ -103,9 +103,9 @@ public class CognitoLoginEndpoints {
 			sendError(connection, HttpStatus.FORBIDDEN, "Sign out from another site is not allowed");
 			return;
 		}
-		String sessionId = CognitoSessionHttpSecuritySource.getSessionId(request);
-		if (sessionId != null) {
-			sessions.end(sessionId);
+		String sessionToken = CognitoSessionHttpSecuritySource.getSessionToken(request);
+		if (sessionToken != null) {
+			sessions.end(sessionToken);
 		}
 		CognitoSessionHttpSecuritySource.setSessionCookie(connection.getResponse(), "", 0);
 		connection.getResponse().getHeaders().addHeader("Cache-Control", "no-store");

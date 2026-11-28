@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -168,10 +169,16 @@ public class CognitoLoginTest {
 	}
 
 	@Test
-	public void storeKeyHidesSessionId() {
-		String key = CognitoSessions.getStoreKey("session-id");
-		assertEquals(key, CognitoSessions.getStoreKey("session-id"), "Should be the same each time");
-		assertFalse(key.contains("session-id"), "Should not contain the session id");
+	public void storeKeyFromSessionIdOnly() {
+		String key = CognitoSessions.getStoreKey("session-id.session-secret");
+		assertEquals("session-id", key, "Should be the session id only");
+		assertFalse(key.contains("session-secret"), "Should not contain the session secret");
+		assertNotEquals(key, CognitoSessions.getStoreKey("other-id.session-secret"));
+
+		// Not valid session tokens
+		for (String token : new String[] { null, "", "no-secret", ".secret", "id.", "a.b.c" }) {
+			assertNull(CognitoSessions.getStoreKey(token), "Not valid: " + token);
+		}
 	}
 
 	@Test
@@ -224,9 +231,9 @@ public class CognitoLoginTest {
 	public void tokensKeptOnServer() throws Exception {
 		String sessionId = sessionId(PLAIN);
 
-		// Kept under a hash of the session id
+		// Kept under the session id, never the session secret
 		KeyValueStore store = store();
-		assertTrue(store.get(sessionId).isEmpty(), "Must not be kept under the session id");
+		assertEquals(sessionId.substring(0, sessionId.indexOf('.')), CognitoSessions.getStoreKey(sessionId));
 		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionId)).orElseThrow();
 
 		// Tokens are not readable in the store
@@ -337,7 +344,7 @@ public class CognitoLoginTest {
 		// Expired access token and a refresh token Cognito refuses
 		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
 		session.put(CognitoSessions.ACCESS_EXPIRES_AT, "0");
-		session.put(CognitoSessions.REFRESH_TOKEN, cipher().encrypt("not-a-refresh-token", key));
+		session.put(CognitoSessions.REFRESH_TOKEN, encryption(sessionId).encrypt("not-a-refresh-token"));
 		store.put(key, session, Instant.now().plusSeconds(3600));
 
 		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
@@ -345,16 +352,56 @@ public class CognitoLoginTest {
 	}
 
 	@UsesAwsEmulatorTest
-	public void tokensMovedToOtherSessionRefused() throws Exception {
-		KeyValueStore store = store();
-		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionId(ADMIN))).orElseThrow();
+	public void sessionSecretNotStored() throws Exception {
+		String sessionToken = sessionId(PLAIN);
+		String sessionSecret = sessionToken.substring(sessionToken.indexOf('.') + 1);
+		String key = CognitoSessions.getStoreKey(sessionToken);
+		assertFalse(key.contains(sessionSecret), "Store key must not hold the session secret");
+		for (String value : store().get(key).orElseThrow().values()) {
+			assertFalse(value.contains(sessionSecret), "Store must not hold the session secret");
+		}
+	}
 
-		// Copy the encrypted tokens to a made up session
-		String madeUpKey = CognitoSessions.getStoreKey("made-up-session");
-		store.put(madeUpKey, stored, Instant.now().plusSeconds(3600));
-		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", "made-up-session").getStatus(),
+	@UsesAwsEmulatorTest
+	public void secretKeyWithoutSessionSecretCannotDecrypt() throws Exception {
+		String sessionToken = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionToken);
+		String stored = store().get(key).orElseThrow().get(CognitoSessions.ACCESS_TOKEN);
+
+		// Has the secret key and the store, but guesses the session secret
+		SessionCipher.SessionEncryption guess = cipher().forSession(SessionCipher.generateKey().replace('+', '-')
+				.replace('/', '_').replace("=", ""), key);
+		assertThrows(IllegalArgumentException.class, () -> guess.decrypt(stored));
+		assertEquals(3, encryption(sessionToken).decrypt(stored).split("\\.").length,
+				"Opens with the session secret");
+	}
+
+	@UsesAwsEmulatorTest
+	public void wrongSessionSecretRefused() throws Exception {
+		String sessionToken = sessionId(PLAIN);
+		String sessionId = sessionToken.substring(0, sessionToken.indexOf('.'));
+		String wrong = sessionId + "." + sessionId(PLAIN).substring(sessionToken.indexOf('.') + 1);
+
+		// Right session id, wrong session secret
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", wrong).getStatus());
+		assertEquals(HttpStatus.NO_CONTENT,
+				server.send(post("/auth/logout").cookie(CognitoSessions.SESSION_COOKIE, wrong)).getStatus());
+
+		// Without the session secret the session cannot be ended
+		assertEquals(HttpStatus.OK, get("/auth/me", sessionToken).getStatus(), "Session should remain");
+	}
+
+	@UsesAwsEmulatorTest
+	public void tokensMovedToOtherSessionRefused() throws Exception {
+		String sessionToken = sessionId(ADMIN);
+		KeyValueStore store = store();
+		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionToken)).orElseThrow();
+
+		// Copy the encrypted tokens to another session id, with the same session secret
+		String madeUp = "made-up-session" + sessionToken.substring(sessionToken.indexOf('.'));
+		store.put(CognitoSessions.getStoreKey(madeUp), stored, Instant.now().plusSeconds(3600));
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", madeUp).getStatus(),
 				"Tokens are bound to their session");
-		assertTrue(store.get(madeUpKey).isEmpty(), "Should remove the session");
 	}
 
 	@UsesAwsEmulatorTest
@@ -425,11 +472,17 @@ public class CognitoLoginTest {
 				new SessionCipher.Key(SessionCipher.DEFAULT_KEY_SECRET, secret(SessionCipher.DEFAULT_KEY_SECRET)), null);
 	}
 
-	private static Map<String, String> session(String sessionId) {
-		String key = CognitoSessions.getStoreKey(sessionId);
+	private static SessionCipher.SessionEncryption encryption(String sessionToken) {
+		String sessionSecret = sessionToken.substring(sessionToken.indexOf('.') + 1);
+		return cipher().forSession(sessionSecret, CognitoSessions.getStoreKey(sessionToken));
+	}
+
+	private static Map<String, String> session(String sessionToken) {
+		String key = CognitoSessions.getStoreKey(sessionToken);
+		SessionCipher.SessionEncryption encryption = encryption(sessionToken);
 		Map<String, String> session = new HashMap<>(store().get(key).orElseThrow());
 		for (String name : CognitoSessions.ENCRYPTED) {
-			session.put(name, cipher().decrypt(session.get(name), key));
+			session.put(name, encryption.decrypt(session.get(name)));
 		}
 		return session;
 	}
