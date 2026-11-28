@@ -15,7 +15,6 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
 import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
-import net.officefloor.cloud.dynamodb.test.DynamoDbExtension;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
 import net.officefloor.compile.test.managedobject.ManagedObjectLoaderUtil;
@@ -24,6 +23,12 @@ import net.officefloor.compile.test.officefloor.CompileOfficeFloor;
 import net.officefloor.frame.api.manage.OfficeFloor;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.plugin.section.clazz.Parameter;
+import software.amazon.awssdk.services.dynamodb.model.TimeToLiveStatus;
+import software.amazon.awssdk.services.dynamodb.model.TableDescription;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import java.util.List;
 
 /**
  * Tests the {@link KeyValueStoreManagedObjectSource}.
@@ -38,9 +43,6 @@ public class KeyValueStoreManagedObjectSourceTest {
 	@Order(1)
 	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
 
-	@RegisterExtension
-	@Order(2)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(TABLE);
 
 	@Test
 	public void specification() {
@@ -72,9 +74,53 @@ public class KeyValueStoreManagedObjectSourceTest {
 		}
 		assertNull(StoreSection.failure, "Should store: " + StoreSection.failure);
 
-		// Confirm stored in the table
-		DynamoDbKeyValueStore store = new DynamoDbKeyValueStore(dynamo.getDynamoDbClient(), TABLE, Clock.systemUTC());
-		assertEquals(Optional.of(Map.of("value", "stored")), store.get("injected"));
+		// Confirm the compile described the table, and it was deployed
+		try (DynamoDbClient client = emulator.client(DynamoDbClient.builder())) {
+			DynamoDbKeyValueStore store = new DynamoDbKeyValueStore(client, TABLE, Clock.systemUTC());
+			assertEquals(Optional.of(Map.of("value", "stored")), store.get("injected"));
+			TableDescription table = client.describeTable((request) -> request.tableName(TABLE)).table();
+			assertEquals(5L, table.provisionedThroughput().readCapacityUnits());
+			assertEquals(5L, table.provisionedThroughput().writeCapacityUnits());
+			assertEquals(TimeToLiveStatus.ENABLED, client.describeTimeToLive((request) -> request.tableName(TABLE))
+					.timeToLiveDescription().timeToLiveStatus());
+		}
+	}
+
+	@Test
+	public void describesTableWhileCompiling() throws Throwable {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
+		AwsDeployment.setCurrent(collect);
+		try {
+			CompileOfficeFloor compile = new CompileOfficeFloor();
+			compile.office((context) -> {
+				OfficeManagedObjectSource mos = context.getOfficeArchitect()
+						.addOfficeManagedObjectSource("STORE", KeyValueStoreManagedObjectSource.class.getName());
+				mos.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, "compiled-table");
+				mos.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_READ_CAPACITY, "3");
+				mos.addOfficeManagedObject("STORE", ManagedObjectScope.THREAD);
+				context.addSection("SECTION", StoreSection.class);
+			});
+			compile.compileOfficeFloor();
+		} finally {
+			AwsDeployment.setCurrent(previous);
+		}
+
+		// Table and least access, from configuration alone
+		CloudFormationTemplate template = collect.getTemplate();
+		CloudFormationTemplate.Resource table = template.getResources().get("TableCompiledTable");
+		assertEquals("AWS::DynamoDB::Table", table.getType());
+		assertEquals("compiled-table", table.getProperties().get("TableName"));
+		assertEquals("PROVISIONED", table.getProperties().get("BillingMode"));
+		assertEquals(Map.of("ReadCapacityUnits", 3L, "WriteCapacityUnits", 5L),
+				table.getProperties().get("ProvisionedThroughput"));
+		assertEquals(Map.of("AttributeName", "expiresAt", "Enabled", true),
+				table.getProperties().get("TimeToLiveSpecification"));
+		assertEquals(1, template.getStatements().size());
+		assertEquals(List.of("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"),
+				template.getStatements().get(0).getActions());
+		assertEquals(CloudFormationTemplate.getAtt("TableCompiledTable", "Arn"),
+				template.getStatements().get(0).getResource());
 	}
 
 	public static class StoreSection {

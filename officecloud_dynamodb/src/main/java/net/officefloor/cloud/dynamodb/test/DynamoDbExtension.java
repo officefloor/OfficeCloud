@@ -112,6 +112,31 @@ public class DynamoDbExtension implements BeforeAllCallback, BeforeEachCallback,
 	}
 
 	/**
+	 * Resource type of a DynamoDB table, for
+	 * <code>AwsEmulatorExtension.adjust</code>.
+	 */
+	public static final String TABLE_TYPE = "AWS::DynamoDB::Table";
+
+	/**
+	 * <p>
+	 * Sets the capacity of the tables an application's compile describes, for
+	 * <code>AwsEmulatorExtension.adjust</code>:
+	 *
+	 * <pre>
+	 * new AwsEmulatorExtension().adjust(DynamoDbExtension.TABLE_TYPE, DynamoDbExtension.capacity(25, 25))
+	 * </pre>
+	 *
+	 * @param readCapacity  Read capacity units.
+	 * @param writeCapacity Write capacity units.
+	 * @return Change to the table's properties.
+	 */
+	public static java.util.function.Consumer<java.util.Map<String, Object>> capacity(long readCapacity,
+			long writeCapacity) {
+		return (properties) -> properties.put("ProvisionedThroughput",
+				java.util.Map.of("ReadCapacityUnits", readCapacity, "WriteCapacityUnits", writeCapacity));
+	}
+
+	/**
 	 * Capacity for tests that make many requests quickly: the whole DynamoDB
 	 * Always Free allowance. Not for deployment, where it is shared by every
 	 * table.

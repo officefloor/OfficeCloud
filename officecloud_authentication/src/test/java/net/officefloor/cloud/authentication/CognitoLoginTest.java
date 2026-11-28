@@ -51,6 +51,7 @@ import net.officefloor.web.compile.WebCompileOfficeFloor;
 import net.officefloor.web.security.HttpAccess;
 import net.officefloor.web.security.build.HttpSecurityArchitect;
 import net.officefloor.web.security.build.HttpSecurityArchitectEmployer;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -79,7 +80,8 @@ public class CognitoLoginTest {
 
 	@RegisterExtension
 	@Order(1)
-	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension().adjust(DynamoDbExtension.TABLE_TYPE,
+			DynamoDbExtension.capacity(DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS));
 
 	@RegisterExtension
 	@Order(2)
@@ -89,11 +91,6 @@ public class CognitoLoginTest {
 	@Order(3)
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(ADMIN, PASSWORD, "admin")
 			.user(PLAIN, PASSWORD);
-
-	@RegisterExtension
-	@Order(4)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(SESSIONS_TABLE,
-			DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS);
 
 	private static MockHttpServer server;
 
@@ -230,15 +227,16 @@ public class CognitoLoginTest {
 		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionId)).orElseThrow();
 
 		// Every value is encrypted, so none can be read or changed in the store
+		Map<String, String> session = session(sessionId);
 		assertEquals(Set.of(CognitoSessions.ENCRYPTED), stored.keySet(), "Should only hold encrypted values");
 		for (String name : CognitoSessions.ENCRYPTED) {
 			String value = stored.get(name);
 			assertNotNull(value, "Should hold " + name);
-			assertFalse(value.contains("eyJ"), name + " must be encrypted");
+			assertTrue(value.startsWith("v2."), name + " must be in the encrypted format");
+			assertFalse(value.contains(session.get(name)), name + " must not hold its plain value");
 		}
 
 		// Readable with the key
-		Map<String, String> session = session(sessionId);
 		assertEquals(3, session.get(CognitoSessions.ACCESS_TOKEN).split("\\.").length, "Should hold access token");
 		assertNull(session.get("idToken"), "ID token is not kept");
 
@@ -600,7 +598,7 @@ public class CognitoLoginTest {
 	}
 
 	private static long storeExpiry(String key) {
-		return Long.parseLong(dynamo.getDynamoDbClient()
+		return Long.parseLong(dynamoClient()
 				.getItem((request) -> request.tableName(SESSIONS_TABLE).key(Map.of(DynamoDbKeyValueStore.KEY_ATTRIBUTE,
 						AttributeValue.fromS(key))))
 				.item().get(DynamoDbKeyValueStore.EXPIRES_AT_ATTRIBUTE).n());
@@ -639,8 +637,17 @@ public class CognitoLoginTest {
 		return session;
 	}
 
+	private static DynamoDbClient dynamoClient;
+
+	private static DynamoDbClient dynamoClient() {
+		if (dynamoClient == null) {
+			dynamoClient = emulator.client(DynamoDbClient.builder());
+		}
+		return dynamoClient;
+	}
+
 	private static KeyValueStore store() {
-		return new DynamoDbKeyValueStore(dynamo.getDynamoDbClient(), SESSIONS_TABLE, Clock.systemUTC());
+		return new DynamoDbKeyValueStore(dynamoClient(), SESSIONS_TABLE, Clock.systemUTC());
 	}
 
 	private static MockHttpRequestBuilder post(String path) {

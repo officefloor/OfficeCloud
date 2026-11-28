@@ -169,11 +169,60 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 		super(configuration);
 	}
 
+	/**
+	 * <p>
+	 * System property to stop the emulator after each test class. By default it is
+	 * left running, so later test classes and later test runs start quickly.
+	 * <p>
+	 * Either way, the first start in each test run replaces any emulator left
+	 * running, so every run begins with a clean emulator.
+	 */
+	public static final String STOP_SYSTEM_PROPERTY = "officecloud.emulator.stop";
+
+	/**
+	 * Ports already given a clean emulator in this test run.
+	 */
+	private static final java.util.Set<Integer> cleanedPorts = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Indicates whether to stop the emulator after each test class.
+	 *
+	 * @return <code>true</code> to stop.
+	 */
+	public static boolean isStopAfterTests() {
+		return Boolean.parseBoolean(System.getProperty(STOP_SYSTEM_PROPERTY, "false"));
+	}
+
 	@Override
 	protected void extendStart() throws Exception {
 		this.network = OfficeFloorDockerUtil.ensureNetworkAvailable(NETWORK_NAME);
-		this.emulator = startAwsEmulator(this.getPort(),
-				this.getLastListenerPort() - this.getPort(), NETWORK_NAME);
+		int port = this.getPort();
+		int listenerPortCount = this.getLastListenerPort() - port;
+
+		// First start of the run: replace any emulator left running, as the
+		// emulator has no reset, so the run begins clean
+		if (cleanedPorts.add(port)) {
+			Path caFile = getEmulatorDirectory(port).resolve(CA_FILE_NAME);
+			if (Files.isRegularFile(caFile)) {
+				startAwsEmulator(port, listenerPortCount, NETWORK_NAME).close();
+			}
+			deleteRunFiles(port);
+		}
+		this.emulator = startAwsEmulator(port, listenerPortCount, NETWORK_NAME);
+	}
+
+	/**
+	 * Deletes the files an emulator writes on starting.
+	 *
+	 * @param port Port of the emulator.
+	 * @throws Exception If fails to delete.
+	 */
+	private static void deleteRunFiles(int port) throws Exception {
+		Path directory = getEmulatorDirectory(port);
+		for (String fileName : new String[] { CA_FILE_NAME, CREDENTIALS_FILE_NAME, CONFIG_FILE_NAME,
+				TRUST_STORE_FILE_NAME }) {
+			Files.deleteIfExists(directory.resolve(fileName));
+		}
 	}
 
 	@Override
@@ -187,6 +236,14 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 
 	@Override
 	protected void extendStop() throws Exception {
+
+		// Left running for the next test class and test run, unless asked to stop
+		if (!isStopAfterTests()) {
+			this.emulator = null;
+			this.network = null;
+			return;
+		}
+
 		try {
 			try {
 				// Stop the emulator
@@ -205,11 +262,8 @@ public class AbstractAwsEmulatorJunit extends AbstractAwsEmulatorConnectJunit {
 			this.network = null;
 
 			// The container is killed, so remove the files it leaves behind
-			Path directory = getEmulatorDirectory(this.getPort());
-			for (String fileName : new String[] { CA_FILE_NAME, CREDENTIALS_FILE_NAME, CONFIG_FILE_NAME,
-					TRUST_STORE_FILE_NAME }) {
-				Files.deleteIfExists(directory.resolve(fileName));
-			}
+			cleanedPorts.remove(this.getPort());
+			deleteRunFiles(this.getPort());
 		}
 	}
 

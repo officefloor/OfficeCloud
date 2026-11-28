@@ -21,6 +21,7 @@
 		<url>https://officefloor.net</url>
 	</organization>
 	<modules>
+		<module>officecloud_cloudformation</module>
 		<module>officecloud_awsemulator</module>
 		<module>officecloud_secrets</module>
 		<module>officecloud_database</module>

@@ -11,13 +11,18 @@ import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -29,6 +34,11 @@ import software.amazon.awssdk.profiles.Profile;
 import software.amazon.awssdk.profiles.ProfileFile;
 import software.amazon.awssdk.profiles.ProfileProperty;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.cloudformation.CloudFormationClient;
+import software.amazon.awssdk.services.cloudformation.model.Capability;
+import software.amazon.awssdk.services.cloudformation.model.CloudFormationException;
+import software.amazon.awssdk.services.cloudformation.model.Stack;
+import software.amazon.awssdk.services.cloudformation.model.StackEvent;
 
 /**
  * <p>
@@ -202,6 +212,48 @@ public class AbstractAwsEmulatorConnectJunit {
 	private AwsCredentialsProvider credentialsProvider = null;
 
 	/**
+	 * Changes to resources before deploying, such as raising capacity.
+	 */
+	private final List<Map.Entry<String, Consumer<Map<String, Object>>>> adjustments = new ArrayList<>();
+
+	/**
+	 * {@link AwsDeployment} while started.
+	 */
+	private AwsDeployment deployment = null;
+
+	/**
+	 * Name of the stack deployed, once deployed.
+	 */
+	private String stackName = null;
+
+	/**
+	 * <p>
+	 * Changes the properties of every resource of a type before it is deployed to
+	 * the emulator.
+	 * <p>
+	 * For example, a test making many requests quickly can raise a table's
+	 * capacity, as a new table has no unused capacity saved up for bursts.
+	 *
+	 * @param type   Resource type, such as <code>AWS::DynamoDB::Table</code>.
+	 * @param change Changes the properties.
+	 * @return <code>this</code>.
+	 */
+	public AbstractAwsEmulatorConnectJunit adjust(String type, Consumer<Map<String, Object>> change) {
+		this.adjustments.add(Map.entry(type, change));
+		return this;
+	}
+
+	/**
+	 * Obtains the {@link AwsDeployment} the tests compile their applications for.
+	 *
+	 * @return {@link AwsDeployment}.
+	 */
+	public AwsDeployment getDeployment() {
+		this.ensureStarted();
+		return this.deployment;
+	}
+
+	/**
 	 * Instantiate with default {@link Configuration}.
 	 */
 	public AbstractAwsEmulatorConnectJunit() {
@@ -342,6 +394,106 @@ public class AbstractAwsEmulatorConnectJunit {
 
 		// Wait for the emulator to be ready
 		this.waitUntilReady();
+
+		// Applications compiled by the tests deploy their template to the emulator
+		AbstractAwsEmulatorConnectJunit emulator = this;
+		this.deployment = new AwsDeployment(new AwsDeployment.ClientConfigurer() {
+			@Override
+			public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder) {
+				return emulator.configure(builder);
+			}
+		}, (template) -> this.deployTemplate(template));
+		AwsDeployment.setCurrent(this.deployment);
+	}
+
+	/**
+	 * Deploys the template through the emulator's CloudFormation.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @throws Exception If fails to deploy.
+	 */
+	private void deployTemplate(CloudFormationTemplate template) throws Exception {
+		for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
+			template.adjust(adjustment.getKey(), adjustment.getValue());
+		}
+		String body = template.toJson();
+		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
+			if (this.stackName == null) {
+				String name = "officecloud-test-" + Long.toHexString(System.nanoTime());
+				cloudFormation.createStack((request) -> request.stackName(name).templateBody(body)
+						.capabilities(Capability.CAPABILITY_IAM, Capability.CAPABILITY_NAMED_IAM));
+				this.stackName = name;
+			} else {
+				try {
+					cloudFormation.updateStack((request) -> request.stackName(this.stackName).templateBody(body)
+							.capabilities(Capability.CAPABILITY_IAM, Capability.CAPABILITY_NAMED_IAM));
+				} catch (CloudFormationException ex) {
+					if (String.valueOf(ex.getMessage()).contains("No updates")) {
+						return; // already deployed
+					}
+					throw ex;
+				}
+			}
+			awaitStack(cloudFormation, this.stackName, true);
+		}
+	}
+
+	/**
+	 * Waits for the stack to finish changing.
+	 *
+	 * @param cloudFormation {@link CloudFormationClient}.
+	 * @param stackName      Name of the stack.
+	 * @param isDeploying    Whether deploying, so a failure is reported.
+	 * @throws Exception If the stack fails or takes too long.
+	 */
+	private static void awaitStack(CloudFormationClient cloudFormation, String stackName, boolean isDeploying)
+			throws Exception {
+		long end = System.currentTimeMillis() + 120_000;
+		while (System.currentTimeMillis() < end) {
+			Stack stack;
+			try {
+				stack = cloudFormation.describeStacks((request) -> request.stackName(stackName)).stacks().get(0);
+			} catch (CloudFormationException ex) {
+				if (!isDeploying) {
+					return; // deleted
+				}
+				throw ex;
+			}
+			String status = stack.stackStatusAsString();
+			if (!status.endsWith("_IN_PROGRESS")) {
+				if (isDeploying && !(status.equals("CREATE_COMPLETE") || status.equals("UPDATE_COMPLETE"))) {
+					StringBuilder reasons = new StringBuilder();
+					for (StackEvent event : cloudFormation.describeStackEvents((request) -> request.stackName(stackName))
+							.stackEvents()) {
+						if (event.resourceStatusAsString().endsWith("_FAILED")) {
+							reasons.append("\n  ").append(event.logicalResourceId()).append(": ")
+									.append(event.resourceStatusReason());
+						}
+					}
+					throw new IllegalStateException("Stack " + stackName + " " + status + reasons);
+				}
+				return;
+			}
+			Thread.sleep(100);
+		}
+		throw new IllegalStateException("Stack " + stackName + " did not finish in time");
+	}
+
+	/**
+	 * Deletes the deployed stack, removing what the tests' applications asked for.
+	 */
+	private void deleteStack() {
+		if (this.stackName == null) {
+			return;
+		}
+		String name = this.stackName;
+		this.stackName = null;
+		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
+			cloudFormation.deleteStack((request) -> request.stackName(name));
+			awaitStack(cloudFormation, name, false);
+		} catch (Exception ex) {
+			System.out.println("Failed to delete stack " + name + ": " + ex.getMessage());
+		}
 	}
 
 	/**
@@ -365,6 +517,15 @@ public class AbstractAwsEmulatorConnectJunit {
 			return;
 		}
 
+		try {
+			// Remove what was deployed
+			if (this.trustManagers != null) {
+				this.deleteStack();
+			}
+		} finally {
+			AwsDeployment.setCurrent(null);
+			this.deployment = null;
+		}
 		try {
 			// Clear this run's details
 			this.trustManagers = null;

@@ -57,7 +57,8 @@ public class CognitoBusyTest {
 
 	@RegisterExtension
 	@Order(1)
-	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension().adjust(DynamoDbExtension.TABLE_TYPE,
+			DynamoDbExtension.capacity(1, 1)); // less than one session write needs
 
 	@RegisterExtension
 	@Order(2)
@@ -66,13 +67,6 @@ public class CognitoBusyTest {
 	@RegisterExtension
 	@Order(3)
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(USER, PASSWORD);
-
-	/**
-	 * One write unit a second, less than one session write needs.
-	 */
-	@RegisterExtension
-	@Order(4)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(TABLE, 1, 1);
 
 	private static MockHttpServer server;
 

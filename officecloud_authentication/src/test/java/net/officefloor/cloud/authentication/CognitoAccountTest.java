@@ -63,7 +63,8 @@ public class CognitoAccountTest {
 
 	@RegisterExtension
 	@Order(1)
-	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension().adjust(DynamoDbExtension.TABLE_TYPE,
+			DynamoDbExtension.capacity(DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS));
 
 	@RegisterExtension
 	@Order(2)
@@ -73,12 +74,6 @@ public class CognitoAccountTest {
 	@Order(3)
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).selfSignUp().emailCodes()
 			.user(ADMIN, PASSWORD, "admin").user(PLAIN, PASSWORD);
-
-	@RegisterExtension
-	@Order(4)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator)
-			.keyValueTable(CognitoHttpSecurity.DEFAULT_SESSIONS_TABLE,
-					DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS);
 
 	private static MockHttpServer server;
 

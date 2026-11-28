@@ -1,6 +1,9 @@
 package net.officefloor.cloud.dynamodb;
 
+import java.util.Optional;
 import java.util.function.Supplier;
+
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -43,6 +46,13 @@ public class DynamoDbConnect {
 		Supplier<DynamoDbClient> factory = factoryOverride.get();
 		if (factory != null) {
 			return factory;
+		}
+
+		// Compiling for a deployment, such as AWS Emulator in tests
+		Optional<AwsDeployment> deployment = AwsDeployment.getCurrent();
+		if (deployment.isPresent()) {
+			AwsDeployment current = deployment.get();
+			return () -> current.configure(DynamoDbClient.builder()).build();
 		}
 
 		// Default uses the standard AWS region and credential chain

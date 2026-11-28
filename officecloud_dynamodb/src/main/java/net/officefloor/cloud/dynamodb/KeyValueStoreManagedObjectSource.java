@@ -3,6 +3,7 @@ package net.officefloor.cloud.dynamodb;
 import java.time.Clock;
 import java.util.function.Supplier;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.ManagedObject;
@@ -10,6 +11,7 @@ import net.officefloor.frame.api.managedobject.source.ManagedObjectExecuteContex
 import net.officefloor.frame.api.managedobject.source.ManagedObjectService;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectServiceContext;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectSource;
+import net.officefloor.frame.api.managedobject.source.ManagedObjectSourceContext;
 import net.officefloor.frame.api.managedobject.source.impl.AbstractManagedObjectSource;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
@@ -31,6 +33,25 @@ public class KeyValueStoreManagedObjectSource extends AbstractManagedObjectSourc
 	 * Property for the name of the DynamoDB table.
 	 */
 	public static final String PROPERTY_TABLE = "table";
+
+	/**
+	 * Property for the table's read capacity units. Defaults to
+	 * {@link DynamoDbKeyValueStore#DEFAULT_CAPACITY_UNITS}, inside the Always Free
+	 * allowance.
+	 */
+	public static final String PROPERTY_READ_CAPACITY = "read.capacity";
+
+	/**
+	 * Property for the table's write capacity units. Defaults to
+	 * {@link DynamoDbKeyValueStore#DEFAULT_CAPACITY_UNITS}.
+	 */
+	public static final String PROPERTY_WRITE_CAPACITY = "write.capacity";
+
+	/**
+	 * {@link AwsDeployment} compiled for, so its template is deployed before
+	 * starting. <code>null</code> if none.
+	 */
+	private AwsDeployment deployment;
 
 	/**
 	 * Name of the table.
@@ -64,13 +85,31 @@ public class KeyValueStoreManagedObjectSource extends AbstractManagedObjectSourc
 
 	@Override
 	protected void loadMetaData(MetaDataContext<None, None> context) throws Exception {
-		this.tableName = context.getManagedObjectSourceContext().getProperty(PROPERTY_TABLE);
+		ManagedObjectSourceContext<None> mosContext = context.getManagedObjectSourceContext();
+		this.tableName = mosContext.getProperty(PROPERTY_TABLE);
+		long readCapacity = Long.parseLong(mosContext.getProperty(PROPERTY_READ_CAPACITY,
+				String.valueOf(DynamoDbKeyValueStore.DEFAULT_CAPACITY_UNITS)));
+		long writeCapacity = Long.parseLong(mosContext.getProperty(PROPERTY_WRITE_CAPACITY,
+				String.valueOf(DynamoDbKeyValueStore.DEFAULT_CAPACITY_UNITS)));
 		this.clientFactory = DynamoDbConnect.getDynamoDbClientFactory();
 		context.setObjectClass(KeyValueStore.class);
+
+		// Describe the table for the deployment (no side effects)
+		this.deployment = AwsDeployment.getCurrent().orElse(null);
+		if (this.deployment != null) {
+			DynamoDbKeyValueStore.addTable(this.deployment.getTemplate(), this.tableName, readCapacity,
+					writeCapacity);
+		}
 	}
 
 	@Override
 	public void start(ManagedObjectExecuteContext<None> context) throws Exception {
+
+		// Ensure what the compile described exists, such as in AWS Emulator
+		if (this.deployment != null) {
+			this.deployment.ensureDeployed();
+		}
+
 		context.addService(new ManagedObjectService<None>() {
 
 			@Override

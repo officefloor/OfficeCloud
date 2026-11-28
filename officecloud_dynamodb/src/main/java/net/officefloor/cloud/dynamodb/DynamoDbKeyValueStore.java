@@ -4,9 +4,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.cloud.store.StoreBusyException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -57,6 +60,33 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 	 * are charged from the first request.
 	 */
 	public static final long DEFAULT_CAPACITY_UNITS = 5;
+
+	/**
+	 * Adds the table for a {@link KeyValueStore} to the template, with the least
+	 * access the running application needs to it.
+	 *
+	 * @param template      {@link CloudFormationTemplate}.
+	 * @param tableName     Name of the table.
+	 * @param readCapacity  Read capacity units.
+	 * @param writeCapacity Write capacity units.
+	 * @return Logical id of the table.
+	 */
+	public static String addTable(CloudFormationTemplate template, String tableName, long readCapacity,
+			long writeCapacity) {
+		String logicalId = CloudFormationTemplate.logicalId("Table", tableName);
+		Map<String, Object> properties = new LinkedHashMap<>();
+		properties.put("TableName", tableName);
+		properties.put("BillingMode", "PROVISIONED");
+		properties.put("AttributeDefinitions", List.of(Map.of("AttributeName", KEY_ATTRIBUTE, "AttributeType", "S")));
+		properties.put("KeySchema", List.of(Map.of("AttributeName", KEY_ATTRIBUTE, "KeyType", "HASH")));
+		properties.put("ProvisionedThroughput",
+				Map.of("ReadCapacityUnits", readCapacity, "WriteCapacityUnits", writeCapacity));
+		properties.put("TimeToLiveSpecification", Map.of("AttributeName", EXPIRES_AT_ATTRIBUTE, "Enabled", true));
+		template.addResource(logicalId, "AWS::DynamoDB::Table", properties);
+		template.allow(List.of("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"),
+				CloudFormationTemplate.getAtt(logicalId, "Arn"));
+		return logicalId;
+	}
 
 	/**
 	 * <p>

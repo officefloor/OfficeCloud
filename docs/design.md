@@ -259,7 +259,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | --- | --- |
 | `bom` | Parent of every module. Versions, and imports of OfficeFloor's BOM and the AWS SDK for Java 2.x BOM. Drives the reactor, as in OfficeFloor |
 | `officecloud` | The root `pom.xml`. Lists the modules and holds shared build plugins |
-| `officecloud_awsemulator` | Test support. Builds the AWS Emulator Docker image, and JUnit 5 extensions that start it or connect to it and give AWS SDK clients set up for it |
+| `officecloud_awsemulator` | Test support. Builds the AWS Emulator Docker image, and JUnit 5 extensions that start it or connect to it, give AWS SDK clients set up for it, and deploy the template the tests' applications describe. The emulator is left running between test classes and runs, cleaned at the first start of each run |
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
@@ -278,7 +278,7 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
 
 ## Testing
 
-1. **Unit tests** run against AWS Emulator, started in Docker by `officecloud_awsemulator`.
+1. **Unit tests** run against AWS Emulator, started in Docker by `officecloud_awsemulator`. Applications the tests compile describe their infrastructure, and `AwsEmulatorExtension` deploys that template through the emulator's CloudFormation before the application starts, then deletes the stack. The emulator is left running between test classes and test runs, as starting it is the slowest step, and the first start of each run replaces it so every run begins clean. Set `officecloud.emulator.stop` to `true` to stop it after each test class, such as in CI.
 2. **Conformance tests.** One suite per capability. It must pass against AWS Emulator and against a real AWS test account. Passing both is the evidence that local testing can be trusted.
 3. **Hosting test.** The same tutorial application passes its tests as a plain server locally and on Lambda in AWS, with no code change.
 4. **Template tests.** Each module's part of the model is checked from configuration alone, by compiling, without AWS. The assembled template is validated, and its IAM statements checked for least access.

@@ -46,6 +46,12 @@ public class AwsEmulatorExtension extends AbstractAwsEmulatorJunit
 		super(configuration);
 	}
 
+	@Override
+	public AwsEmulatorExtension adjust(String type, java.util.function.Consumer<java.util.Map<String, Object>> change) {
+		super.adjust(type, change);
+		return this;
+	}
+
 	/*
 	 * ================== Extension ===================
 	 */

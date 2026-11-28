@@ -21,6 +21,10 @@
 			<artifactId>officeframe</artifactId>
 		</dependency>
 		<dependency>
+			<groupId>net.officefloor.cloud</groupId>
+			<artifactId>officecloud_cloudformation</artifactId>
+		</dependency>
+		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>dynamodb</artifactId>
 			<exclusions>

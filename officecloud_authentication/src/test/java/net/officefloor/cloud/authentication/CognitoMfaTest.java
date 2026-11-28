@@ -57,7 +57,8 @@ public class CognitoMfaTest {
 
 	@RegisterExtension
 	@Order(1)
-	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension().adjust(DynamoDbExtension.TABLE_TYPE,
+			DynamoDbExtension.capacity(DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS));
 
 	@RegisterExtension
 	@Order(2)
@@ -66,12 +67,6 @@ public class CognitoMfaTest {
 	@RegisterExtension
 	@Order(3)
 	static final CognitoExtension cognito = users(new CognitoExtension(emulator, secrets));
-
-	@RegisterExtension
-	@Order(4)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator)
-			.keyValueTable(CognitoHttpSecurity.DEFAULT_SESSIONS_TABLE,
-					DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS);
 
 	private static CognitoExtension users(CognitoExtension extension) {
 		for (String user : USERS) {
