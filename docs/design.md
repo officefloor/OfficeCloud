@@ -222,7 +222,7 @@ The server refreshes expired access tokens itself, with the client secret.
 Sign out deletes the session, so it takes effect at once. A session also ends after 7 days unused, and after 30 days in any case.
 Requests from another site that would change data are refused, using the browser's `Sec-Fetch-Site` header or the `Origin` checked against the application's configured origins.
 The front end and the API share one origin.
-Password guessing is slowed by a WAF rate rule on sign in, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
+Password guessing is slowed by WAF rate rules on sign in and on code requests and checks, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
 Sign in through Google, Facebook, Apple, Amazon and LinkedIn is built, through Cognito's hosted sign in with the server running the code flow. Each provider is a `SignInProvider`. Any other OpenID Connect provider is added with `OpenIdConnectSignIn`. LinkedIn and other OpenID Connect providers are charged above 50 users a month.
 Users may turn on MFA with an authenticator app. Text messages are never used.
 Password users are invited by the application, or sign themselves up when the application turns that on. They sign in by user name or verified email, and can reset or change their password.
@@ -246,7 +246,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 * **Sign in is never hand written.** Cognito does the sign in, called through the AWS SDK. Tokens stay on the server, so their signatures are not checked. See open question 21 in [decisions](decisions.md).
 * **Sign in never reveals whether a user exists.** Cognito's prevent user existence errors is on, and `CognitoLogin` gives one message for an unknown user and a wrong password. Passwords are at least 12 characters, and the last 5 may not be reused. See open question 28 in [decisions](decisions.md).
 * **Optional MFA with an authenticator app.** Free on Essentials. Turning it off needs the password and a code. See open question 30 in [decisions](decisions.md).
-* **Password guessing is limited outside the application.** Suggested default: a WAF rule on the CloudFront Free plan limits sign in requests from each IP address, and Cognito locks out a user after repeated failures. See open question 27 in [decisions](decisions.md).
+* **Password guessing is limited outside the application.** Suggested default: WAF rules on the CloudFront Free plan limit sign in, email sending and code checking requests from each IP address, and Cognito locks out a user after repeated failures. See open question 27 in [decisions](decisions.md).
 * **Generated applications change data only through POST, PUT, PATCH or DELETE,** and follow the other [rules for generated applications](module-contract.md#13-rules-for-generated-applications).
 * **Nothing sensitive in logs or error pages.** OfficeFloor logs only unhandled errors. OfficeCloud's errors and `toString` output never hold a secret, token, code or cookie. Suggested: stack traces are not sent to browsers outside local runs, and logs are kept for 30 days. See open question 31 in [decisions](decisions.md).
 * **Dependency scanning, a software bill of materials and signed releases** for every release.
