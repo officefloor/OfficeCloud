@@ -239,6 +239,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 * **Sign in never reveals whether a user exists.** Cognito's prevent user existence errors is on, and `CognitoLogin` gives one message for an unknown user and a wrong password. Passwords are at least 12 characters, and the last 5 may not be reused. See open question 28 in [decisions](decisions.md).
 * **Optional MFA with an authenticator app.** Free on Essentials. Turning it off needs the password and a code. See open question 30 in [decisions](decisions.md).
 * **Password guessing is limited outside the application.** Suggested default: a WAF rule on the CloudFront Free plan limits sign in requests from each IP address, and Cognito locks out a user after repeated failures. See open question 27 in [decisions](decisions.md).
+* **Nothing sensitive in logs or error pages.** OfficeFloor logs only unhandled errors. OfficeCloud's errors and `toString` output never hold a secret, token, code or cookie. Suggested: stack traces are not sent to browsers outside local runs, and logs are kept for 30 days. See open question 31 in [decisions](decisions.md).
 * **Dependency scanning, a software bill of materials and signed releases** for every release.
 * **No telemetry.** The emulator's telemetry is turned off in local and test use.
 
