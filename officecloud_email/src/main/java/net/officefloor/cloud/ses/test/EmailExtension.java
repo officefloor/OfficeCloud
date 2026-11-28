@@ -13,16 +13,18 @@ import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
-import net.officefloor.cloud.ses.SesAccountSettings;
-import net.officefloor.cloud.ses.SesConnect;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.ses.EmailSenderManagedObjectSource;
+import net.officefloor.cloud.ses.SesEmailDeployment;
+import net.officefloor.compile.properties.PropertyConfigurable;
 import software.amazon.awssdk.services.route53.Route53Client;
+import software.amazon.awssdk.services.route53.model.ResourceRecordSet;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.ses.model.ReceiptAction;
 import software.amazon.awssdk.services.ses.model.ReceiptRule;
 import software.amazon.awssdk.services.sesv2.SesV2Client;
-import software.amazon.awssdk.services.sesv2.model.CreateEmailIdentityResponse;
 
 /**
  * <p>
@@ -33,9 +35,11 @@ import software.amazon.awssdk.services.sesv2.model.CreateEmailIdentityResponse;
  * emulator's Route 53. Email sent to any address at the domain is received and
  * saved to S3, so a test reads it back with {@link #inbox(String)}. The account
  * stays in the SES sandbox, so, as on AWS, only addresses at the verified
- * domain, and SES's mailbox simulator, can be sent to. Addresses that bounce
- * or complain go on the account's suppression list, as set by
- * {@link SesAccountSettings}.
+ * domain, and SES's mailbox simulator, can be sent to.
+ * <p>
+ * SES itself is set up from the same description the application's compile
+ * gives, {@link SesEmailDeployment}, deployed through the emulator's
+ * CloudFormation, with the domain in the emulator's Route 53.
  *
  * <pre>
  * &#64;RegisterExtension
@@ -94,6 +98,17 @@ public class EmailExtension implements BeforeAllCallback, BeforeEachCallback, Af
 	 */
 	public String getDomain() {
 		return this.domain;
+	}
+
+	/**
+	 * Configures the {@link EmailSenderManagedObjectSource} as this extension sets
+	 * SES up: the domain is in Route 53.
+	 *
+	 * @param managedObjectSource Configuration of the
+	 *                            {@link EmailSenderManagedObjectSource}.
+	 */
+	public void configure(PropertyConfigurable managedObjectSource) {
+		managedObjectSource.addProperty(EmailSenderManagedObjectSource.PROPERTY_ROUTE53, "true");
 	}
 
 	/**
@@ -168,22 +183,16 @@ public class EmailExtension implements BeforeAllCallback, BeforeEachCallback, Af
 		this.s3 = this.emulator.client(S3Client.builder());
 		this.route53 = this.emulator.client(Route53Client.builder());
 
-		// Addresses that bounce or complain are not mailed again
-		this.ses.putAccountSuppressionAttributes((request) -> SesAccountSettings.suppression(request));
-
-		// Verify the domain, publishing its DKIM records as on AWS
-		CreateEmailIdentityResponse identity = this.ses
-				.createEmailIdentity((request) -> request.emailIdentity(this.domain));
+		// The domain is in Route 53, as a deployment can use
 		this.hostedZoneId = this.route53.createHostedZone(
 				(request) -> request.name(this.domain).callerReference("officecloud-" + System.nanoTime()))
 				.hostedZone().id();
-		for (String token : identity.dkimAttributes().tokens()) {
-			this.route53.changeResourceRecordSets((request) -> request.hostedZoneId(this.hostedZoneId)
-					.changeBatch((batch) -> batch.changes((change) -> change.action("UPSERT")
-							.resourceRecordSet((record) -> record.name(token + "._domainkey." + this.domain)
-									.type("CNAME").ttl(300L)
-									.resourceRecords((value) -> value.value(token + ".dkim.amazonses.com"))))));
-		}
+
+		// The same SES set up the application describes, deployed now so tests can
+		// send from the start: the identity, suppression, and DKIM in Route 53
+		AwsDeployment deployment = this.emulator.getDeployment();
+		SesEmailDeployment.describe(deployment.getTemplate(), this.domain, true);
+		deployment.ensureDeployed();
 		long end = System.currentTimeMillis() + 30_000;
 		while (!"SUCCESS".equals(this.ses.getEmailIdentity((request) -> request.emailIdentity(this.domain))
 				.verificationStatusAsString())) {
@@ -206,9 +215,6 @@ public class EmailExtension implements BeforeAllCallback, BeforeEachCallback, Af
 								.s3Action((s3) -> s3.bucketName(this.bucket).objectKeyPrefix("inbox/")).build())
 						.build()));
 		this.sesReceipt.setActiveReceiptRuleSet((request) -> request.ruleSetName(RULE_SET));
-
-		// Send through the emulator
-		SesConnect.setSesClientFactory(() -> this.emulator.client(SesV2Client.builder()));
 	}
 
 	/**
@@ -224,11 +230,22 @@ public class EmailExtension implements BeforeAllCallback, BeforeEachCallback, Af
 				});
 				this.sesReceipt.deleteReceiptRuleSet((request) -> request.ruleSetName(RULE_SET));
 			}
-			if (this.ses != null) {
-				this.ses.deleteEmailIdentity((request) -> request.emailIdentity(this.domain));
+			// The identity is removed with the stack, and the hosted zone here, as
+			// the emulator is kept running for the next tests
+			if ((this.route53 != null) && (this.hostedZoneId != null)) {
+				for (ResourceRecordSet record : this.route53
+						.listResourceRecordSets((request) -> request.hostedZoneId(this.hostedZoneId))
+						.resourceRecordSets()) {
+					if (!"SOA".equals(record.typeAsString()) && !"NS".equals(record.typeAsString())) {
+						this.route53.changeResourceRecordSets((request) -> request.hostedZoneId(this.hostedZoneId)
+								.changeBatch((batch) -> batch.changes(
+										(change) -> change.action("DELETE").resourceRecordSet(record))));
+					}
+				}
+				this.route53.deleteHostedZone((request) -> request.id(this.hostedZoneId));
+				this.hostedZoneId = null;
 			}
 		} finally {
-			SesConnect.setSesClientFactory(null);
 			for (AutoCloseable client : new AutoCloseable[] { this.ses, this.sesReceipt, this.s3, this.route53 }) {
 				try {
 					if (client != null) {

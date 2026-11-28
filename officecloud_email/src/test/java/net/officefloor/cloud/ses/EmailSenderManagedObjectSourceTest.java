@@ -18,6 +18,11 @@ import net.officefloor.compile.test.managedobject.ManagedObjectTypeBuilder;
 import net.officefloor.compile.test.officefloor.CompileOfficeFloor;
 import net.officefloor.frame.api.manage.OfficeFloor;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import java.util.Set;
+import java.util.Map;
+import java.util.List;
 
 /**
  * Tests the {@link EmailSenderManagedObjectSource}.
@@ -55,6 +60,7 @@ public class EmailSenderManagedObjectSourceTest {
 			OfficeManagedObjectSource mos = context.getOfficeArchitect()
 					.addOfficeManagedObjectSource("EMAIL", EmailSenderManagedObjectSource.class.getName());
 			mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, "app@example.com");
+			email.configure(mos);
 			mos.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
 			context.addSection("SECTION", SendSection.class);
 		});
@@ -64,6 +70,37 @@ public class EmailSenderManagedObjectSourceTest {
 		ReceivedEmail received = email.waitForInbox("function@example.com", 1).get(0);
 		assertEquals("From a function", received.getSubject());
 		assertEquals("Sent by an OfficeFloor function", received.getText());
+	}
+
+	@Test
+	public void describesSesWhileCompiling() throws Exception {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
+		AwsDeployment.setCurrent(collect);
+		try {
+			CompileOfficeFloor compiler = new CompileOfficeFloor();
+			compiler.office((context) -> {
+				OfficeManagedObjectSource mos = context.getOfficeArchitect()
+						.addOfficeManagedObjectSource("EMAIL", EmailSenderManagedObjectSource.class.getName());
+				mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, "Example <No-Reply@Example.org>");
+				mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_ROUTE53, "true");
+				mos.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
+				context.addSection("SECTION", SendSection.class);
+			});
+			compiler.compileOfficeFloor();
+		} finally {
+			AwsDeployment.setCurrent(previous);
+		}
+		CloudFormationTemplate template = collect.getTemplate();
+		CloudFormationTemplate.Resource identity = template.getResources().get("EmailIdentityExampleOrg");
+		assertEquals("AWS::SES::EmailIdentity", identity.getType());
+		assertEquals(Map.of("EmailIdentity", "example.org"), identity.getProperties());
+		assertEquals(1, template.getStatements().size(), "Send only");
+		assertEquals(List.of("ses:SendEmail"), template.getStatements().get(0).getActions());
+		assertEquals(CloudFormationTemplate.sub(
+				"arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/example.org"),
+				template.getStatements().get(0).getResource(), "From this identity only");
+		assertEquals(Set.of("ses-suppression", "ses-dkim:example.org"), template.getAfterDeployments().keySet());
 	}
 
 	public static class SendSection {

@@ -21,6 +21,10 @@
 			<artifactId>officeframe</artifactId>
 		</dependency>
 		<dependency>
+			<groupId>net.officefloor.cloud</groupId>
+			<artifactId>officecloud_cloudformation</artifactId>
+		</dependency>
+		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>sesv2</artifactId>
 			<exclusions>
@@ -37,9 +41,23 @@
 		</dependency>
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>route53</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>url-connection-client</artifactId>
 		</dependency>
-		<!-- Test support (EmailExtension) receives sent email into S3. Add officecloud_awsemulator, ses, s3 and route53 as test dependencies to use it -->
+		<!-- Test support (EmailExtension) receives sent email into S3. Add officecloud_awsemulator, ses and s3 as test dependencies to use it -->
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>ses</artifactId>
@@ -70,21 +88,6 @@
 				</exclusion>
 			</exclusions>
 		</dependency>
-		<dependency>
-			<groupId>software.amazon.awssdk</groupId>
-			<artifactId>route53</artifactId>
-			<optional>true</optional>
-			<exclusions>
-				<exclusion>
-					<groupId>software.amazon.awssdk</groupId>
-					<artifactId>apache-client</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>software.amazon.awssdk</groupId>
-					<artifactId>netty-nio-client</artifactId>
-				</exclusion>
-			</exclusions>
-		</dependency>
 
 		<dependency>
 			<groupId>net.officefloor.cloud</groupId>
@@ -100,7 +103,7 @@
 		<dependency>
 			<groupId>net.officefloor.core</groupId>
 			<artifactId>officecompiler</artifactId>
-			<scope>test</scope>
+			<optional>true</optional>
 		</dependency>
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>

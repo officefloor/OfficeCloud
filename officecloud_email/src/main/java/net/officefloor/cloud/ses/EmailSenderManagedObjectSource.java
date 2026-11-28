@@ -2,6 +2,7 @@ package net.officefloor.cloud.ses;
 
 import java.util.function.Supplier;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.email.EmailSender;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.ManagedObject;
@@ -33,6 +34,15 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 	 */
 	public static final String PROPERTY_CONFIGURATION_SET = "configuration.set";
 
+	/**
+	 * Property, <code>true</code> when the sending domain is in Route 53, so its
+	 * DKIM records are published there and it is verified without a person
+	 * changing DNS. A Route 53 hosted zone costs money each month.
+	 */
+	public static final String PROPERTY_ROUTE53 = "route53";
+
+	private AwsDeployment deployment;
+
 	private String from;
 
 	private String configurationSet;
@@ -62,10 +72,23 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 		this.configurationSet = mosContext.getProperty(PROPERTY_CONFIGURATION_SET, null);
 		this.clientFactory = SesConnect.getSesClientFactory();
 		context.setObjectClass(EmailSender.class);
+
+		// Describe SES for the deployment (no side effects)
+		this.deployment = AwsDeployment.getCurrent().orElse(null);
+		if (this.deployment != null) {
+			SesEmailDeployment.describe(this.deployment.getTemplate(), SesEmailDeployment.domainOf(this.from),
+					Boolean.parseBoolean(mosContext.getProperty(PROPERTY_ROUTE53, "false")));
+		}
 	}
 
 	@Override
 	public void start(ManagedObjectExecuteContext<None> context) throws Exception {
+
+		// Ensure SES is set up, such as in AWS Emulator
+		if (this.deployment != null) {
+			this.deployment.ensureDeployed();
+		}
+
 		context.addService(new ManagedObjectService<None>() {
 
 			@Override
