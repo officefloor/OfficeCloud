@@ -52,15 +52,26 @@ OfficeCloud must handle all of this. A developer should only have to say "local"
 Tables, buckets, parameters and sample data must be recreated on every start.
 Each module's local setup should create its resources and seed sample data.
 
-**Lambda execution is not documented.**
-Nothing read says which runtimes run, whether Java runs, or whether a function URL call runs the function.
-Release notes mention function URLs and microVMs. MicroVMs may not work inside Docker on Windows and macOS.
-So locally, the application runs as a plain Java web server. It calls the emulator only for services.
+**Java Lambdas do not run in the emulator.**
+Checked by trying: the emulator runs Python and Node functions only, and refuses `java21`, `provided.al2023` and container images. It does not create `AWS::Lambda::Url` either.
+So OfficeCloud runs the Java function itself, in AWS's Lambda base image, `public.ecr.aws/lambda/java:21` (Corretto 21). The image holds the Java runtime client and the Runtime Interface Emulator, both Apache 2.0, which start the function, keep the JVM warm between calls and pass each event to the handler.
+A spike on 28 November 2026 showed this works against the emulator:
+
+* The application's jar and its libraries go in `/var/task` and `/var/task/lib`. A plain handler class works without `aws-lambda-java-core`.
+* The Lambda container runs in the emulator container's network, `--network container:<emulator>`, so `https://localhost:9297` reaches the emulator. Reaching it by container name fails, as the emulator's certificate only names `localhost`, `127.0.0.1` and `::1`.
+* The Runtime Interface Emulator listens on a port the emulator container already publishes, such as 9307, set by `--runtime-interface-emulator-address`. A container sharing another's network cannot publish ports of its own.
+* The AWS SDK reaches the emulator from `AWS_ENDPOINT_URL`, with the run's credentials in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+* The JVM must trust the JDK's own certificates plus the emulator's CA, as one trust store given by `JAVA_TOOL_OPTIONS`. Nothing writes `truststore.p12` yet, so the test support must build it.
+* Settings reach the function as environment variables, as on AWS.
+* The first call took about 1.1 seconds, including JVM start. Later calls took about 10 ms.
+
+Limits: one request at a time, no memory limit and no SnapStart. So it checks behaviour, not timing or load.
+The Runtime Interface Emulator answers only Lambda's invoke call, `POST /2015-03-31/functions/function/invocations`, not function URL requests. So OfficeCloud's test support adds a local function URL: an HTTPS server turning real requests into function URL events and back.
+Still to check: the base image carries no licence label. If its terms matter, an image can be built from Corretto with the two Apache 2.0 parts.
 
 **CloudFormation fidelity is low.**
 Third party tests put it at about 20 percent.
-So locally, resources are created by direct API calls from each module's contribution. The template is deployed only to real AWS.
-Milestone 1 should recheck this.
+Checked since: the resource types OfficeCloud uses deploy through the emulator's CloudFormation, so tests deploy the same template. Gaps are filled by work after deployment or by stand ins, as in open question 13 in [decisions](decisions.md).
 
 **Permissions are not checked.**
 The emulator never refuses a request signed with its own key.

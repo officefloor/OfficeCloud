@@ -270,7 +270,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_storage` | The generic `FileStore` interface, `FileStoreManagedObjectSource` keeping files in a private S3 bucket it describes while compiling, with presigned addresses so large files go directly between the browser and S3. Tested with only `AwsEmulatorExtension`. Optional, as S3 charges for storage |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_cloudformation` | The CloudFormation model each module fills in while compiling, and writing it as a template |
-| `officecloud_lambda` | The Lambda HTTP server, and the hosting it describes: the function, role, log group, function URL, its origin on the shared CloudFront distribution and the WAF rules |
+| `officecloud_lambda` | The Lambda HTTP server, `OfficeCloudLambda`, with handler `net.officefloor.cloud.lambda.OfficeCloudLambda::handleRequest`. It takes function URL events, payload version 2.0, with no `aws-lambda-java-core` needed, sends each cookie separately, never sends stack traces, logs nothing about requests, and refuses response bodies over 4 MB, as Lambda allows 6 MB once base64 encoded. Off Lambda it hands over to OfficeFloor's own HTTP server. Still to build, the hosting it describes: the function, role, log group, function URL, its origin on the shared CloudFront distribution and the WAF rules |
 | `officecloud_ecs` | Later, if needed. The choice to `officecloud_lambda`: container hosting with its load balancer, networking, task role and the same WAF rules |
 | `officecloud_aws` | The other AWS implementations, the deploy tool, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
@@ -285,7 +285,11 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
 
 1. **Unit tests** run against AWS Emulator, started in Docker by `officecloud_awsemulator`. Applications the tests compile describe their infrastructure, and `AwsEmulatorExtension` deploys that template through the emulator's CloudFormation before the application starts, then deletes the stack. The emulator is left running between test classes and test runs, as starting it is the slowest step, and the first start of each run replaces it so every run begins clean. Set `officecloud.emulator.stop` to `true` to stop it after each test class, such as in CI.
 2. **Conformance tests.** One suite per capability. It must pass against AWS Emulator and against a real AWS test account. Passing both is the evidence that local testing can be trusted.
-3. **Hosting test.** The same tutorial application passes its tests as a plain server locally and on Lambda in AWS, with no code change.
+3. **Hosting tests,** at three levels.
+    * **Mock server.** OfficeFloor in the test's JVM, for fast tests of functions and endpoints.
+    * **Lambda HTTP server in the JVM.** Function URL events go into the handler and responses come out, testing the translation to and from Lambda's format.
+    * **Lambda in Docker.** The real jar in AWS's Lambda Java image, reached through a local function URL over real HTTPS, and reaching AWS Emulator, for end to end tests such as from a browser. The local function URL can also play CloudFront's part, serving the built front end and routing `/auth/*` and `/api/*` to the function. How the container reaches the emulator is in [AWS Emulator](aws-emulator.md).
+    * The same tutorial application also passes its tests on Lambda in AWS, with no code change.
 4. **Template tests.** Each module's part of the model is checked from configuration alone, by compiling, without AWS. The assembled template is validated, and its IAM statements checked for least access.
 5. **Continuous integration** on GitHub Actions. AWS Emulator runs in Docker, or natively on Linux runners through `AwsEmulatorConnectExtension`.
 6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack.

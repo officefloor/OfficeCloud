@@ -29,6 +29,7 @@
 		<module>officecloud_email</module>
 		<module>officecloud_storage</module>
 		<module>officecloud_authentication</module>
+		<module>officecloud_lambda</module>
 	</modules>
 	<properties>
 		<java-lowest-version>17</java-lowest-version>
