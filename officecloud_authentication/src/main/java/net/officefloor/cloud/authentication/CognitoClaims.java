@@ -42,6 +42,9 @@ public class CognitoClaims implements java.io.Serializable {
 	@JsonProperty("cognito:groups")
 	private List<String> groups;
 
+	@JsonProperty("exp")
+	private Long expiresAt;
+
 	/**
 	 * Default constructor for JSON.
 	 */
@@ -66,6 +69,16 @@ public class CognitoClaims implements java.io.Serializable {
 		this.clientId = clientId;
 		this.tokenUse = tokenUse;
 		this.groups = groups;
+	}
+
+	/**
+	 * Obtains when the token expires.
+	 *
+	 * @return Seconds since the epoch when the token expires, or
+	 *         <code>null</code> if not given.
+	 */
+	public Long getExpiresAt() {
+		return this.expiresAt;
 	}
 
 	/**

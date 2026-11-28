@@ -56,12 +56,13 @@ public class CognitoSessions {
 	 * Names of the session values.
 	 */
 	static final String ACCESS_TOKEN = "accessToken", ID_TOKEN = "idToken", REFRESH_TOKEN = "refreshToken",
-			ACCESS_EXPIRES_AT = "accessExpiresAt", SESSION_EXPIRES_AT = "sessionExpiresAt";
+			SESSION_EXPIRES_AT = "sessionExpiresAt";
 
 	/**
-	 * Tokens, which are encrypted when stored.
+	 * Values encrypted when stored. All are encrypted, as encryption also detects
+	 * any change, so nothing that decides access can be changed in the store.
 	 */
-	static final String[] ENCRYPTED = { ACCESS_TOKEN, ID_TOKEN, REFRESH_TOKEN };
+	static final String[] ENCRYPTED = { ACCESS_TOKEN, ID_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT };
 
 	/**
 	 * Generates session ids.
@@ -376,7 +377,6 @@ public class CognitoSessions {
 		values.put(ACCESS_TOKEN, tokens.getAccessToken());
 		values.put(ID_TOKEN, tokens.getIdToken());
 		values.put(REFRESH_TOKEN, tokens.getRefreshToken());
-		values.put(ACCESS_EXPIRES_AT, String.valueOf(now.getEpochSecond() + tokens.getExpiresInSeconds()));
 		values.put(SESSION_EXPIRES_AT, String.valueOf(sessionExpiresAt.getEpochSecond()));
 		String sessionSecret = randomValue();
 		String sessionToken;
@@ -445,9 +445,27 @@ public class CognitoSessions {
 		OpenSession session = open.get();
 		Map<String, String> values = session.values;
 
-		// Determine if access token still current
+		// Determine if session has expired (the store only removes it in time)
 		long now = this.clock.instant().getEpochSecond();
-		long accessExpiresAt = Long.parseLong(values.getOrDefault(ACCESS_EXPIRES_AT, "0"));
+		long sessionExpiresAt;
+		try {
+			sessionExpiresAt = Long.parseLong(values.get(SESSION_EXPIRES_AT));
+		} catch (NumberFormatException ex) {
+			sessionExpiresAt = 0;
+		}
+		if (sessionExpiresAt <= now) {
+			this.store.delete(session.storeKey);
+			return Optional.empty();
+		}
+
+		// Determine if access token still current, from the token itself
+		long accessExpiresAt;
+		try {
+			Long exp = readClaims(values.get(ACCESS_TOKEN)).getExpiresAt();
+			accessExpiresAt = (exp == null) ? 0 : exp;
+		} catch (IllegalArgumentException ex) {
+			accessExpiresAt = 0;
+		}
 		if (accessExpiresAt - REFRESH_BEFORE_EXPIRY.getSeconds() > now) {
 			return Optional.of(values);
 		}
@@ -467,9 +485,8 @@ public class CognitoSessions {
 		if (tokens.getRefreshToken() != null) {
 			refreshed.put(REFRESH_TOKEN, tokens.getRefreshToken()); // rotated
 		}
-		refreshed.put(ACCESS_EXPIRES_AT, String.valueOf(now + tokens.getExpiresInSeconds()));
-		Instant sessionExpiresAt = Instant.ofEpochSecond(Long.parseLong(values.get(SESSION_EXPIRES_AT)));
-		this.store.put(session.storeKey, encrypt(refreshed, session.encryption), sessionExpiresAt);
+		this.store.put(session.storeKey, encrypt(refreshed, session.encryption),
+				Instant.ofEpochSecond(sessionExpiresAt));
 		return Optional.of(refreshed);
 	}
 

@@ -96,8 +96,9 @@ public class SessionCipherTest {
 		SessionCipher.SessionEncryption session = cipher(SessionCipher.generateKey(), null)
 				.forSession(sessionSecret(), BINDING);
 		String encrypted = session.encrypt(TOKEN);
-		char last = encrypted.charAt(encrypted.length() - 1);
-		String changed = encrypted.substring(0, encrypted.length() - 1) + (last == 'A' ? 'B' : 'A');
+		byte[] bytes = Base64.getUrlDecoder().decode(encrypted.substring("v2.".length()));
+		bytes[bytes.length - 1] ^= 0x01; // flip one bit of the encrypted value
+		String changed = "v2." + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 		assertThrows(IllegalArgumentException.class, () -> session.decrypt(changed));
 		assertThrows(IllegalArgumentException.class, () -> session.decrypt(TOKEN));
 		assertThrows(IllegalArgumentException.class, () -> session.decrypt(null));

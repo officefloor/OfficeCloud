@@ -12,8 +12,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -51,6 +53,7 @@ import net.officefloor.web.security.build.HttpSecurityArchitect;
 import net.officefloor.web.security.build.HttpSecurityArchitectEmployer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Tests signing in with Cognito through the standard endpoints, with sessions
@@ -236,7 +239,8 @@ public class CognitoLoginTest {
 		assertEquals(sessionId.substring(0, sessionId.indexOf('.')), CognitoSessions.getStoreKey(sessionId));
 		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionId)).orElseThrow();
 
-		// Tokens are not readable in the store
+		// Every value is encrypted, so none can be read or changed in the store
+		assertEquals(Set.of(CognitoSessions.ENCRYPTED), stored.keySet(), "Should only hold encrypted values");
 		for (String name : CognitoSessions.ENCRYPTED) {
 			String value = stored.get(name);
 			assertNotNull(value, "Should hold " + name);
@@ -323,16 +327,15 @@ public class CognitoLoginTest {
 		String key = CognitoSessions.getStoreKey(sessionId);
 		KeyValueStore store = store();
 
-		// Make the access token appear expired
+		// Access token that has expired, by its own claim
 		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
-		session.put(CognitoSessions.ACCESS_EXPIRES_AT, "0");
+		session.put(CognitoSessions.ACCESS_TOKEN, encryption(sessionId).encrypt(expired(accessToken(sessionId))));
 		store.put(key, session, Instant.now().plusSeconds(3600));
 
 		// Request refreshes it on the server
 		assertEquals(HttpStatus.OK, get("/auth/me", sessionId).getStatus());
-		long accessExpiresAt = Long
-				.parseLong(store.get(key).orElseThrow().get(CognitoSessions.ACCESS_EXPIRES_AT));
-		assertTrue(accessExpiresAt > Instant.now().getEpochSecond(), "Should hold a fresh access token");
+		long exp = CognitoSessions.readClaims(accessToken(sessionId)).getExpiresAt();
+		assertTrue(exp > Instant.now().getEpochSecond(), "Should hold a fresh access token");
 	}
 
 	@UsesAwsEmulatorTest
@@ -343,12 +346,41 @@ public class CognitoLoginTest {
 
 		// Expired access token and a refresh token Cognito refuses
 		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
-		session.put(CognitoSessions.ACCESS_EXPIRES_AT, "0");
+		session.put(CognitoSessions.ACCESS_TOKEN, encryption(sessionId).encrypt(expired(accessToken(sessionId))));
 		session.put(CognitoSessions.REFRESH_TOKEN, encryption(sessionId).encrypt("not-a-refresh-token"));
 		store.put(key, session, Instant.now().plusSeconds(3600));
 
 		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
 		assertTrue(store.get(key).isEmpty(), "Session should be removed");
+	}
+
+	@UsesAwsEmulatorTest
+	public void expiredSessionEnds() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		KeyValueStore store = store();
+
+		// Session past its end, though still in the store
+		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
+		session.put(CognitoSessions.SESSION_EXPIRES_AT,
+				encryption(sessionId).encrypt(String.valueOf(Instant.now().getEpochSecond() - 1)));
+		store.put(key, session, Instant.now().plusSeconds(3600));
+
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
+		assertTrue(store.get(key).isEmpty(), "Session should be removed");
+	}
+
+	@UsesAwsEmulatorTest
+	public void storedValuesCannotBeChanged() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		KeyValueStore store = store();
+
+		// Without the keys, a plain value cannot replace an encrypted one
+		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
+		session.put(CognitoSessions.SESSION_EXPIRES_AT, String.valueOf(Long.MAX_VALUE));
+		store.put(key, session, Instant.now().plusSeconds(3600));
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
 	}
 
 	@UsesAwsEmulatorTest
@@ -470,6 +502,24 @@ public class CognitoLoginTest {
 	private static SessionCipher cipher() {
 		return new SessionCipher(
 				new SessionCipher.Key(SessionCipher.DEFAULT_KEY_SECRET, secret(SessionCipher.DEFAULT_KEY_SECRET)), null);
+	}
+
+	private static String accessToken(String sessionToken) {
+		return session(sessionToken).get(CognitoSessions.ACCESS_TOKEN);
+	}
+
+	/**
+	 * Changes the token's expiry claim to the past. Only the server can store it,
+	 * as it must be encrypted with the session's keys.
+	 */
+	private static String expired(String token) {
+		String[] parts = token.split("\\.");
+		ObjectNode claims = (ObjectNode) mapper
+				.readTree(Base64.getUrlDecoder().decode(parts[1]));
+		claims.put("exp", Instant.now().getEpochSecond() - 1);
+		String payload = Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(mapper.writeValueAsBytes(claims));
+		return parts[0] + "." + payload + "." + parts[2];
 	}
 
 	private static SessionCipher.SessionEncryption encryption(String sessionToken) {
