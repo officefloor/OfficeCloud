@@ -24,6 +24,8 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
+import net.officefloor.cloud.cloudformation.AfterDeployment;
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -40,6 +42,7 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cloudformation.CloudFormationClient;
 import software.amazon.awssdk.services.cloudformation.model.Capability;
 import software.amazon.awssdk.services.cloudformation.model.CloudFormationException;
+import software.amazon.awssdk.services.cloudformation.model.Output;
 import software.amazon.awssdk.services.cloudformation.model.Stack;
 import software.amazon.awssdk.services.cloudformation.model.StackEvent;
 import software.amazon.awssdk.services.ssm.SsmClient;
@@ -438,7 +441,7 @@ public class AbstractAwsEmulatorConnectJunit {
 			public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder) {
 				return emulator.configure(builder);
 			}
-		}, (template) -> this.deployTemplate(template));
+		}, (template) -> this.deployTemplate(template), this.getEndpoint());
 		AwsDeployment.setCurrent(this.deployment);
 	}
 
@@ -448,17 +451,109 @@ public class AbstractAwsEmulatorConnectJunit {
 	 * @param template {@link CloudFormationTemplate}.
 	 * @throws Exception If fails to deploy.
 	 */
-	private void deployTemplate(CloudFormationTemplate template) throws Exception {
+	private void deployTemplate(CloudFormationTemplate described) throws Exception {
+
+		// Adjust a copy, so what the modules described is unchanged
+		CloudFormationTemplate template = described.copy();
 		for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
 			template.adjust(adjustment.getKey(), adjustment.getValue());
 		}
-		// Resources, through CloudFormation
+		// Resources, through CloudFormation, and the settings they produce
 		if (!template.getResources().isEmpty()) {
 			this.deployStack(template);
+			this.readSettings(template);
 		}
 
 		// Secrets, which CloudFormation cannot create
 		this.writeSecrets(template);
+
+		// Work the modules need done once the stack exists
+		AfterDeploymentContext context = this.afterDeploymentContext(template);
+		for (AfterDeployment work : template.getAfterDeployments().values()) {
+			work.run(context);
+		}
+	}
+
+	/**
+	 * Records the settings the stack produced, from its outputs.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 */
+	private void readSettings(CloudFormationTemplate template) {
+		if (template.getSettings().isEmpty()) {
+			return;
+		}
+		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
+			Map<String, String> outputs = new HashMap<>();
+			for (Output output : cloudFormation.describeStacks((request) -> request.stackName(this.stackName)).stacks()
+					.get(0).outputs()) {
+				outputs.put(output.outputKey(), output.outputValue());
+			}
+			for (String name : template.getSettings().keySet()) {
+				String value = outputs.get(CloudFormationTemplate.settingOutput(name));
+				if (value == null) {
+					throw new IllegalStateException("Stack gave no value for setting " + name);
+				}
+				this.deployment.putSetting(name, value);
+			}
+		}
+	}
+
+	/**
+	 * Creates the {@link AfterDeploymentContext}.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @return {@link AfterDeploymentContext}.
+	 */
+	private AfterDeploymentContext afterDeploymentContext(CloudFormationTemplate template) {
+		AbstractAwsEmulatorConnectJunit emulator = this;
+		return new AfterDeploymentContext() {
+
+			@Override
+			public String getSetting(String name) {
+				return emulator.deployment.getSetting(name);
+			}
+
+			@Override
+			public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder) {
+				return emulator.configure(builder);
+			}
+
+			@Override
+			public String readSecret(String name) {
+				try (SsmClient ssm = emulator.client(SsmClient.builder())) {
+					return ssm.getParameter((request) -> request.name(parameterName(template, name)).withDecryption(true))
+							.parameter().value();
+				}
+			}
+
+			@Override
+			public void writeSecret(String name, String value) {
+				String parameterName = parameterName(template, name);
+				try (SsmClient ssm = emulator.client(SsmClient.builder())) {
+					ssm.putParameter((request) -> request.name(parameterName).type(ParameterType.SECURE_STRING)
+							.value(value).overwrite(true));
+				}
+				if (!emulator.writtenSecrets.contains(parameterName)) {
+					emulator.writtenSecrets.add(parameterName);
+				}
+			}
+		};
+	}
+
+	/**
+	 * Obtains the Parameter Store name of a secret.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @param name     Name of the secret.
+	 * @return Parameter Store name.
+	 */
+	private static String parameterName(CloudFormationTemplate template, String name) {
+		String path = template.getSecretsPath();
+		if (path == null) {
+			throw new IllegalStateException("Secret " + name + " is used, but no secrets module gives the path");
+		}
+		return path.endsWith("/") ? path + name : path + "/" + name;
 	}
 
 	/**
@@ -488,6 +583,8 @@ public class AbstractAwsEmulatorConnectJunit {
 				case PROVIDED:
 					value = this.providedSecrets.get(secret.getName());
 					break;
+				case AFTER_DEPLOYMENT:
+					continue; // written by the work after deployment
 				default:
 					throw new IllegalStateException("Unknown secret source " + secret.getSource());
 				}

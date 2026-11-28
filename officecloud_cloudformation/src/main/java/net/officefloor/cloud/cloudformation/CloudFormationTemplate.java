@@ -82,9 +82,24 @@ public class CloudFormationTemplate {
 
 		private final Map<String, Object> properties;
 
+		private final List<String> dependsOn = new ArrayList<>();
+
 		private Resource(String type, Map<String, Object> properties) {
 			this.type = type;
 			this.properties = properties;
+		}
+
+		/**
+		 * Creates this resource only once another exists.
+		 *
+		 * @param logicalId Logical id of the other resource.
+		 * @return <code>this</code>.
+		 */
+		public Resource dependsOn(String logicalId) {
+			if (!this.dependsOn.contains(logicalId)) {
+				this.dependsOn.add(logicalId);
+			}
+			return this;
 		}
 
 		/**
@@ -146,7 +161,13 @@ public class CloudFormationTemplate {
 		 * Given by the developer, from their local secrets file, or by a test, such
 		 * as an app secret issued by Google.
 		 */
-		PROVIDED
+		PROVIDED,
+
+		/**
+		 * Written by {@link AfterDeployment} work once the stack exists, such as an
+		 * app client's secret copied from Cognito.
+		 */
+		AFTER_DEPLOYMENT
 	}
 
 	/**
@@ -194,6 +215,10 @@ public class CloudFormationTemplate {
 	private final Map<String, SecretRequirement> secrets = new LinkedHashMap<>();
 
 	private String secretsPath = null;
+
+	private final Map<String, Object> settings = new LinkedHashMap<>();
+
+	private final Map<String, AfterDeployment> afterDeployments = new LinkedHashMap<>();
 
 	private final List<Statement> statements = new ArrayList<>();
 
@@ -299,6 +324,68 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * <p>
+	 * Adds a setting the running application needs from the stack, such as a user
+	 * pool id the stack creates.
+	 * <p>
+	 * On AWS it reaches the application as an environment variable, named by
+	 * {@link AwsDeployment#environmentVariable(String)}. It is also an output of
+	 * the stack.
+	 *
+	 * @param name  Name, such as <code>officecloud.cognito.user.pool.id</code>.
+	 * @param value Value, such as a <code>Ref</code>.
+	 */
+	public synchronized void setting(String name, Object value) {
+		Object existing = this.settings.putIfAbsent(name, value);
+		if ((existing != null) && !existing.equals(value)) {
+			throw new IllegalStateException("Setting " + name + " is given different values");
+		}
+		if (existing == null) {
+			this.version++;
+		}
+	}
+
+	/**
+	 * Obtains the settings.
+	 *
+	 * @return Settings by name.
+	 */
+	public synchronized Map<String, Object> getSettings() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.settings));
+	}
+
+	/**
+	 * Obtains the name of the stack output holding a setting.
+	 *
+	 * @param name Name of the setting.
+	 * @return Name of the output.
+	 */
+	public static String settingOutput(String name) {
+		return logicalId("Setting", name);
+	}
+
+	/**
+	 * Adds work to do once the stack exists. Added once for each id.
+	 *
+	 * @param id   Id, so the same work is not added twice.
+	 * @param work {@link AfterDeployment}.
+	 */
+	public synchronized void afterDeployment(String id, AfterDeployment work) {
+		if (this.afterDeployments.putIfAbsent(id, work) == null) {
+			this.version++;
+		}
+	}
+
+	/**
+	 * Obtains the work to do once the stack exists, in the order added.
+	 *
+	 * @return {@link AfterDeployment} by id.
+	 */
+	public synchronized Map<String, AfterDeployment> getAfterDeployments() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.afterDeployments));
+	}
+
+	/**
 	 * Adds an output.
 	 *
 	 * @param name  Name.
@@ -333,8 +420,31 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Copies the template, such as to adjust it for deploying to AWS Emulator
+	 * while keeping what the modules described unchanged.
+	 *
+	 * @return Copy.
+	 */
+	public synchronized CloudFormationTemplate copy() {
+		CloudFormationTemplate copy = new CloudFormationTemplate();
+		for (Map.Entry<String, Resource> entry : this.resources.entrySet()) {
+			Resource resource = new Resource(entry.getValue().type, new LinkedHashMap<>(entry.getValue().properties));
+			resource.dependsOn.addAll(entry.getValue().dependsOn);
+			copy.resources.put(entry.getKey(), resource);
+		}
+		copy.statements.addAll(this.statements);
+		copy.outputs.putAll(this.outputs);
+		copy.secrets.putAll(this.secrets);
+		copy.secretsPath = this.secretsPath;
+		copy.settings.putAll(this.settings);
+		copy.afterDeployments.putAll(this.afterDeployments);
+		copy.version = this.version;
+		return copy;
+	}
+
+	/**
 	 * Changes the properties of every resource of a type, such as to raise
-	 * capacity in tests.
+	 * capacity in tests. Use on a {@link #copy()}.
 	 *
 	 * @param type   Resource type.
 	 * @param change Changes the properties.
@@ -378,15 +488,21 @@ public class CloudFormationTemplate {
 		for (Map.Entry<String, Resource> entry : this.resources.entrySet()) {
 			Map<String, Object> resource = new LinkedHashMap<>();
 			resource.put("Type", entry.getValue().type);
+			if (!entry.getValue().dependsOn.isEmpty()) {
+				resource.put("DependsOn", entry.getValue().dependsOn);
+			}
 			resource.put("Properties", entry.getValue().properties);
 			resources.put(entry.getKey(), resource);
 		}
 		template.put("Resources", resources);
-		if (!this.outputs.isEmpty()) {
-			Map<String, Object> outputs = new LinkedHashMap<>();
-			for (Map.Entry<String, Object> entry : this.outputs.entrySet()) {
-				outputs.put(entry.getKey(), Map.of("Value", entry.getValue()));
-			}
+		Map<String, Object> outputs = new LinkedHashMap<>();
+		for (Map.Entry<String, Object> entry : this.outputs.entrySet()) {
+			outputs.put(entry.getKey(), Map.of("Value", entry.getValue()));
+		}
+		for (Map.Entry<String, Object> entry : this.settings.entrySet()) {
+			outputs.put(settingOutput(entry.getKey()), Map.of("Value", entry.getValue()));
+		}
+		if (!outputs.isEmpty()) {
 			template.put("Outputs", outputs);
 		}
 		StringBuilder json = new StringBuilder();

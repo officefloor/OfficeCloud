@@ -20,17 +20,15 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.authentication.CognitoConnect;
-import net.officefloor.cloud.authentication.CognitoUserPoolSettings;
 import net.officefloor.cloud.authentication.provider.AppleSignIn;
 import net.officefloor.cloud.authentication.provider.SignInProvider;
-import net.officefloor.cloud.secrets.Secret;
-import net.officefloor.cloud.secrets.SecretNotFoundException;
-import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.cloud.authentication.CognitoLoginManagedObjectSource;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import net.officefloor.compile.properties.PropertyConfigurable;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
-import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolClientType;
+import net.officefloor.cloud.authentication.CognitoUserPoolDeployment;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 
 /**
  * <p>
@@ -96,7 +94,7 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 
 	private String callbackUrl = "https://localhost/auth/callback";
 
-	private String domain;
+	private final String domain = "officecloud-test-" + Long.toHexString(System.nanoTime());
 
 	private volatile LocalHostedLogin hostedLogin;
 
@@ -272,22 +270,20 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 	 *                            {@link CognitoLoginManagedObjectSource}.
 	 */
 	public void configure(PropertyConfigurable managedObjectSource) {
-		managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_USER_POOL_ID, this.userPoolId);
-		managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CLIENT_ID, this.clientId);
+		// The user pool is the application's own, described while compiling
 		managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CLIENT_SECRET,
 				this.clientSecretName);
-		managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_ISSUER, this.getIssuer());
 		if (this.isSignUp) {
 			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_SIGN_UP, "true");
 		}
 		if (this.providers.size() > 0) {
 			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_PROVIDERS, String.join(",",
 					this.providers.stream().map((provider) -> provider.getClass().getName()).toList()));
-			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_DOMAIN_URL,
-					this.emulator.getEndpoint().toString() + "/" + this.domain);
+			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_DOMAIN, this.domain);
 			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CALLBACK_URL, this.callbackUrl);
 		}
 	}
+
 
 	/**
 	 * Sets up Cognito.
@@ -300,63 +296,48 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 		if (AbstractAwsEmulatorConnectJunit.isSkipAwsEmulator()) {
 			return;
 		}
-
-		// Create the user pool, always on the Essentials tier
 		this.client = this.emulator.client(CognitoIdentityProviderClient.builder());
+		AwsDeployment deployment = this.emulator.getDeployment();
+		CloudFormationTemplate template = deployment.getTemplate();
+		template.secretsPath(this.secrets.getPath());
+
+		// Emailed codes are read through a function, for tests only
 		if (this.isEmailCodes) {
 			this.mailbox = new CognitoMailbox(this.emulator);
+			CognitoMailbox emails = this.mailbox;
+			this.emulator.adjust("AWS::Cognito::UserPool", (properties) -> properties.put("LambdaConfig",
+					Map.of("KMSKeyID", emails.getKeyArn(), "CustomEmailSender",
+							Map.of("LambdaArn", emails.getFunctionArn(), "LambdaVersion", "V1_0"))));
 		}
-		CognitoMailbox emails = this.mailbox;
-		this.userPoolId = this.client.createUserPool((request) -> {
-			CognitoUserPoolSettings.userPool(request.poolName("officecloud"), this.isSignUp);
-			if (emails != null) {
-				request.lambdaConfig((lambda) -> lambda.kmsKeyID(emails.getKeyArn()).customEmailSender(
-						(sender) -> sender.lambdaArn(emails.getFunctionArn()).lambdaVersion("V1_0")));
-			}
-		}).userPool().id();
-		if (emails != null) {
-			emails.allow(this.client.describeUserPool((request) -> request.userPoolId(this.userPoolId)).userPool()
-					.arn());
-		}
-		this.client.setUserPoolMfaConfig((request) -> CognitoUserPoolSettings.mfa(request, this.userPoolId));
 
-		// Third party providers, with made up details
-		if (this.providers.size() > 0) {
-			this.domain = "officecloud-" + Long.toHexString(System.nanoTime());
-			this.client.createUserPoolDomain((request) -> request.userPoolId(this.userPoolId).domain(this.domain));
-			Map<String, String> details = new HashMap<>();
-			for (SignInProvider provider : this.providers) {
-				for (String detail : provider.getSecretDetails()) {
-					String value = AppleSignIn.PRIVATE_KEY.equals(detail) ? privateKeyPem()
-							: "test-" + provider.getId() + "-" + detail;
-					details.put(provider.getSecretName(detail), value);
-					this.secrets.putSecret(provider.getSecretName(detail), value);
-				}
-			}
-			Secrets providerSecrets = (name) -> {
-				String value = details.get(name);
-				if (value == null) {
-					throw new SecretNotFoundException(name);
-				}
-				return new Secret(name, value);
-			};
-			for (SignInProvider provider : this.providers) {
-				this.client.createIdentityProvider((request) -> CognitoUserPoolSettings.identityProvider(request,
-						this.userPoolId, provider, providerSecrets));
+		// Made up details for the third party providers, as a developer provides
+		for (SignInProvider provider : this.providers) {
+			for (String detail : provider.getSecretDetails()) {
+				String value = AppleSignIn.PRIVATE_KEY.equals(detail) ? privateKeyPem()
+						: "test-" + provider.getId() + "-" + detail;
+				this.emulator.provideSecret(provider.getSecretName(detail), value);
+				template.requireSecret(provider.getSecretName(detail), CloudFormationTemplate.SecretSource.PROVIDED,
+						provider.getName() + " " + detail);
 			}
 		}
 
-		// Create the app client with a secret
-		UserPoolClientType appClient = this.client.createUserPoolClient((request) -> CognitoUserPoolSettings
-				.appClient(request.userPoolId(this.userPoolId).clientName("officecloud"), this.callbackUrl,
-						this.providers))
-				.userPoolClient();
-		this.clientId = appClient.clientId();
-		this.secrets.putSecret(this.clientSecretName, appClient.clientSecret());
+		// The same user pool the application describes, deployed now so tests can
+		// use it from the start
+		CognitoUserPoolDeployment.describe(template,
+				new CognitoUserPoolDeployment.Options(CognitoUserPoolDeployment.DEFAULT_USER_POOL)
+						.signUp(this.isSignUp).providers(this.providers, this.callbackUrl, this.domain)
+						.clientSecretName(this.clientSecretName));
+		deployment.ensureDeployed();
+		this.userPoolId = deployment
+				.getSetting(CognitoUserPoolDeployment.userPoolIdSetting(CognitoUserPoolDeployment.DEFAULT_USER_POOL));
+		this.clientId = deployment
+				.getSetting(CognitoUserPoolDeployment.clientIdSetting(CognitoUserPoolDeployment.DEFAULT_USER_POOL));
+		if (this.mailbox != null) {
+			this.mailbox.allow(
+					this.client.describeUserPool((request) -> request.userPoolId(this.userPoolId)).userPool().arn());
+		}
 
-
-
-		// Create the users
+		// Test data: the users
 		for (User user : this.users) {
 			this.client.adminCreateUser((request) -> request.userPoolId(this.userPoolId).username(user.username)
 					.messageAction("SUPPRESS"));
@@ -366,14 +347,14 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 				try {
 					this.client.createGroup((request) -> request.userPoolId(this.userPoolId).groupName(group));
 				} catch (software.amazon.awssdk.services.cognitoidentityprovider.model.GroupExistsException ex) {
-					// Group already created for another user
+					// Group already exists, such as the administrator role
 				}
 				this.client.adminAddUserToGroup(
 						(request) -> request.userPoolId(this.userPoolId).username(user.username).groupName(group));
 			}
 		}
 
-		// Connect sign in to the emulator
+		// Stand in for Cognito's hosted sign in, which the emulator does not serve
 		SSLContext ssl = SSLContext.getInstance("TLS");
 		ssl.init(null, this.emulator.getTrustManagers(), null);
 		Map<String, String> providerNames = new HashMap<>();
@@ -406,19 +387,12 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 				if (this.mailbox != null) {
 					this.mailbox.close();
 				}
-				if ((this.userPoolId != null) && (this.domain != null)) {
-					this.client.deleteUserPoolDomain(
-							(request) -> request.userPoolId(this.userPoolId).domain(this.domain));
-				}
-				if (this.userPoolId != null) {
-					this.client.deleteUserPool((request) -> request.userPoolId(this.userPoolId));
-				}
+				// The user pool is removed with the stack
 				this.client.close();
 			}
 		} finally {
 			this.client = null;
 			this.userPoolId = null;
-			this.domain = null;
 			this.hostedLogin = null;
 			this.mailbox = null;
 			this.clientId = null;

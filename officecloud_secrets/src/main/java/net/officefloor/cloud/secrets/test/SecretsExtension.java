@@ -52,6 +52,15 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 	private String path = SecretsManagedObjectSource.DEFAULT_PATH;
 
 	/**
+	 * Obtains the Parameter Store path the secrets are under.
+	 *
+	 * @return Path.
+	 */
+	public String getPath() {
+		return this.path;
+	}
+
+	/**
 	 * Secret values by name.
 	 */
 	private final Map<String, String> secrets = new LinkedHashMap<>();

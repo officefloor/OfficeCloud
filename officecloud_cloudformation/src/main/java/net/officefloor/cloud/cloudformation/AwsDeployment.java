@@ -1,5 +1,6 @@
 package net.officefloor.cloud.cloudformation;
 
+import java.util.Map;
 import java.util.Optional;
 
 import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
@@ -91,6 +92,40 @@ public class AwsDeployment {
 
 	private int deployedVersion = 0;
 
+	private final java.net.URI endpoint;
+
+	private final Map<String, String> settings = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * Obtains the environment variable a setting reaches the running application
+	 * in, on AWS.
+	 *
+	 * @param name Name of the setting, such as
+	 *             <code>officecloud.cognito.user.pool.id</code>.
+	 * @return Environment variable, such as
+	 *         <code>OFFICECLOUD_COGNITO_USER_POOL_ID</code>.
+	 */
+	public static String environmentVariable(String name) {
+		return name.replaceAll("[^A-Za-z0-9]", "_").toUpperCase(java.util.Locale.ROOT);
+	}
+
+	/**
+	 * Obtains a setting the stack produced, for a running application, from its
+	 * environment variable.
+	 *
+	 * @param name Name of the setting.
+	 * @return Value.
+	 * @throws IllegalStateException If not set.
+	 */
+	public static String environmentSetting(String name) throws IllegalStateException {
+		String value = System.getenv(environmentVariable(name));
+		if ((value == null) || value.isBlank()) {
+			throw new IllegalStateException(
+					"Setting " + name + " not available. Expected environment variable " + environmentVariable(name));
+		}
+		return value;
+	}
+
 	/**
 	 * Instantiate.
 	 *
@@ -100,8 +135,55 @@ public class AwsDeployment {
 	 *                         the template, such as for a deployment tool.
 	 */
 	public AwsDeployment(ClientConfigurer clientConfigurer, Deployer deployer) {
+		this(clientConfigurer, deployer, null);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param clientConfigurer {@link ClientConfigurer}. <code>null</code> for AWS as
+	 *                         normal.
+	 * @param deployer         {@link Deployer}. <code>null</code> to only collect
+	 *                         the template.
+	 * @param endpoint         Endpoint all AWS services are reached at, such as AWS
+	 *                         Emulator. <code>null</code> for AWS as normal.
+	 */
+	public AwsDeployment(ClientConfigurer clientConfigurer, Deployer deployer, java.net.URI endpoint) {
 		this.clientConfigurer = clientConfigurer;
 		this.deployer = deployer;
+		this.endpoint = endpoint;
+	}
+
+	/**
+	 * Obtains the endpoint all AWS services are reached at.
+	 *
+	 * @return Endpoint, or empty for AWS as normal.
+	 */
+	public Optional<java.net.URI> getEndpoint() {
+		return Optional.ofNullable(this.endpoint);
+	}
+
+	/**
+	 * Records a setting the deployed stack produced. Used by the {@link Deployer}.
+	 *
+	 * @param name  Name of the setting.
+	 * @param value Value.
+	 */
+	public void putSetting(String name, String value) {
+		this.settings.put(name, value);
+	}
+
+	/**
+	 * Obtains a setting the stack produced. Call after {@link #ensureDeployed()}.
+	 * Without one recorded, it is read from its environment variable, as on AWS.
+	 *
+	 * @param name Name of the setting.
+	 * @return Value.
+	 * @throws IllegalStateException If not available.
+	 */
+	public String getSetting(String name) throws IllegalStateException {
+		String value = this.settings.get(name);
+		return (value != null) ? value : environmentSetting(name);
 	}
 
 	/**

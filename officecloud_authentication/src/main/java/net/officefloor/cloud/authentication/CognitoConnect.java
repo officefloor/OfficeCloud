@@ -4,6 +4,8 @@ import java.util.function.Supplier;
 
 import javax.net.ssl.SSLContext;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
@@ -110,6 +112,29 @@ public class CognitoConnect {
 		} else {
 			override.remove();
 		}
+	}
+
+	/**
+	 * Obtains the override of the {@link Connection}, as set for the current
+	 * thread.
+	 *
+	 * @return Override, or <code>null</code> if none.
+	 */
+	public static Connection getOverride() {
+		return override.get();
+	}
+
+	/**
+	 * Obtains the {@link Connection} for a deployment, such as AWS Emulator.
+	 *
+	 * @param deployment {@link AwsDeployment}.
+	 * @return {@link Connection}.
+	 * @throws Exception If fails to obtain the default {@link SSLContext}.
+	 */
+	public static Connection getConnection(AwsDeployment deployment) throws Exception {
+		return new Connection(() -> deployment
+				.configure(CognitoIdentityProviderClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder()))
+				.build(), SSLContext.getDefault());
 	}
 
 	/**

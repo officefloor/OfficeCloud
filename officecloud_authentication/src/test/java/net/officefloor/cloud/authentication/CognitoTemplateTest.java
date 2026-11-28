@@ -51,11 +51,8 @@ public class CognitoTemplateTest {
 						context.getWebArchitect(), compose, office, context.getOfficeSourceContext());
 				CognitoHttpSecurity.addCognitoSecurity("COGNITO", "app_sessions", "https://app.example.com", security,
 						office, (login) -> {
-							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_USER_POOL_ID, "us-east-1_test");
-							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CLIENT_ID, "client");
+							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_DOMAIN, "example-app");
 							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_PROVIDERS, "google,apple");
-							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_DOMAIN_URL,
-									"https://example.auth.us-east-1.amazoncognito.com");
 							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CALLBACK_URL,
 									"https://app.example.com/auth/callback");
 						});
@@ -71,9 +68,38 @@ public class CognitoTemplateTest {
 		// The sessions table
 		assertTrue(template.getResources().containsKey("TableAppSessions"), "Sessions table");
 
-		// Least access: the table and the secrets path only
+		// User pool, from the same settings as the SDK uses
+		Map<String, CloudFormationTemplate.Resource> resources = template.getResources();
+		CloudFormationTemplate.Resource pool = resources.get("UserPoolOfficecloud");
+		assertEquals("AWS::Cognito::UserPool", pool.getType());
+		assertEquals("ESSENTIALS", pool.getProperties().get("UserPoolTier"));
+		assertEquals("officecloud", pool.getProperties().get("UserPoolName"));
+		assertEquals(List.of("email"), pool.getProperties().get("AliasAttributes"));
+		assertEquals(Map.of("AllowAdminCreateUserOnly", true), pool.getProperties().get("AdminCreateUserConfig"));
+		CloudFormationTemplate.Resource client = resources.get("UserPoolClientOfficecloud");
+		assertEquals(CloudFormationTemplate.ref("UserPoolOfficecloud"), client.getProperties().get("UserPoolId"));
+		assertEquals(true, client.getProperties().get("GenerateSecret"));
+		assertEquals("ENABLED", client.getProperties().get("PreventUserExistenceErrors"));
+		assertEquals(List.of("https://app.example.com/auth/callback"), client.getProperties().get("CallbackURLs"));
+		assertEquals("example-app", resources.get("UserPoolDomainOfficecloud").getProperties().get("Domain"));
+		assertEquals("admin", resources.get("UserPoolGroupUserPoolOfficecloudAdmin").getProperties().get("GroupName"));
+		CloudFormationTemplate.Resource googleProvider = resources.get("UserPoolProviderUserPoolOfficecloudGoogle");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> googleDetails = (Map<String, Object>) googleProvider.getProperties().get("ProviderDetails");
+		assertEquals(CognitoUserPoolDeployment.SET_AFTER_DEPLOYMENT, googleDetails.get("client_secret"),
+				"Never a secret in the template");
+		assertTrue(template.toJson().contains("\"DependsOn\":[\"UserPoolProviderUserPoolOfficecloudGoogle\""),
+				"Client after its providers");
+
+		// Ids the running application reads
+		assertEquals(Set.of(CognitoUserPoolDeployment.userPoolIdSetting("officecloud"),
+				CognitoUserPoolDeployment.clientIdSetting("officecloud")), template.getSettings().keySet());
+		assertEquals(1, template.getAfterDeployments().size(), "MFA, client secret and provider details after");
+
+		// Least access: the table, the secrets path, and inviting users
 		assertEquals(Set.of(CloudFormationTemplate.getAtt("TableAppSessions", "Arn"),
-				CloudFormationTemplate.sub(SecretsManagedObjectSource.parameterArn(SecretsManagedObjectSource.DEFAULT_PATH))),
+				CloudFormationTemplate.sub(SecretsManagedObjectSource.parameterArn(SecretsManagedObjectSource.DEFAULT_PATH)),
+				CloudFormationTemplate.getAtt("UserPoolOfficecloud", "Arn")),
 				Set.copyOf(template.getStatements().stream().map(CloudFormationTemplate.Statement::getResource).toList()));
 
 		// Secrets: keys made on first deployment, provider details provided
@@ -92,6 +118,8 @@ public class CognitoTemplateTest {
 			assertEquals(SecretSource.PROVIDED, secrets.get(apple.getSecretName(detail)), detail);
 		}
 		assertEquals(SecretsManagedObjectSource.DEFAULT_PATH, template.getSecretsPath());
+		assertEquals(SecretSource.AFTER_DEPLOYMENT, secrets.get(CognitoLoginManagedObjectSource.DEFAULT_CLIENT_SECRET),
+				"Copied from the app client");
 	}
 
 }

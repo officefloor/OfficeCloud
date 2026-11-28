@@ -1,5 +1,6 @@
 package net.officefloor.cloud.authentication;
 
+import java.net.URI;
 import java.util.List;
 
 import net.officefloor.cloud.authentication.provider.SignInProvider;
@@ -64,6 +65,19 @@ public class CognitoLoginManagedObjectSource
 	public static final String PROPERTY_ISSUER = "issuer";
 
 	/**
+	 * Property for the name of the user pool this application manages, when no
+	 * {@link #PROPERTY_USER_POOL_ID} is given. Applications naming the same user
+	 * pool share it.
+	 */
+	public static final String PROPERTY_USER_POOL = "user.pool";
+
+	/**
+	 * Property for the user pool's domain prefix, for sign in through third party
+	 * providers, such as <code>example-app</code>.
+	 */
+	public static final String PROPERTY_DOMAIN = "domain";
+
+	/**
 	 * Property for the third party providers users may sign in through,
 	 * separated by commas. Each is a ready made provider, such as
 	 * <code>google</code>, or the class name of a
@@ -119,6 +133,16 @@ public class CognitoLoginManagedObjectSource
 
 	private String userPoolId;
 
+	private String userPool;
+
+	private String domainUrl;
+
+	private String callbackUrl;
+
+	private AwsDeployment deployment;
+
+	private CognitoConnect.Connection connectionOverride;
+
 	private List<SignInProvider> providers;
 
 	private CognitoHostedLogin hostedLogin;
@@ -139,8 +163,7 @@ public class CognitoLoginManagedObjectSource
 
 	@Override
 	protected void loadSpecification(SpecificationContext context) {
-		context.addProperty(PROPERTY_USER_POOL_ID, "User pool");
-		context.addProperty(PROPERTY_CLIENT_ID, "App client");
+		// No required properties: the user pool is managed unless one is named
 	}
 
 	@Override
@@ -148,8 +171,7 @@ public class CognitoLoginManagedObjectSource
 		ManagedObjectSourceContext<None> mosContext = context.getManagedObjectSourceContext();
 
 		// Obtain the configuration
-		this.userPoolId = mosContext.getProperty(PROPERTY_USER_POOL_ID);
-		this.clientId = mosContext.getProperty(PROPERTY_CLIENT_ID);
+		this.userPoolId = mosContext.getProperty(PROPERTY_USER_POOL_ID, null);
 		this.clientSecretName = mosContext.getProperty(PROPERTY_CLIENT_SECRET, DEFAULT_CLIENT_SECRET);
 		this.issuer = mosContext.getProperty(PROPERTY_ISSUER, null);
 		this.mfaIssuer = mosContext.getProperty(PROPERTY_MFA_ISSUER, DEFAULT_MFA_ISSUER);
@@ -158,33 +180,51 @@ public class CognitoLoginManagedObjectSource
 		if (this.adminRole.isBlank()) {
 			throw new IllegalArgumentException(PROPERTY_ADMIN_ROLE + " must name a role");
 		}
-		if (this.issuer == null) {
-			this.issuer = CognitoLogin.getAwsIssuer(this.userPoolId);
+		this.providers = SignInProvider.parse(mosContext.getProperty(PROPERTY_PROVIDERS, null));
+		this.domainUrl = mosContext.getProperty(PROPERTY_DOMAIN_URL, null);
+		this.callbackUrl = mosContext.getProperty(PROPERTY_CALLBACK_URL, null);
+		if ((this.providers.size() > 0) && (this.callbackUrl == null)) {
+			throw new IllegalArgumentException(PROPERTY_CALLBACK_URL + " is needed for sign in providers");
 		}
 
 		// Capture the connection (start may be on another thread)
-		this.connection = CognitoConnect.getConnection(CognitoLogin.getRegion(this.userPoolId));
+		this.deployment = AwsDeployment.getCurrent().orElse(null);
+		this.connectionOverride = CognitoConnect.getOverride();
 
-		// Third party providers, through Cognito's hosted sign in
-		this.providers = SignInProvider.parse(mosContext.getProperty(PROPERTY_PROVIDERS, null));
-
-		// Declare each provider's details as provided secrets, from the
-		// developer's local secrets file (no side effects)
-		AwsDeployment.getCurrent().ifPresent((deployment) -> {
+		// Describe the infrastructure for the deployment (no side effects)
+		if (this.deployment != null) {
 			for (SignInProvider provider : this.providers) {
 				for (String detail : provider.getSecretDetails()) {
-					deployment.getTemplate().requireSecret(provider.getSecretName(detail),
+					this.deployment.getTemplate().requireSecret(provider.getSecretName(detail),
 							CloudFormationTemplate.SecretSource.PROVIDED,
 							provider.getName() + " " + detail + ", issued by " + provider.getName());
 				}
 			}
-		});
-		this.hostedLogin = null;
-		if (this.providers.size() > 0) {
-			String domainUrl = mosContext.getProperty(PROPERTY_DOMAIN_URL);
-			String callbackUrl = mosContext.getProperty(PROPERTY_CALLBACK_URL);
-			this.hostedLogin = this.connection.getHostedLoginFactory().create(new CognitoHostedLogin.Details(
-					domainUrl, this.clientId, callbackUrl, this.connection.getSslContext()));
+		}
+		if (this.userPoolId == null) {
+
+			// Managed user pool, described from the same settings as the SDK uses
+			this.userPool = mosContext.getProperty(PROPERTY_USER_POOL, CognitoUserPoolDeployment.DEFAULT_USER_POOL);
+			String domain = mosContext.getProperty(PROPERTY_DOMAIN, null);
+			if ((this.providers.size() > 0) && (domain == null) && (this.domainUrl == null)) {
+				throw new IllegalArgumentException(PROPERTY_DOMAIN + " is needed for sign in providers");
+			}
+			if (this.deployment != null) {
+				CognitoUserPoolDeployment.describe(this.deployment.getTemplate(),
+						new CognitoUserPoolDeployment.Options(this.userPool).signUp(this.isSignUpEnabled)
+								.providers(this.providers, this.callbackUrl, domain).adminRole(this.adminRole)
+								.clientSecretName(this.clientSecretName));
+			}
+			if ((this.domainUrl == null) && (domain != null)) {
+				this.domainUrl = "https://" + domain + ".auth.${region}.amazoncognito.com";
+			}
+		} else {
+
+			// Existing user pool
+			this.clientId = mosContext.getProperty(PROPERTY_CLIENT_ID);
+		}
+		if ((this.providers.size() > 0) && (this.domainUrl == null)) {
+			throw new IllegalArgumentException(PROPERTY_DOMAIN_URL + " is needed for sign in providers");
 		}
 
 		// Load the meta-data
@@ -196,10 +236,44 @@ public class CognitoLoginManagedObjectSource
 	@Override
 	public void start(ManagedObjectExecuteContext<None> context) throws Exception {
 
+		// Managed user pool: ensure it exists, then read its ids
+		String poolId = this.userPoolId;
+		String appClientId = this.clientId;
+		if (poolId == null) {
+			if (this.deployment != null) {
+				this.deployment.ensureDeployed();
+				poolId = this.deployment.getSetting(CognitoUserPoolDeployment.userPoolIdSetting(this.userPool));
+				appClientId = this.deployment.getSetting(CognitoUserPoolDeployment.clientIdSetting(this.userPool));
+			} else {
+				poolId = AwsDeployment.environmentSetting(CognitoUserPoolDeployment.userPoolIdSetting(this.userPool));
+				appClientId = AwsDeployment.environmentSetting(CognitoUserPoolDeployment.clientIdSetting(this.userPool));
+			}
+		}
+
+		// Issuer of the tokens
+		String tokenIssuer = this.issuer;
+		if (tokenIssuer == null) {
+			URI endpoint = (this.deployment == null) ? null : this.deployment.getEndpoint().orElse(null);
+			tokenIssuer = (endpoint != null) ? endpoint.toString() + "/" + poolId : CognitoLogin.getAwsIssuer(poolId);
+		}
+
+		// Connection to Cognito
+		this.connection = (this.connectionOverride != null) ? this.connectionOverride
+				: (this.deployment != null) ? CognitoConnect.getConnection(this.deployment)
+						: CognitoConnect.getConnection(CognitoLogin.getRegion(poolId));
+
+		// Hosted sign in, for third party providers
+		this.hostedLogin = null;
+		if (this.providers.size() > 0) {
+			String domain = this.domainUrl.replace("${region}", CognitoLogin.getRegion(poolId));
+			this.hostedLogin = this.connection.getHostedLoginFactory().create(new CognitoHostedLogin.Details(domain,
+					appClientId, this.callbackUrl, this.connection.getSslContext()));
+		}
+
 		// Create the shared Cognito details
 		CognitoIdentityProviderClient client = this.connection.getClientFactory().get();
-		this.service = new CognitoLogin.Service(client, this.userPoolId, this.clientId, this.clientSecretName,
-				this.issuer, this.providers, this.hostedLogin);
+		this.service = new CognitoLogin.Service(client, poolId, appClientId, this.clientSecretName, tokenIssuer,
+				this.providers, this.hostedLogin);
 		this.service.mfaIssuer = this.mfaIssuer;
 		this.service.isSignUpEnabled = this.isSignUpEnabled;
 		this.service.adminRole = this.adminRole;

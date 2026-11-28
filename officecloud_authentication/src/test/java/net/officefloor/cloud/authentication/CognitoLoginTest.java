@@ -140,9 +140,8 @@ public class CognitoLoginTest {
 
 	@Test
 	public void loginSpecification() {
-		ManagedObjectLoaderUtil.validateSpecification(CognitoLoginManagedObjectSource.class,
-				CognitoLoginManagedObjectSource.PROPERTY_USER_POOL_ID, "User pool",
-				CognitoLoginManagedObjectSource.PROPERTY_CLIENT_ID, "App client");
+		// No required properties: the user pool is managed unless one is named
+		ManagedObjectLoaderUtil.validateSpecification(CognitoLoginManagedObjectSource.class);
 	}
 
 	@Test

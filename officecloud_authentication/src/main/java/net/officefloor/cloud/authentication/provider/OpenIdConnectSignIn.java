@@ -34,6 +34,40 @@ public class OpenIdConnectSignIn extends SignInProvider {
 	private final String issuer;
 
 	/**
+	 * Addresses of the provider's endpoints, when given rather than read from its
+	 * discovery document.
+	 */
+	private Map<String, String> endpoints = Map.of();
+
+	/**
+	 * <p>
+	 * Gives the provider's endpoint addresses, so Cognito need not read the
+	 * issuer's discovery document, which it otherwise does on every change to the
+	 * provider.
+	 *
+	 * @param authorizeUrl  Authorization endpoint.
+	 * @param tokenUrl      Token endpoint.
+	 * @param attributesUrl User information endpoint.
+	 * @param jwksUri       Key set address.
+	 * @return <code>this</code>.
+	 */
+	protected OpenIdConnectSignIn endpoints(String authorizeUrl, String tokenUrl, String attributesUrl,
+			String jwksUri) {
+		Map<String, String> addresses = new java.util.LinkedHashMap<>();
+		addresses.put("authorize_url", authorizeUrl);
+		addresses.put("token_url", tokenUrl);
+		addresses.put("attributes_url", attributesUrl);
+		addresses.put("jwks_uri", jwksUri);
+		for (Map.Entry<String, String> address : addresses.entrySet()) {
+			if ((address.getValue() == null) || !address.getValue().startsWith("https://")) {
+				throw new IllegalArgumentException(address.getKey() + " must be an https address");
+			}
+		}
+		this.endpoints = java.util.Collections.unmodifiableMap(addresses);
+		return this;
+	}
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param id              Identifier, in lower case letters, digits and
@@ -69,6 +103,7 @@ public class OpenIdConnectSignIn extends SignInProvider {
 	protected void loadDetails(Map<String, String> details) {
 		details.put(OIDC_ISSUER, this.issuer);
 		details.put(ATTRIBUTES_REQUEST_METHOD, "GET");
+		details.putAll(this.endpoints);
 	}
 
 }
