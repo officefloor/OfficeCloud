@@ -115,6 +115,28 @@ public class CognitoUserPoolSettings {
 
 	/**
 	 * <p>
+	 * Sends the user pool's emails, such as codes, invitations and password
+	 * resets, through SES, from the application's own address, in place of
+	 * Cognito's own email, which is limited to 50 a day.
+	 * <p>
+	 * SES charges for each email, and its account must be out of the SES sandbox
+	 * before Cognito can email users. The identity should be in the same Region as
+	 * the user pool.
+	 *
+	 * @param request        {@link CreateUserPoolRequest.Builder}.
+	 * @param sesIdentityArn ARN of the verified SES identity, such as the domain.
+	 * @param from           From address, at the identity, such as
+	 *                       <code>Example &lt;no-reply@example.com&gt;</code>.
+	 * @return The same {@link CreateUserPoolRequest.Builder}.
+	 */
+	public static CreateUserPoolRequest.Builder emailThroughSes(CreateUserPoolRequest.Builder request,
+			String sesIdentityArn, String from) {
+		return request.emailConfiguration((email) -> email.emailSendingAccount(EmailSendingAccountType.DEVELOPER)
+				.sourceArn(sesIdentityArn).from(from));
+	}
+
+	/**
+	 * <p>
 	 * Applies the MFA settings, once the user pool exists: each user may turn on
 	 * codes from an authenticator app.
 	 * <p>

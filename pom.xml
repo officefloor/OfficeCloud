@@ -25,6 +25,7 @@
 		<module>officecloud_secrets</module>
 		<module>officecloud_database</module>
 		<module>officecloud_dynamodb</module>
+		<module>officecloud_email</module>
 		<module>officecloud_authentication</module>
 	</modules>
 	<properties>

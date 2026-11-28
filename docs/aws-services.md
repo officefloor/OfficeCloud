@@ -22,7 +22,7 @@ All figures here must be checked against current AWS terms before release. They 
 | Sign in | Cognito, Lite or Essentials | 10,000 monthly active users a month | Per account or organisation, not per user pool. Plus tier has no allowance |
 | Sign in sessions | DynamoDB, provisioned capacity, Standard table class | 25 GB, 25 read and 25 write capacity units a month | On demand tables get no free requests. Use provisioned capacity, 5 and 5 by default, with no auto scaling |
 | File storage | S3 | Check current allowance | Block public access by default |
-| Email | SES | Check current allowance | Starts in a sandbox that only sends to verified addresses |
+| Email | SES, optional | None lasting. $0.10 per 1,000 emails, or $0.16 on the Essentials plan new accounts start on, plus $0.12 per GB of attachments | Starts in a sandbox: 200 a day, only to verified addresses. Leaving it needs a request reviewed by AWS Support. Cognito's own email is free, up to 50 a day. See open question 34 in [decisions](decisions.md) |
 | Running code | Lambda | Standing monthly allowance of requests and compute | Java cold starts need testing, with SnapStart |
 | Web requests | Lambda function URL | No separate charge known | API Gateway has its own allowance |
 | Front end | S3 with CloudFront, Free flat rate plan | 1 million requests and 100 GB a month, with no charge above that. Includes AWS WAF with 5 rules | Suggested default. 3 Free plans per account. Not for AWS Free Tier plan accounts. See open question 27 in [decisions](decisions.md) |

@@ -1,0 +1,76 @@
+package net.officefloor.cloud.ses;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
+import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
+import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
+import net.officefloor.cloud.email.Email;
+import net.officefloor.cloud.email.EmailSender;
+import net.officefloor.cloud.ses.test.EmailExtension;
+import net.officefloor.cloud.ses.test.ReceivedEmail;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.compile.test.managedobject.ManagedObjectLoaderUtil;
+import net.officefloor.compile.test.managedobject.ManagedObjectTypeBuilder;
+import net.officefloor.compile.test.officefloor.CompileOfficeFloor;
+import net.officefloor.frame.api.manage.OfficeFloor;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+
+/**
+ * Tests the {@link EmailSenderManagedObjectSource}.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class EmailSenderManagedObjectSourceTest {
+
+	@RegisterExtension
+	@Order(1)
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
+
+	@RegisterExtension
+	@Order(2)
+	static final EmailExtension email = new EmailExtension(emulator, "example.com");
+
+	@Test
+	public void specification() {
+		ManagedObjectLoaderUtil.validateSpecification(EmailSenderManagedObjectSource.class,
+				EmailSenderManagedObjectSource.PROPERTY_FROM, "From address");
+	}
+
+	@Test
+	public void type() {
+		ManagedObjectTypeBuilder type = ManagedObjectLoaderUtil.createManagedObjectTypeBuilder();
+		type.setObjectClass(EmailSender.class);
+		ManagedObjectLoaderUtil.validateManagedObjectType(type, EmailSenderManagedObjectSource.class,
+				EmailSenderManagedObjectSource.PROPERTY_FROM, "app@example.com");
+	}
+
+	@UsesAwsEmulatorTest
+	public void sendFromFunction() throws Throwable {
+		CompileOfficeFloor compiler = new CompileOfficeFloor();
+		compiler.office((context) -> {
+			OfficeManagedObjectSource mos = context.getOfficeArchitect()
+					.addOfficeManagedObjectSource("EMAIL", EmailSenderManagedObjectSource.class.getName());
+			mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, "app@example.com");
+			mos.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
+			context.addSection("SECTION", SendSection.class);
+		});
+		try (OfficeFloor officeFloor = compiler.compileAndOpenOfficeFloor()) {
+			CompileOfficeFloor.invokeProcess(officeFloor, "SECTION.service", null);
+		}
+		ReceivedEmail received = email.waitForInbox("function@example.com", 1).get(0);
+		assertEquals("From a function", received.getSubject());
+		assertEquals("Sent by an OfficeFloor function", received.getText());
+	}
+
+	public static class SendSection {
+		public void service(EmailSender sender) {
+			sender.send(Email.builder().to("function@example.com").subject("From a function")
+					.text("Sent by an OfficeFloor function").build());
+		}
+	}
+
+}

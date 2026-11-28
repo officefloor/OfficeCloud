@@ -110,6 +110,25 @@ public class CognitoUserPoolSettingsTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void emailThroughSes() {
+		String identityArn = "arn:aws:ses:us-east-1:000000000000:identity/example.com";
+		String poolId = cognito.getClient()
+				.createUserPool((request) -> CognitoUserPoolSettings.emailThroughSes(
+						CognitoUserPoolSettings.userPool(request.poolName("ses-pool")), identityArn,
+						"Example <no-reply@example.com>"))
+				.userPool().id();
+		try {
+			UserPoolType pool = cognito.getClient().describeUserPool((request) -> request.userPoolId(poolId))
+					.userPool();
+			assertEquals(EmailSendingAccountType.DEVELOPER, pool.emailConfiguration().emailSendingAccount());
+			assertEquals(identityArn, pool.emailConfiguration().sourceArn());
+			assertEquals("Example <no-reply@example.com>", pool.emailConfiguration().from());
+		} finally {
+			cognito.getClient().deleteUserPool((request) -> request.userPoolId(poolId));
+		}
+	}
+
+	@UsesAwsEmulatorTest
 	public void appClient_settings() {
 		UserPoolClientType client = appClient();
 		assertNotNull(client.clientSecret(), "Confidential client");
