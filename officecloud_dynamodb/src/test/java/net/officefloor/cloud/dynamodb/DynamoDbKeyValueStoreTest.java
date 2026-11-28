@@ -155,6 +155,41 @@ public class DynamoDbKeyValueStoreTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void replace() {
+		this.store.put(this.key, Map.of("a", "1"), this.inOneHour());
+		assertTrue(this.store.replace(this.key, Map.of("a", "2"), this.inOneHour()), "Should replace");
+		assertEquals(Optional.of(Map.of("a", "2")), this.store.get(this.key));
+	}
+
+	@UsesAwsEmulatorTest
+	public void replaceMissingDoesNotCreate() {
+		assertFalse(this.store.replace(this.key, Map.of("a", "1"), this.inOneHour()), "Nothing to replace");
+		assertEquals(Optional.empty(), this.store.get(this.key), "Should not create");
+	}
+
+	@UsesAwsEmulatorTest
+	public void replaceDeletedDoesNotBringBack() {
+		this.store.put(this.key, Map.of("a", "1"), this.inOneHour());
+		this.store.delete(this.key);
+		assertFalse(this.store.replace(this.key, Map.of("a", "2"), this.inOneHour()), "Was deleted");
+		assertEquals(Optional.empty(), this.store.get(this.key), "Should stay deleted");
+	}
+
+	@UsesAwsEmulatorTest
+	public void replaceExpiredDoesNotBringBack() {
+		this.store.put(this.key, Map.of("a", "1"), this.inOneHour());
+		this.clock.advance(Duration.ofHours(2));
+		assertFalse(this.store.replace(this.key, Map.of("a", "2"), this.inOneHour()), "Has expired");
+		assertEquals(Optional.empty(), this.store.get(this.key), "Should stay expired");
+	}
+
+	@UsesAwsEmulatorTest
+	public void replaceWithoutExpiry() {
+		this.store.put(this.key, Map.of("a", "1"), null);
+		assertTrue(this.store.replace(this.key, Map.of("a", "2"), null), "Never expires");
+	}
+
+	@UsesAwsEmulatorTest
 	public void expired() {
 		this.store.put(this.key, Map.of("a", "1"), this.inOneHour());
 		this.clock.advance(Duration.ofMinutes(59));

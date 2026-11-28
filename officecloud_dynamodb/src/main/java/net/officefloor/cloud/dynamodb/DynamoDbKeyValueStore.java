@@ -231,6 +231,19 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 	}
 
 	@Override
+	public boolean replace(String key, Map<String, String> values, Instant expiresAt) {
+		try {
+			this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt))
+					.conditionExpression("attribute_exists(#pk) AND (attribute_not_exists(#expiresAt) OR #expiresAt > :now)")
+					.expressionAttributeNames(Map.of("#pk", KEY_ATTRIBUTE, "#expiresAt", EXPIRES_AT_ATTRIBUTE))
+					.expressionAttributeValues(Map.of(":now", AttributeValue.fromN(String.valueOf(this.now())))));
+			return true;
+		} catch (ConditionalCheckFailedException ex) {
+			return false;
+		}
+	}
+
+	@Override
 	public void delete(String key) {
 		this.client.deleteItem((request) -> request.tableName(this.tableName).key(itemKey(key)));
 	}

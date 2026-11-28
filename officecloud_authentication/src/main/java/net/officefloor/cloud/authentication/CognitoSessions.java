@@ -59,16 +59,27 @@ public class CognitoSessions {
 	public static final Duration REFRESH_BEFORE_EXPIRY = Duration.ofSeconds(60);
 
 	/**
+	 * Default time a session may go unused before it ends.
+	 */
+	public static final Duration DEFAULT_IDLE_TIMEOUT = Duration.ofDays(7);
+
+	/**
+	 * Least time between recording that a session was used. Recording on every
+	 * request would cost a write each time, beyond the free write allowance.
+	 */
+	public static final Duration LAST_USED_INTERVAL = Duration.ofHours(1);
+
+	/**
 	 * Names of the session values.
 	 */
 	static final String ACCESS_TOKEN = "accessToken", ID_TOKEN = "idToken", REFRESH_TOKEN = "refreshToken",
-			SESSION_EXPIRES_AT = "sessionExpiresAt";
+			SESSION_EXPIRES_AT = "sessionExpiresAt", LAST_USED_AT = "lastUsedAt";
 
 	/**
 	 * Values encrypted when stored. All are encrypted, as encryption also detects
 	 * any change, so nothing that decides access can be changed in the store.
 	 */
-	static final String[] ENCRYPTED = { ACCESS_TOKEN, ID_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT };
+	static final String[] ENCRYPTED = { ACCESS_TOKEN, ID_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT, LAST_USED_AT };
 
 	/**
 	 * Generates session ids.
@@ -250,6 +261,11 @@ public class CognitoSessions {
 	private final SessionCipher cipher;
 
 	/**
+	 * Time a session may go unused before it ends.
+	 */
+	private final Duration idleTimeout;
+
+	/**
 	 * {@link Clock}.
 	 */
 	private final Clock clock;
@@ -257,16 +273,47 @@ public class CognitoSessions {
 	/**
 	 * Instantiate.
 	 *
-	 * @param store  {@link KeyValueStore} holding the sessions.
-	 * @param login  {@link CognitoLogin}.
-	 * @param cipher {@link SessionCipher} to encrypt the tokens.
-	 * @param clock  {@link Clock}.
+	 * @param store       {@link KeyValueStore} holding the sessions.
+	 * @param login       {@link CognitoLogin}.
+	 * @param cipher      {@link SessionCipher} to encrypt the tokens.
+	 * @param idleTimeout Time a session may go unused before it ends.
+	 * @param clock       {@link Clock}.
 	 */
-	public CognitoSessions(KeyValueStore store, CognitoLogin login, SessionCipher cipher, Clock clock) {
+	public CognitoSessions(KeyValueStore store, CognitoLogin login, SessionCipher cipher, Duration idleTimeout,
+			Clock clock) {
 		this.store = store;
 		this.login = login;
 		this.cipher = cipher;
+		this.idleTimeout = idleTimeout;
 		this.clock = clock;
+	}
+
+	/**
+	 * Obtains when the store may remove the session: at its end, or once unused
+	 * for the idle timeout, whichever is sooner.
+	 *
+	 * @param sessionExpiresAt Seconds since the epoch when the session ends.
+	 * @param lastUsedAt       Seconds since the epoch when the session was last
+	 *                         used.
+	 * @return When the store may remove the session.
+	 */
+	private Instant storeExpiry(long sessionExpiresAt, long lastUsedAt) {
+		return Instant.ofEpochSecond(Math.min(sessionExpiresAt, lastUsedAt + this.idleTimeout.getSeconds()));
+	}
+
+	/**
+	 * Reads a time from the session values.
+	 *
+	 * @param values Session values.
+	 * @param name   Name of the time.
+	 * @return Seconds since the epoch, or <code>0</code> if not readable.
+	 */
+	private static long readTime(Map<String, String> values, String name) {
+		try {
+			return Long.parseLong(values.get(name));
+		} catch (NumberFormatException ex) {
+			return 0;
+		}
 	}
 
 	/**
@@ -384,6 +431,8 @@ public class CognitoSessions {
 		values.put(ID_TOKEN, tokens.getIdToken());
 		values.put(REFRESH_TOKEN, tokens.getRefreshToken());
 		values.put(SESSION_EXPIRES_AT, String.valueOf(sessionExpiresAt.getEpochSecond()));
+		values.put(LAST_USED_AT, String.valueOf(now.getEpochSecond()));
+		Instant storeExpiresAt = this.storeExpiry(sessionExpiresAt.getEpochSecond(), now.getEpochSecond());
 		String sessionSecret = randomValue();
 		String sessionToken;
 		Map<String, String> stored;
@@ -392,7 +441,7 @@ public class CognitoSessions {
 			sessionToken = randomValue() + TOKEN_SEPARATOR + sessionSecret;
 			key = getStoreKey(sessionToken);
 			stored = encrypt(values, this.cipher.forSession(sessionSecret, key));
-		} while (!this.store.putIfAbsent(key, stored, sessionExpiresAt));
+		} while (!this.store.putIfAbsent(key, stored, storeExpiresAt));
 		return new NewSession(sessionToken, user);
 	}
 
@@ -451,15 +500,12 @@ public class CognitoSessions {
 		OpenSession session = open.get();
 		Map<String, String> values = session.values;
 
-		// Determine if session has expired (the store only removes it in time)
+		// Determine if session has ended, or gone unused too long
+		// (the store only removes it in time)
 		long now = this.clock.instant().getEpochSecond();
-		long sessionExpiresAt;
-		try {
-			sessionExpiresAt = Long.parseLong(values.get(SESSION_EXPIRES_AT));
-		} catch (NumberFormatException ex) {
-			sessionExpiresAt = 0;
-		}
-		if (sessionExpiresAt <= now) {
+		long sessionExpiresAt = readTime(values, SESSION_EXPIRES_AT);
+		long lastUsedAt = readTime(values, LAST_USED_AT);
+		if ((sessionExpiresAt <= now) || (lastUsedAt + this.idleTimeout.getSeconds() <= now)) {
 			this.store.delete(session.storeKey);
 			return Optional.empty();
 		}
@@ -473,7 +519,18 @@ public class CognitoSessions {
 			accessExpiresAt = 0;
 		}
 		if (accessExpiresAt - REFRESH_BEFORE_EXPIRY.getSeconds() > now) {
-			return Optional.of(values);
+
+			// Record use, though not on every request
+			if (now - lastUsedAt < LAST_USED_INTERVAL.getSeconds()) {
+				return Optional.of(values);
+			}
+			Map<String, String> used = new HashMap<>(values);
+			used.put(LAST_USED_AT, String.valueOf(now));
+			if (!this.store.replace(session.storeKey, encrypt(used, session.encryption),
+					this.storeExpiry(sessionExpiresAt, now))) {
+				return Optional.empty(); // signed out in the meantime
+			}
+			return Optional.of(used);
 		}
 
 		// Refresh the tokens (other failures, such as Cognito being unavailable,
@@ -491,8 +548,11 @@ public class CognitoSessions {
 		if (tokens.getRefreshToken() != null) {
 			refreshed.put(REFRESH_TOKEN, tokens.getRefreshToken()); // rotated
 		}
-		this.store.put(session.storeKey, encrypt(refreshed, session.encryption),
-				Instant.ofEpochSecond(sessionExpiresAt));
+		refreshed.put(LAST_USED_AT, String.valueOf(now));
+		if (!this.store.replace(session.storeKey, encrypt(refreshed, session.encryption),
+				this.storeExpiry(sessionExpiresAt, now))) {
+			return Optional.empty(); // signed out in the meantime
+		}
 		return Optional.of(refreshed);
 	}
 

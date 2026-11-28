@@ -49,6 +49,18 @@ public interface KeyValueStore {
 	void put(String key, Map<String, String> values, Instant expiresAt);
 
 	/**
+	 * Replaces the values, only if a live entry exists for the key. So an entry
+	 * removed, or expired, in the meantime is not brought back.
+	 *
+	 * @param key       Key.
+	 * @param values    Values.
+	 * @param expiresAt When the entry expires. <code>null</code> for never.
+	 * @return <code>true</code> if replaced. <code>false</code> if no live entry
+	 *         exists for the key.
+	 */
+	boolean replace(String key, Map<String, String> values, Instant expiresAt);
+
+	/**
 	 * Removes the entry for the key. Does nothing if there is none.
 	 *
 	 * @param key Key.

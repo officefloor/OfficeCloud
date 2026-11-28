@@ -51,6 +51,7 @@ import net.officefloor.web.compile.WebCompileOfficeFloor;
 import net.officefloor.web.security.HttpAccess;
 import net.officefloor.web.security.build.HttpSecurityArchitect;
 import net.officefloor.web.security.build.HttpSecurityArchitectEmployer;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -163,6 +164,8 @@ public class CognitoLoginTest {
 		type.addDependency(CognitoSessionsManagedObjectSource.Dependencies.LOGIN, CognitoLogin.class, null);
 		type.addDependency(CognitoSessionsManagedObjectSource.Dependencies.SECRETS, Secrets.class, null);
 		ManagedObjectLoaderUtil.validateManagedObjectType(type, CognitoSessionsManagedObjectSource.class);
+		ManagedObjectLoaderUtil.validateManagedObjectType(type, CognitoSessionsManagedObjectSource.class,
+				CognitoSessionsManagedObjectSource.PROPERTY_IDLE_TIMEOUT_DAYS, "3");
 	}
 
 	@Test
@@ -373,6 +376,63 @@ public class CognitoLoginTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void idleSessionEnds() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		KeyValueStore store = store();
+
+		// Last used longer ago than the idle timeout
+		long lastUsed = Instant.now().minus(CognitoSessions.DEFAULT_IDLE_TIMEOUT).getEpochSecond() - 1;
+		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
+		session.put(CognitoSessions.LAST_USED_AT, encryption(sessionId).encrypt(String.valueOf(lastUsed)));
+		store.put(key, session, Instant.now().plusSeconds(3600));
+
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
+		assertTrue(store.get(key).isEmpty(), "Session should be removed");
+	}
+
+	@UsesAwsEmulatorTest
+	public void useIsRecorded() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		KeyValueStore store = store();
+
+		// Last used more than the recording interval ago
+		long lastUsed = Instant.now().minus(CognitoSessions.LAST_USED_INTERVAL).getEpochSecond() - 60;
+		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
+		session.put(CognitoSessions.LAST_USED_AT, encryption(sessionId).encrypt(String.valueOf(lastUsed)));
+		store.put(key, session, Instant.now().plusSeconds(3600));
+
+		// Use is recorded, and the store keeps it for the idle timeout from now
+		assertEquals(HttpStatus.OK, get("/auth/me", sessionId).getStatus());
+		long recorded = Long.parseLong(session(sessionId).get(CognitoSessions.LAST_USED_AT));
+		assertTrue(recorded >= Instant.now().getEpochSecond() - 60, "Should record use");
+		long storeExpiry = storeExpiry(key);
+		long idleEnd = Instant.now().plus(CognitoSessions.DEFAULT_IDLE_TIMEOUT).getEpochSecond();
+		assertTrue(Math.abs(storeExpiry - idleEnd) < 120, "Store should keep it for the idle timeout");
+	}
+
+	@UsesAwsEmulatorTest
+	public void recentUseNotWritten() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		String stored = store().get(key).orElseThrow().get(CognitoSessions.LAST_USED_AT);
+
+		// Used again within the interval, so no write
+		assertEquals(HttpStatus.OK, get("/auth/me", sessionId).getStatus());
+		assertEquals(stored, store().get(key).orElseThrow().get(CognitoSessions.LAST_USED_AT),
+				"Should not write on every request");
+	}
+
+	@UsesAwsEmulatorTest
+	public void storeRemovesIdleSessions() throws Exception {
+		String key = CognitoSessions.getStoreKey(sessionId(PLAIN));
+		long idleEnd = Instant.now().plus(CognitoSessions.DEFAULT_IDLE_TIMEOUT).getEpochSecond();
+		assertTrue(Math.abs(storeExpiry(key) - idleEnd) < 120,
+				"Store should remove the session once idle, before its 30 day end");
+	}
+
+	@UsesAwsEmulatorTest
 	public void storedValuesCannotBeChanged() throws Exception {
 		String sessionId = sessionId(PLAIN);
 		String key = CognitoSessions.getStoreKey(sessionId);
@@ -507,6 +567,13 @@ public class CognitoLoginTest {
 	private static SessionCipher cipher() {
 		return new SessionCipher(
 				new SessionCipher.Key(SessionCipher.DEFAULT_KEY_SECRET, secret(SessionCipher.DEFAULT_KEY_SECRET)), null);
+	}
+
+	private static long storeExpiry(String key) {
+		return Long.parseLong(dynamo.getDynamoDbClient()
+				.getItem((request) -> request.tableName(SESSIONS_TABLE).key(Map.of(DynamoDbKeyValueStore.KEY_ATTRIBUTE,
+						AttributeValue.fromS(key))))
+				.item().get(DynamoDbKeyValueStore.EXPIRES_AT_ATTRIBUTE).n());
 	}
 
 	private static String accessToken(String sessionToken) {

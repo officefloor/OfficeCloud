@@ -1,6 +1,7 @@
 package net.officefloor.cloud.authentication;
 
 import java.time.Clock;
+import java.time.Duration;
 
 import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.cloud.store.KeyValueStore;
@@ -33,9 +34,19 @@ public class CognitoSessionsManagedObjectSource
 	public static final String PROPERTY_KEY_SECRET = "key.secret";
 
 	/**
+	 * Property for the number of days a session may go unused before it ends.
+	 */
+	public static final String PROPERTY_IDLE_TIMEOUT_DAYS = "idle.timeout.days";
+
+	/**
 	 * Name of the secret holding the key.
 	 */
 	private String keySecret;
+
+	/**
+	 * Time a session may go unused before it ends.
+	 */
+	private Duration idleTimeout;
 
 	/*
 	 * ====================== ManagedObjectSource ==========================
@@ -50,6 +61,19 @@ public class CognitoSessionsManagedObjectSource
 	protected void loadMetaData(MetaDataContext<Dependencies, None> context) throws Exception {
 		this.keySecret = context.getManagedObjectSourceContext().getProperty(PROPERTY_KEY_SECRET,
 				SessionCipher.DEFAULT_KEY_SECRET);
+		String idleDays = context.getManagedObjectSourceContext().getProperty(PROPERTY_IDLE_TIMEOUT_DAYS,
+				String.valueOf(CognitoSessions.DEFAULT_IDLE_TIMEOUT.toDays()));
+		long days;
+		try {
+			days = Long.parseLong(idleDays.trim());
+		} catch (NumberFormatException ex) {
+			days = 0;
+		}
+		if (days <= 0) {
+			throw new IllegalArgumentException(
+					"Property " + PROPERTY_IDLE_TIMEOUT_DAYS + " must be a whole number of days, more than 0");
+		}
+		this.idleTimeout = Duration.ofDays(days);
 		context.setObjectClass(CognitoSessions.class);
 		context.setManagedObjectClass(CognitoSessionsManagedObject.class);
 		context.addDependency(Dependencies.STORE, KeyValueStore.class);
@@ -59,7 +83,7 @@ public class CognitoSessionsManagedObjectSource
 
 	@Override
 	protected ManagedObject getManagedObject() throws Throwable {
-		return new CognitoSessionsManagedObject(this.keySecret);
+		return new CognitoSessionsManagedObject(this.keySecret, this.idleTimeout);
 	}
 
 	/**
@@ -69,10 +93,13 @@ public class CognitoSessionsManagedObjectSource
 
 		private final String keySecret;
 
+		private final Duration idleTimeout;
+
 		private CognitoSessions sessions;
 
-		private CognitoSessionsManagedObject(String keySecret) {
+		private CognitoSessionsManagedObject(String keySecret, Duration idleTimeout) {
 			this.keySecret = keySecret;
+			this.idleTimeout = idleTimeout;
 		}
 
 		@Override
@@ -81,7 +108,7 @@ public class CognitoSessionsManagedObjectSource
 			CognitoLogin login = (CognitoLogin) registry.getObject(Dependencies.LOGIN);
 			Secrets secrets = (Secrets) registry.getObject(Dependencies.SECRETS);
 			SessionCipher cipher = SessionCipher.fromSecrets(secrets, this.keySecret);
-			this.sessions = new CognitoSessions(store, login, cipher, Clock.systemUTC());
+			this.sessions = new CognitoSessions(store, login, cipher, this.idleTimeout, Clock.systemUTC());
 		}
 
 		@Override
