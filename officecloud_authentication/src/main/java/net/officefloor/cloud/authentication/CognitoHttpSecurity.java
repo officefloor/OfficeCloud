@@ -63,6 +63,35 @@ public class CognitoHttpSecurity {
 	 */
 	public static HttpSecurityBuilder addCognitoSecurity(String name, String sessionsTable,
 			HttpSecurityArchitect security, OfficeArchitect office, Consumer<PropertyConfigurable> configuration) {
+		return addCognitoSecurity(name, sessionsTable, null, security, office, configuration);
+	}
+
+	/**
+	 * Adds Cognito security.
+	 *
+	 * @param name          Name of the security.
+	 * @param sessionsTable Name of the {@link KeyValueStore} table holding the
+	 *                      sessions.
+	 * @param origins       The application's origins, separated by commas, such as
+	 *                      <code>https://app.example.com</code>. Needed behind
+	 *                      CloudFront. <code>null</code> to compare the
+	 *                      <code>Origin</code> with the <code>Host</code>.
+	 * @param security      {@link HttpSecurityArchitect}.
+	 * @param office        {@link OfficeArchitect}.
+	 * @param configuration Configures the {@link CognitoLoginManagedObjectSource}
+	 *                      properties, such as the user pool and client.
+	 * @return {@link HttpSecurityBuilder} for the security.
+	 */
+	public static HttpSecurityBuilder addCognitoSecurity(String name, String sessionsTable, String origins,
+			HttpSecurityArchitect security, OfficeArchitect office, Consumer<PropertyConfigurable> configuration) {
+
+		// Check for requests from other sites
+		OfficeManagedObjectSource crossSiteMos = office.addOfficeManagedObjectSource(name + "_CROSS_SITE_CHECK",
+				CrossSiteCheckManagedObjectSource.class.getName());
+		if (origins != null) {
+			crossSiteMos.addProperty(CrossSiteCheckManagedObjectSource.PROPERTY_ORIGINS, origins);
+		}
+		crossSiteMos.addOfficeManagedObject(name + "_CROSS_SITE_CHECK", ManagedObjectScope.THREAD);
 
 		// Sign in, configured once
 		OfficeManagedObjectSource loginMos = office.addOfficeManagedObjectSource(name + "_LOGIN",

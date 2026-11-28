@@ -206,7 +206,7 @@ The front end knows it is signed in when `GET <base>/me` returns `200`.
 In TanStack, a Query `me` query feeds a Router `beforeLoad` guard. No sign in library is needed.
 The server refreshes expired access tokens itself, with the client secret.
 Sign out deletes the session, so it takes effect at once. A session also ends after 7 days unused, and after 30 days in any case.
-Requests from another site that would change data are refused.
+Requests from another site that would change data are refused, using the browser's `Sec-Fetch-Site` header or the `Origin` checked against the application's configured origins.
 The front end and the API share one origin.
 See open questions 5, 16, 21, 22, 24 and 26 in [decisions](decisions.md).
 

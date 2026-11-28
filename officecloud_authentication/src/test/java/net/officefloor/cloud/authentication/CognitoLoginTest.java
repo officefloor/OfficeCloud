@@ -116,7 +116,8 @@ public class CognitoLoginTest {
 			ComposeArchitect compose = ComposeEmployer.employComposeArchitect(office, context.getOfficeSourceContext());
 			HttpSecurityArchitect security = HttpSecurityArchitectEmployer.employHttpSecurityArchitect(
 					context.getWebArchitect(), compose, office, context.getOfficeSourceContext());
-			CognitoHttpSecurity.addCognitoSecurity("COGNITO", SESSIONS_TABLE, security, office, cognito::configure);
+			CognitoHttpSecurity.addCognitoSecurity("COGNITO", SESSIONS_TABLE, "https://" + HOST, security,
+					office, cognito::configure);
 			CognitoHttpSecurity.addLoginEndpoints("/auth", context.getWebArchitect(), office);
 
 			// Application functions needing a role
@@ -185,23 +186,6 @@ public class CognitoLoginTest {
 		for (String token : new String[] { null, "", "no-secret", ".secret", "id.", "a.b.c" }) {
 			assertNull(CognitoSessions.getStoreKey(token), "Not valid: " + token);
 		}
-	}
-
-	@Test
-	public void crossSiteChange() {
-		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(
-				MockHttpServer.mockRequest("/").header("Origin", "https://evil.example").build()),
-				"Reading is allowed");
-		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(post("/").build()), "No origin is allowed");
-		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(
-				post("/").header("Host", HOST).header("Origin", "https://" + HOST).build()), "Same site is allowed");
-		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(
-				post("/").header("Host", "localhost:5173").header("Origin", "http://localhost:5173").build()),
-				"Same site with port is allowed");
-		assertTrue(CognitoSessionHttpSecuritySource.isCrossSiteChange(
-				post("/").header("Host", HOST).header("Origin", "https://evil.example").build()));
-		assertTrue(CognitoSessionHttpSecuritySource
-				.isCrossSiteChange(post("/").header("Host", HOST).header("Origin", "null").build()));
 	}
 
 	/*
@@ -552,6 +536,33 @@ public class CognitoLoginTest {
 		assertEquals(HttpStatus.UNAUTHORIZED, server.send(post("/admin").header("Host", HOST)
 				.header("Origin", "https://evil.example").cookie(CognitoSessions.SESSION_COOKIE, sessionId))
 				.getStatus(), "Other site is refused");
+	}
+
+	@UsesAwsEmulatorTest
+	public void behindCloudFront() throws Exception {
+		String sessionId = sessionId(ADMIN);
+
+		// Behind CloudFront, the Host is the function URL's own name
+		String functionHost = "abc123.lambda-url.us-east-1.on.aws";
+		assertEquals(HttpStatus.OK, server.send(post("/admin").header("Host", functionHost)
+				.header("Origin", "https://" + HOST).cookie(CognitoSessions.SESSION_COOKIE, sessionId)).getStatus(),
+				"Application's origin is allowed");
+		assertEquals(HttpStatus.UNAUTHORIZED,
+				server.send(post("/admin").header("Host", functionHost).header("Origin", "https://" + functionHost)
+						.cookie(CognitoSessions.SESSION_COOKIE, sessionId)).getStatus(),
+				"Only the configured origins are allowed");
+	}
+
+	@UsesAwsEmulatorTest
+	public void fetchSiteRefusesOtherSites() throws Exception {
+		String sessionId = sessionId(ADMIN);
+		assertEquals(HttpStatus.OK, server.send(post("/admin").header("Sec-Fetch-Site", "same-origin")
+				.cookie(CognitoSessions.SESSION_COOKIE, sessionId)).getStatus());
+		assertEquals(HttpStatus.UNAUTHORIZED, server.send(post("/admin").header("Sec-Fetch-Site", "cross-site")
+				.cookie(CognitoSessions.SESSION_COOKIE, sessionId)).getStatus(), "Refused even without Origin");
+		String body = mapper.writeValueAsString(Map.of("username", ADMIN, "password", PASSWORD));
+		assertEquals(HttpStatus.FORBIDDEN, server.send(post("/auth/login").header("Sec-Fetch-Site", "same-site")
+				.header("Content-Type", "application/json").entity(body)).getStatus(), "Sibling site refused");
 	}
 
 	/*

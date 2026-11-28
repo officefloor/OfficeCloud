@@ -39,15 +39,17 @@ public class CognitoLoginEndpoints {
 	 * <code>POST login</code>: signs in with <code>{"username", "password"}</code>
 	 * and starts a session.
 	 *
-	 * @param connection {@link ServerHttpConnection}.
-	 * @param sessions   {@link CognitoSessions}.
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param sessions       {@link CognitoSessions}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
 	 * @throws IOException If fails to write the response.
 	 */
-	public void login(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+	public void login(ServerHttpConnection connection, CognitoSessions sessions, CrossSiteCheck crossSiteCheck)
+			throws IOException {
 		HttpRequest request = connection.getRequest();
 
 		// Refuse sign in from other sites
-		if (CognitoSessionHttpSecuritySource.isCrossSiteChange(request)) {
+		if (crossSiteCheck.isCrossSiteChange(request)) {
 			sendError(connection, HttpStatus.FORBIDDEN, "Sign in from another site is not allowed");
 			return;
 		}
@@ -93,13 +95,15 @@ public class CognitoLoginEndpoints {
 	 * <code>POST logout</code>: ends the session and signs the user out of every
 	 * session.
 	 *
-	 * @param connection {@link ServerHttpConnection}.
-	 * @param sessions   {@link CognitoSessions}.
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param sessions       {@link CognitoSessions}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
 	 * @throws IOException If fails to write the response.
 	 */
-	public void logout(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+	public void logout(ServerHttpConnection connection, CognitoSessions sessions, CrossSiteCheck crossSiteCheck)
+			throws IOException {
 		HttpRequest request = connection.getRequest();
-		if (CognitoSessionHttpSecuritySource.isCrossSiteChange(request)) {
+		if (crossSiteCheck.isCrossSiteChange(request)) {
 			sendError(connection, HttpStatus.FORBIDDEN, "Sign out from another site is not allowed");
 			return;
 		}

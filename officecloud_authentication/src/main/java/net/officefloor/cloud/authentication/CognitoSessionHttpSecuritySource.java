@@ -1,13 +1,10 @@
 package net.officefloor.cloud.authentication;
 
-import java.net.URI;
 import java.util.Optional;
 
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.server.http.HttpException;
-import net.officefloor.server.http.HttpHeader;
-import net.officefloor.server.http.HttpMethod;
 import net.officefloor.server.http.HttpRequest;
 import net.officefloor.server.http.HttpRequestCookie;
 import net.officefloor.server.http.HttpResponse;
@@ -35,7 +32,7 @@ import net.officefloor.web.spi.security.impl.AbstractHttpSecuritySource;
  * {@link CognitoSessions}.
  * <p>
  * The request carries only the session cookie. Requests that change data from
- * another site are refused, by checking the <code>Origin</code> header. The
+ * another site are refused by the {@link CrossSiteCheck}. The
  * signed in user's {@link CognitoClaims} can be injected, and Cognito groups
  * are the roles for {@link net.officefloor.web.security.HttpAccess}.
  *
@@ -51,7 +48,7 @@ public class CognitoSessionHttpSecuritySource
 	 * Dependency keys.
 	 */
 	public static enum Dependencies {
-		SESSIONS
+		SESSIONS, CROSS_SITE_CHECK
 	}
 
 	/**
@@ -83,46 +80,6 @@ public class CognitoSessionHttpSecuritySource
 				.setHttpOnly(true).setSecure(true).setPath("/").setMaxAge(maxAge).addExtension("SameSite=Strict"));
 	}
 
-	/**
-	 * Determines if the request is from another site and would change data.
-	 * Requests that only read, and requests without an <code>Origin</code>
-	 * header, are allowed.
-	 *
-	 * @param request {@link HttpRequest}.
-	 * @return <code>true</code> if from another site and would change data.
-	 */
-	public static boolean isCrossSiteChange(HttpRequest request) {
-
-		// Only check requests that change data
-		HttpMethod method = request.getMethod();
-		if (HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method) || HttpMethod.OPTIONS.equals(method)) {
-			return false;
-		}
-
-		// Without an origin, the browser is on the same site
-		HttpHeader origin = request.getHeaders().getHeader("Origin");
-		if (origin == null) {
-			return false;
-		}
-
-		// Origin must match the host
-		HttpHeader host = request.getHeaders().getHeader("Host");
-		if (host == null) {
-			return true;
-		}
-		try {
-			URI originUri = URI.create(origin.getValue().trim());
-			String originHost = originUri.getHost();
-			if (originHost == null) {
-				return true; // such as "null"
-			}
-			String originAuthority = (originUri.getPort() < 0) ? originHost : originHost + ":" + originUri.getPort();
-			return !originAuthority.equalsIgnoreCase(host.getValue().trim());
-		} catch (IllegalArgumentException ex) {
-			return true;
-		}
-	}
-
 	/*
 	 * ===================== HttpSecuritySource ======================
 	 */
@@ -141,6 +98,7 @@ public class CognitoSessionHttpSecuritySource
 		context.setAuthenticationClass((Class) HttpAuthentication.class);
 		context.setAccessControlClass(JwtHttpAccessControl.class);
 		context.addDependency(Dependencies.SESSIONS, CognitoSessions.class);
+		context.addDependency(Dependencies.CROSS_SITE_CHECK, CrossSiteCheck.class);
 
 		// Provide the signed in user's claims
 		HttpSecuritySupportingManagedObject<JwtClaimsManagedObjectSource.Dependencies> claims = securityContext
@@ -176,7 +134,8 @@ public class CognitoSessionHttpSecuritySource
 		HttpRequest request = connection.getRequest();
 
 		// Refuse changes from other sites
-		if (isCrossSiteChange(request)) {
+		CrossSiteCheck crossSiteCheck = (CrossSiteCheck) context.getObject(Dependencies.CROSS_SITE_CHECK);
+		if (crossSiteCheck.isCrossSiteChange(request)) {
 			return;
 		}
 
