@@ -70,6 +70,7 @@ OfficeBuilder's AI coding model wires modules in. Each module provides:
 * How to configure it and connect to it.
 * Worked examples.
 * Any rules the generator must follow, such as "use the common interface unless the feature needs this vendor specific call".
+* The rules every generated application follows are in [rules for generated applications](#13-rules-for-generated-applications).
 
 ## 11. Documentation
 
@@ -81,3 +82,14 @@ OfficeBuilder's AI coding model wires modules in. Each module provides:
 * A named owner who answers issues.
 * Support for each new OfficeFloor and OfficeCloud version within an agreed time.
 * Notice before a module is withdrawn.
+
+## 13. Rules for generated applications
+
+OfficeBuilder's generator follows these in every application it writes. Reviews and tests of generated code check them.
+
+* **GET only reads.** Anything that creates, changes or deletes data uses POST, PUT, PATCH or DELETE. OfficeCloud's cross site check lets GET through unchecked, as the web's rules say GET only reads. A GET that changes data can be set off by an image or link on the same site, by a browser loading links ahead, by a link preview, by going back or refreshing, or by a cache.
+* **Never log request bodies, headers, cookies or tokens.** They can hold passwords, codes and session cookies.
+* **Never put request values into an error message.** Unhandled errors are logged, and may be sent back to the browser.
+* **Catch bad input and answer `400`,** with a fixed message that does not repeat the input, as the sign in endpoints do.
+
+See open question 31 in [decisions](decisions.md) for the logging check behind the last three.
