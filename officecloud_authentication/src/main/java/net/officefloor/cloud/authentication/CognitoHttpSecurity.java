@@ -128,6 +128,10 @@ public class CognitoHttpSecurity {
 	 * <li><code>POST &lt;base&gt;/login</code></li>
 	 * <li><code>POST &lt;base&gt;/logout</code></li>
 	 * <li><code>GET &lt;base&gt;/me</code></li>
+	 * <li><code>GET &lt;base&gt;/login/{provider}</code>, to sign in through a
+	 * third party provider such as Google</li>
+	 * <li><code>GET &lt;base&gt;/callback</code>, where Cognito returns the
+	 * browser after a third party sign in</li>
 	 * </ul>
 	 * Use with {@link #addCognitoSecurity}.
 	 *
@@ -139,7 +143,8 @@ public class CognitoHttpSecurity {
 		String base = basePath.endsWith("/") ? basePath.substring(0, basePath.length() - 1) : basePath;
 		OfficeSection endpoints = office.addOfficeSection("COGNITO_LOGIN_ENDPOINTS",
 				ClassSectionSource.class.getName(), CognitoLoginEndpoints.class.getName());
-		String[][] routes = { { "POST", "/login", "login" }, { "POST", "/logout", "logout" }, { "GET", "/me", "me" } };
+		String[][] routes = { { "POST", "/login", "login" }, { "POST", "/logout", "logout" }, { "GET", "/me", "me" },
+				{ "GET", "/login/{provider}", "signIn" }, { "GET", "/callback", "callback" } };
 		for (String[] route : routes) {
 			office.link(web.getHttpInput(false, route[0], base + route[1]).getInput(),
 					endpoints.getOfficeSectionInput(route[2]));

@@ -4,10 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.secrets.Secrets;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AuthFlowType;
@@ -51,13 +53,24 @@ public class CognitoLogin {
 
 		final String issuer;
 
+		final List<SignInProvider> providers;
+
+		final CognitoHostedLogin hostedLogin;
+
 		Service(CognitoIdentityProviderClient client, String userPoolId, String clientId, String clientSecretName,
 				String issuer) {
+			this(client, userPoolId, clientId, clientSecretName, issuer, List.of(), null);
+		}
+
+		Service(CognitoIdentityProviderClient client, String userPoolId, String clientId, String clientSecretName,
+				String issuer, List<SignInProvider> providers, CognitoHostedLogin hostedLogin) {
 			this.client = client;
 			this.userPoolId = userPoolId;
 			this.clientId = clientId;
 			this.clientSecretName = clientSecretName;
 			this.issuer = issuer;
+			this.providers = List.copyOf(providers);
+			this.hostedLogin = hostedLogin;
 		}
 	}
 
@@ -95,7 +108,7 @@ public class CognitoLogin {
 	 * @param clientSecret Client secret.
 	 * @return Secret hash.
 	 */
-	static String secretHash(String username, String clientId, String clientSecret) {
+	public static String secretHash(String username, String clientId, String clientSecret) {
 		try {
 			Mac mac = Mac.getInstance("HmacSHA256");
 			mac.init(new SecretKeySpec(clientSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
@@ -184,6 +197,69 @@ public class CognitoLogin {
 					+ response.challengeNameAsString(), null);
 		}
 		return toTokens(response.authenticationResult());
+	}
+
+	/**
+	 * Obtains the third party providers users may sign in through.
+	 *
+	 * @return {@link SignInProvider} instances.
+	 */
+	public List<SignInProvider> getSignInProviders() {
+		return this.service.providers;
+	}
+
+	/**
+	 * Obtains a third party provider by its identifier.
+	 *
+	 * @param providerId Identifier, such as <code>google</code>.
+	 * @return {@link SignInProvider}, or empty if not one users may sign in
+	 *         through.
+	 */
+	public Optional<SignInProvider> getSignInProvider(String providerId) {
+		for (SignInProvider provider : this.service.providers) {
+			if (provider.getId().equals(providerId)) {
+				return Optional.of(provider);
+			}
+		}
+		return Optional.empty();
+	}
+
+	/**
+	 * Obtains the address to send the browser to, to sign in through a third
+	 * party provider.
+	 *
+	 * @param provider      {@link SignInProvider}.
+	 * @param state         Random value returned unchanged with the code.
+	 * @param codeChallenge PKCE code challenge, made with SHA 256.
+	 * @return Address to send the browser to.
+	 */
+	public String getAuthorizeUrl(SignInProvider provider, String state, String codeChallenge) {
+		return this.hostedLogin().authorizeUrl(provider.getName(), state, codeChallenge);
+	}
+
+	/**
+	 * Exchanges the code the browser returned with, after signing in through a
+	 * third party provider, for tokens.
+	 *
+	 * @param code         Code.
+	 * @param codeVerifier PKCE code verifier.
+	 * @return {@link LoginTokens}.
+	 * @throws LoginFailedException If the code is refused.
+	 */
+	public LoginTokens exchangeCode(String code, String codeVerifier) throws LoginFailedException {
+		return this.hostedLogin().exchange(code, codeVerifier, this.clientSecret());
+	}
+
+	/**
+	 * Obtains the {@link CognitoHostedLogin}.
+	 *
+	 * @return {@link CognitoHostedLogin}.
+	 */
+	private CognitoHostedLogin hostedLogin() {
+		if (this.service.hostedLogin == null) {
+			throw new IllegalStateException("No third party sign in providers are configured");
+		}
+		return this.service.hostedLogin;
 	}
 
 	/**

@@ -31,6 +31,11 @@ public class CognitoConnect {
 		private final SSLContext sslContext;
 
 		/**
+		 * {@link CognitoHostedLogin.Factory}.
+		 */
+		private final CognitoHostedLogin.Factory hostedLoginFactory;
+
+		/**
 		 * Instantiate.
 		 *
 		 * @param clientFactory Factory for the
@@ -38,8 +43,32 @@ public class CognitoConnect {
 		 * @param sslContext    {@link SSLContext} to read the signing keys.
 		 */
 		public Connection(Supplier<CognitoIdentityProviderClient> clientFactory, SSLContext sslContext) {
+			this(clientFactory, sslContext, CognitoHostedLoginImpl::new);
+		}
+
+		/**
+		 * Instantiate.
+		 *
+		 * @param clientFactory      Factory for the
+		 *                           {@link CognitoIdentityProviderClient}.
+		 * @param sslContext         {@link SSLContext} to read the signing keys.
+		 * @param hostedLoginFactory {@link CognitoHostedLogin.Factory}, to sign in
+		 *                           through third parties.
+		 */
+		public Connection(Supplier<CognitoIdentityProviderClient> clientFactory, SSLContext sslContext,
+				CognitoHostedLogin.Factory hostedLoginFactory) {
 			this.clientFactory = clientFactory;
 			this.sslContext = sslContext;
+			this.hostedLoginFactory = hostedLoginFactory;
+		}
+
+		/**
+		 * Obtains the {@link CognitoHostedLogin.Factory}.
+		 *
+		 * @return {@link CognitoHostedLogin.Factory}.
+		 */
+		public CognitoHostedLogin.Factory getHostedLoginFactory() {
+			return this.hostedLoginFactory;
 		}
 
 		/**

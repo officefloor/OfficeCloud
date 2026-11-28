@@ -1,5 +1,8 @@
 package net.officefloor.cloud.authentication;
 
+import java.util.List;
+
+import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.CoordinatingManagedObject;
@@ -58,7 +61,33 @@ public class CognitoLoginManagedObjectSource
 	 */
 	public static final String PROPERTY_ISSUER = "issuer";
 
+	/**
+	 * Property for the third party providers users may sign in through,
+	 * separated by commas. Each is a ready made provider, such as
+	 * <code>google</code>, or the class name of a
+	 * {@link net.officefloor.cloud.authentication.provider.SignInProvider}.
+	 */
+	public static final String PROPERTY_PROVIDERS = "providers";
+
+	/**
+	 * Property for the address of the user pool domain, such as
+	 * <code>https://example.auth.us-east-1.amazoncognito.com</code>. Required with
+	 * providers.
+	 */
+	public static final String PROPERTY_DOMAIN_URL = "domain.url";
+
+	/**
+	 * Property for the address Cognito returns the browser to after signing in
+	 * through a provider, such as <code>https://app.example.com/auth/callback</code>.
+	 * Required with providers.
+	 */
+	public static final String PROPERTY_CALLBACK_URL = "callback.url";
+
 	private String userPoolId;
+
+	private List<SignInProvider> providers;
+
+	private CognitoHostedLogin hostedLogin;
 
 	private String clientId;
 
@@ -96,6 +125,16 @@ public class CognitoLoginManagedObjectSource
 		// Capture the connection (start may be on another thread)
 		this.connection = CognitoConnect.getConnection(CognitoLogin.getRegion(this.userPoolId));
 
+		// Third party providers, through Cognito's hosted sign in
+		this.providers = SignInProvider.parse(mosContext.getProperty(PROPERTY_PROVIDERS, null));
+		this.hostedLogin = null;
+		if (this.providers.size() > 0) {
+			String domainUrl = mosContext.getProperty(PROPERTY_DOMAIN_URL);
+			String callbackUrl = mosContext.getProperty(PROPERTY_CALLBACK_URL);
+			this.hostedLogin = this.connection.getHostedLoginFactory().create(new CognitoHostedLogin.Details(
+					domainUrl, this.clientId, callbackUrl, this.connection.getSslContext()));
+		}
+
 		// Load the meta-data
 		context.setObjectClass(CognitoLogin.class);
 		context.setManagedObjectClass(CognitoLoginManagedObject.class);
@@ -108,7 +147,7 @@ public class CognitoLoginManagedObjectSource
 		// Create the shared Cognito details
 		CognitoIdentityProviderClient client = this.connection.getClientFactory().get();
 		this.service = new CognitoLogin.Service(client, this.userPoolId, this.clientId, this.clientSecretName,
-				this.issuer);
+				this.issuer, this.providers, this.hostedLogin);
 
 		// Close the client on stop
 		context.addService(new ManagedObjectService<None>() {

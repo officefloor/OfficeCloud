@@ -1,11 +1,17 @@
 package net.officefloor.cloud.authentication;
 
 import java.time.Duration;
+import java.util.List;
+
+import net.officefloor.cloud.authentication.provider.SignInProvider;
+import net.officefloor.cloud.secrets.Secrets;
 
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AccountRecoverySettingType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateIdentityProviderRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateUserPoolClientRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateUserPoolRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.OAuthFlowType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PreventUserExistenceErrorTypes;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.RecoveryOptionNameType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.TimeUnitsType;
@@ -116,6 +122,44 @@ public class CognitoUserPoolSettings {
 				.tokenValidityUnits((units) -> units.accessToken(TimeUnitsType.MINUTES)
 						.idToken(TimeUnitsType.MINUTES).refreshToken(TimeUnitsType.DAYS))
 				.authSessionValidity(AUTH_SESSION_MINUTES);
+	}
+
+	/**
+	 * Applies the app client settings, with sign in through third party
+	 * providers. Cognito's hosted sign in uses the authorization code flow, which
+	 * the server completes with the client secret.
+	 *
+	 * @param request     {@link CreateUserPoolClientRequest.Builder}.
+	 * @param callbackUrl Address Cognito returns the browser to, such as
+	 *                    <code>https://app.example.com/auth/callback</code>.
+	 * @param providers   {@link SignInProvider} instances.
+	 * @return The same {@link CreateUserPoolClientRequest.Builder}.
+	 */
+	public static CreateUserPoolClientRequest.Builder appClient(CreateUserPoolClientRequest.Builder request,
+			String callbackUrl, List<SignInProvider> providers) {
+		appClient(request);
+		if (providers.isEmpty()) {
+			return request;
+		}
+		return request.allowedOAuthFlowsUserPoolClient(true).allowedOAuthFlows(OAuthFlowType.CODE)
+				.allowedOAuthScopes(CognitoHostedLogin.SCOPES.split(" ")).callbackURLs(callbackUrl)
+				.supportedIdentityProviders(providers.stream().map(SignInProvider::getName).toList());
+	}
+
+	/**
+	 * Applies the settings to add a third party provider to the user pool.
+	 *
+	 * @param request    {@link CreateIdentityProviderRequest.Builder}.
+	 * @param userPoolId User pool identifier.
+	 * @param provider   {@link SignInProvider}.
+	 * @param secrets    {@link Secrets} holding the provider's details.
+	 * @return The same {@link CreateIdentityProviderRequest.Builder}.
+	 */
+	public static CreateIdentityProviderRequest.Builder identityProvider(CreateIdentityProviderRequest.Builder request,
+			String userPoolId, SignInProvider provider, Secrets secrets) {
+		return request.userPoolId(userPoolId).providerName(provider.getName()).providerType(provider.getProviderType())
+				.providerDetails(provider.getProviderDetails(secrets))
+				.attributeMapping(provider.getAttributeMapping());
 	}
 
 	/**

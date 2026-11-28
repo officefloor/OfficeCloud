@@ -197,6 +197,8 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 | `POST <base>/login` | JSON `{"username", "password"}` | `200` JSON `{"subject", "username", "groups"}`, with the session id in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `400` or `401` JSON `{"error"}`. `403` from another site |
 | `POST <base>/logout` | The session cookie | `204`. Ends the session, signs out of every Cognito session and clears the cookie |
 | `GET <base>/me` | The session cookie | `200` JSON `{"subject", "username", "groups"}`, or `401` |
+| `GET <base>/login/<provider>` | Optional `return` query parameter, a path on this site | `303` to Cognito's hosted sign in for the provider, such as `google`, with a short lived `SameSite=Lax` cookie holding the encrypted `state` and PKCE verifier. `404` for an unknown provider |
+| `GET <base>/callback` | `code` and `state` from Cognito, and the sign in cookie | `200` page that moves the browser on to the return path, with the session cookie when signed in, or `signin=failed` added when not |
 
 **Sessions held on the server.**
 The app client secret stays on the server, and so does every token.
@@ -209,7 +211,7 @@ Sign out deletes the session, so it takes effect at once. A session also ends af
 Requests from another site that would change data are refused, using the browser's `Sec-Fetch-Site` header or the `Origin` checked against the application's configured origins.
 The front end and the API share one origin.
 Password guessing is slowed by a WAF rate rule on sign in, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
-Sign in with Google, Facebook or Apple is suggested through Cognito's hosted sign in, with the server running the code flow. LinkedIn and other OpenID Connect providers are charged above 50 users a month.
+Sign in through Google, Facebook, Apple, Amazon and LinkedIn is built, through Cognito's hosted sign in with the server running the code flow. Each provider is a `SignInProvider`. Any other OpenID Connect provider is added with `OpenIdConnectSignIn`. LinkedIn and other OpenID Connect providers are charged above 50 users a month.
 See open questions 5, 16, 21, 22, 24, 26, 27 and 29 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
@@ -248,7 +250,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
-| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, `CognitoUserPoolSettings` for the user pool and app client, and `CognitoExtension` for tests. Simpler than Spring Security |
+| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, sign in through third party providers in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, and `CognitoExtension` with `LocalHostedLogin` for tests. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |

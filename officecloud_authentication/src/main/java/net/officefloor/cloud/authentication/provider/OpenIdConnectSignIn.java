@@ -1,0 +1,74 @@
+package net.officefloor.cloud.authentication.provider;
+
+import java.util.Map;
+
+import software.amazon.awssdk.services.cognitoidentityprovider.model.IdentityProviderTypeType;
+
+/**
+ * <p>
+ * Sign in with any OpenID Connect provider, such as Microsoft, Okta or Auth0.
+ * <p>
+ * Cognito charges for users of OpenID Connect providers beyond 50 monthly
+ * active users, so these are only added when chosen.
+ * <p>
+ * Use directly, or extend with a constructor taking no arguments so it can be
+ * named by class in configuration, as {@link LinkedInSignIn} does.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class OpenIdConnectSignIn extends SignInProvider {
+
+	/**
+	 * Detail for the issuer.
+	 */
+	public static final String OIDC_ISSUER = "oidc_issuer";
+
+	/**
+	 * Detail for how Cognito requests the user's attributes.
+	 */
+	public static final String ATTRIBUTES_REQUEST_METHOD = "attributes_request_method";
+
+	/**
+	 * Issuer.
+	 */
+	private final String issuer;
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param id              Identifier, in lower case letters, digits and
+	 *                        dashes, such as <code>okta</code>.
+	 * @param name            Name of the provider in the user pool, such as
+	 *                        <code>Okta</code>.
+	 * @param issuer          Issuer, from which Cognito reads the provider's
+	 *                        <code>/.well-known/openid-configuration</code>.
+	 * @param authorizeScopes Scopes, separated by spaces. Must include
+	 *                        <code>openid</code>.
+	 */
+	public OpenIdConnectSignIn(String id, String name, String issuer, String authorizeScopes) {
+		super(id, name, IdentityProviderTypeType.OIDC, authorizeScopes);
+		if ((issuer == null) || (!issuer.startsWith("https://"))) {
+			throw new IllegalArgumentException("OpenID Connect issuer must be an https address: " + issuer);
+		}
+		if (!(" " + authorizeScopes + " ").contains(" openid ")) {
+			throw new IllegalArgumentException("OpenID Connect scopes must include openid: " + authorizeScopes);
+		}
+		this.issuer = issuer;
+	}
+
+	/**
+	 * Obtains the issuer.
+	 *
+	 * @return Issuer.
+	 */
+	public String getIssuer() {
+		return this.issuer;
+	}
+
+	@Override
+	protected void loadDetails(Map<String, String> details) {
+		details.put(OIDC_ISSUER, this.issuer);
+		details.put(ATTRIBUTES_REQUEST_METHOD, "GET");
+	}
+
+}

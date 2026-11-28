@@ -1,16 +1,21 @@
 package net.officefloor.cloud.authentication;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.store.KeyValueStore;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -68,6 +73,24 @@ public class CognitoSessions {
 	 * request would cost a write each time, beyond the free write allowance.
 	 */
 	public static final Duration LAST_USED_INTERVAL = Duration.ofHours(1);
+
+	/**
+	 * Name of the cookie holding a sign in through a third party provider, while
+	 * the browser is away at the provider. <code>SameSite=Lax</code>, as the
+	 * browser returns from another site.
+	 */
+	public static final String SIGN_IN_COOKIE = "__Host-officecloud_signin";
+
+	/**
+	 * Time allowed to sign in at a third party provider.
+	 */
+	public static final Duration SIGN_IN_DURATION = Duration.ofMinutes(10);
+
+	/**
+	 * Binds the encrypted sign in to its purpose, so it can never be read as a
+	 * session value.
+	 */
+	private static final String SIGN_IN_BINDING = "officecloud.signin";
 
 	/**
 	 * Names of the session values.
@@ -246,6 +269,76 @@ public class CognitoSessions {
 	}
 
 	/**
+	 * Start of signing in through a third party provider.
+	 */
+	public static class SignInStart {
+
+		private final String authorizeUrl;
+
+		private final String flowCookie;
+
+		private SignInStart(String authorizeUrl, String flowCookie) {
+			this.authorizeUrl = authorizeUrl;
+			this.flowCookie = flowCookie;
+		}
+
+		/**
+		 * Obtains the address to send the browser to.
+		 *
+		 * @return Address to send the browser to.
+		 */
+		public String getAuthorizeUrl() {
+			return this.authorizeUrl;
+		}
+
+		/**
+		 * Obtains the value of the {@link CognitoSessions#SIGN_IN_COOKIE}.
+		 *
+		 * @return Value of the sign in cookie.
+		 */
+		public String getFlowCookie() {
+			return this.flowCookie;
+		}
+
+		@Override
+		public String toString() {
+			return "SignInStart[****]";
+		}
+	}
+
+	/**
+	 * Sign in through a third party provider, read back from its cookie.
+	 */
+	public static class SignInFlow {
+
+		private final String state;
+
+		private final String codeVerifier;
+
+		private final String returnPath;
+
+		private SignInFlow(String state, String codeVerifier, String returnPath) {
+			this.state = state;
+			this.codeVerifier = codeVerifier;
+			this.returnPath = returnPath;
+		}
+
+		/**
+		 * Obtains the path in the application to return to.
+		 *
+		 * @return Path to return to.
+		 */
+		public String getReturnPath() {
+			return this.returnPath;
+		}
+
+		@Override
+		public String toString() {
+			return "SignInFlow[" + this.returnPath + ", ****]";
+		}
+	}
+
+	/**
 	 * {@link KeyValueStore} holding the sessions.
 	 */
 	private final KeyValueStore store;
@@ -269,6 +362,125 @@ public class CognitoSessions {
 	 * {@link Clock}.
 	 */
 	private final Clock clock;
+
+	/**
+	 * Starts signing in through a third party provider.
+	 *
+	 * @param providerId Identifier of the provider, such as <code>google</code>.
+	 * @param returnPath Path in the application to return to once signed in.
+	 *                   Anything other than a path on this site is replaced with
+	 *                   <code>/</code>.
+	 * @return {@link SignInStart}, or empty if not a provider users may sign in
+	 *         through.
+	 */
+	public Optional<SignInStart> beginSignIn(String providerId, String returnPath) {
+		Optional<SignInProvider> provider = this.login.getSignInProvider(providerId);
+		if (provider.isEmpty()) {
+			return Optional.empty();
+		}
+
+		// Random values to tie the return to this browser (state) and this
+		// exchange (PKCE)
+		String state = randomValue();
+		String codeVerifier = randomValue();
+		String codeChallenge = codeChallenge(codeVerifier);
+		String authorizeUrl = this.login.getAuthorizeUrl(provider.get(), state, codeChallenge);
+
+		// Keep them in the browser, encrypted, so nothing is stored
+		Map<String, Object> flow = new LinkedHashMap<>();
+		flow.put("state", state);
+		flow.put("verifier", codeVerifier);
+		flow.put("provider", provider.get().getId());
+		flow.put("return", safeReturnPath(returnPath));
+		flow.put("expires", this.clock.instant().plus(SIGN_IN_DURATION).getEpochSecond());
+		String flowSecret = randomValue();
+		String flowCookie = flowSecret + TOKEN_SEPARATOR
+				+ this.cipher.forSession(flowSecret, SIGN_IN_BINDING).encrypt(mapper.writeValueAsString(flow));
+		return Optional.of(new SignInStart(authorizeUrl, flowCookie));
+	}
+
+	/**
+	 * Opens the sign in flow from its cookie.
+	 *
+	 * @param flowCookie Value of the {@link #SIGN_IN_COOKIE}.
+	 * @return {@link SignInFlow}, or empty if missing, changed or expired.
+	 */
+	public Optional<SignInFlow> openSignIn(String flowCookie) {
+		if ((flowCookie == null) || (flowCookie.isBlank())) {
+			return Optional.empty();
+		}
+		int separator = flowCookie.indexOf(TOKEN_SEPARATOR);
+		if (separator <= 0) {
+			return Optional.empty();
+		}
+		JsonNode flow;
+		try {
+			String flowSecret = flowCookie.substring(0, separator);
+			String encrypted = flowCookie.substring(separator + 1);
+			flow = mapper.readTree(this.cipher.forSession(flowSecret, SIGN_IN_BINDING).decrypt(encrypted));
+		} catch (RuntimeException ex) {
+			return Optional.empty();
+		}
+		if (flow.path("expires").asLong(0) <= this.clock.instant().getEpochSecond()) {
+			return Optional.empty();
+		}
+		return Optional.of(new SignInFlow(flow.path("state").asString(""), flow.path("verifier").asString(""),
+				safeReturnPath(flow.path("return").asString("/"))));
+	}
+
+	/**
+	 * Completes signing in through a third party provider, and starts a session.
+	 *
+	 * @param flow  {@link SignInFlow} from the browser's cookie.
+	 * @param state State returned with the code.
+	 * @param code  Code returned.
+	 * @return {@link NewSession}.
+	 * @throws LoginFailedException If the state does not match, or the code is
+	 *                              refused.
+	 */
+	public NewSession completeSignIn(SignInFlow flow, String state, String code) throws LoginFailedException {
+		if ((state == null) || (code == null) || (code.isBlank()) || !MessageDigest.isEqual(
+				flow.state.getBytes(StandardCharsets.UTF_8), state.getBytes(StandardCharsets.UTF_8))) {
+			throw new LoginFailedException("Sign in failed", null);
+		}
+		return this.startSession(this.login.exchangeCode(code, flow.codeVerifier));
+	}
+
+	/**
+	 * Creates the PKCE code challenge (RFC 7636 4.2, S256).
+	 *
+	 * @param codeVerifier Code verifier.
+	 * @return Code challenge.
+	 */
+	public static String codeChallenge(String codeVerifier) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256")
+					.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
+			return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+		} catch (Exception ex) {
+			throw new IllegalStateException("Unable to create PKCE code challenge", ex);
+		}
+	}
+
+	/**
+	 * Ensures the path to return to is on this site, so the sign in cannot send
+	 * the browser elsewhere.
+	 *
+	 * @param returnPath Path to return to.
+	 * @return The path if on this site, otherwise <code>/</code>.
+	 */
+	public static String safeReturnPath(String returnPath) {
+		if ((returnPath == null) || (returnPath.length() > 2048) || (!returnPath.startsWith("/"))
+				|| (returnPath.startsWith("//")) || (returnPath.startsWith("/\\"))) {
+			return "/";
+		}
+		for (char character : returnPath.toCharArray()) {
+			if ((character < 0x21) || (character > 0x7e) || (character == '\\')) {
+				return "/";
+			}
+		}
+		return returnPath;
+	}
 
 	/**
 	 * Instantiate.
@@ -415,9 +627,19 @@ public class CognitoSessions {
 	 * @throws LoginFailedException If fails to sign in.
 	 */
 	public NewSession start(String username, String password) throws LoginFailedException {
+		return this.startSession(this.login.login(username, password));
+	}
 
-		// Sign in and check the token
-		LoginTokens tokens = this.login.login(username, password);
+	/**
+	 * Starts a session for the tokens of a sign in.
+	 *
+	 * @param tokens {@link LoginTokens}.
+	 * @return {@link NewSession}.
+	 * @throws LoginFailedException If the tokens are not acceptable.
+	 */
+	private NewSession startSession(LoginTokens tokens) throws LoginFailedException {
+
+		// Check the token
 		SessionUser user = this.toUser(tokens.getAccessToken());
 		if (user == null) {
 			throw new LoginFailedException("Sign in gave an unexpected token", null);
