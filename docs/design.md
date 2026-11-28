@@ -209,7 +209,8 @@ Sign out deletes the session, so it takes effect at once. A session also ends af
 Requests from another site that would change data are refused, using the browser's `Sec-Fetch-Site` header or the `Origin` checked against the application's configured origins.
 The front end and the API share one origin.
 Password guessing is slowed by a WAF rate rule on sign in, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
-See open questions 5, 16, 21, 22, 24, 26 and 27 in [decisions](decisions.md).
+Sign in with Google, Facebook or Apple is suggested through Cognito's hosted sign in, with the server running the code flow. LinkedIn and other OpenID Connect providers are charged above 50 users a month.
+See open questions 5, 16, 21, 22, 24, 26, 27 and 29 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
 

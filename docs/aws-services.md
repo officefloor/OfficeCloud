@@ -63,7 +63,7 @@ The allowance does not expire. Machine to machine tokens are not covered.
 
 * **Never use Plus.** Set the tier to Essentials explicitly in the template.
 * **Recover accounts by email only.** Text messages cost money through SNS. See open question 28 in [decisions](decisions.md).
-* **Prefer direct sign in and social sign in.** Federation is free for only 50 users.
+* **Prefer direct sign in and social sign in.** Google, Facebook, Apple and Amazon count in the 10,000 free users. Other providers, such as LinkedIn, are OpenID Connect federation, free for only 50 users. See open question 29 in [decisions](decisions.md).
 * **One allowance per organisation.** UAT and production share the 10,000. Report the combined count.
 * **Wrap behind a generic "current user" interface**, using OpenID Connect and a maintained OIDC library such as Nimbus. Application code never calls Cognito directly.
 * **Users cannot move between identity services** without a password reset. This matters for any later move to Azure.
