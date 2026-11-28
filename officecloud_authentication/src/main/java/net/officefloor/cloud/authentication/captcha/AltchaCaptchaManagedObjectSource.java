@@ -13,6 +13,8 @@ import net.officefloor.frame.api.managedobject.ObjectRegistry;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectSource;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectSourceContext;
 import net.officefloor.frame.api.managedobject.source.impl.AbstractManagedObjectSource;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 
 /**
  * {@link ManagedObjectSource} providing the {@link Captcha} as an
@@ -57,6 +59,8 @@ public class AltchaCaptchaManagedObjectSource
 	protected void loadMetaData(MetaDataContext<Dependencies, None> context) throws Exception {
 		ManagedObjectSourceContext<None> mosContext = context.getManagedObjectSourceContext();
 		this.keySecretName = mosContext.getProperty(PROPERTY_KEY_SECRET, AltchaCaptcha.DEFAULT_KEY_SECRET);
+		AwsDeployment.getCurrent().ifPresent((deployment) -> deployment.getTemplate().requireSecret(
+				this.keySecretName, CloudFormationTemplate.SecretSource.GENERATED_KEY, "Key signing CAPTCHA challenges"));
 		this.maxNumber = Integer.parseInt(
 				mosContext.getProperty(PROPERTY_MAX_NUMBER, String.valueOf(AltchaCaptcha.DEFAULT_MAX_NUMBER)));
 		if (this.maxNumber < 1000) {

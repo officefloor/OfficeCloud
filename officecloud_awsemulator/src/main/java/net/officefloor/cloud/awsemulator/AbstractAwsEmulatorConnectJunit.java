@@ -8,11 +8,14 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -39,6 +42,9 @@ import software.amazon.awssdk.services.cloudformation.model.Capability;
 import software.amazon.awssdk.services.cloudformation.model.CloudFormationException;
 import software.amazon.awssdk.services.cloudformation.model.Stack;
 import software.amazon.awssdk.services.cloudformation.model.StackEvent;
+import software.amazon.awssdk.services.ssm.SsmClient;
+import software.amazon.awssdk.services.ssm.model.ParameterNotFoundException;
+import software.amazon.awssdk.services.ssm.model.ParameterType;
 
 /**
  * <p>
@@ -202,9 +208,15 @@ public class AbstractAwsEmulatorConnectJunit {
 	protected final Configuration configuration;
 
 	/**
+	 * Makes generated keys.
+	 */
+	private static final SecureRandom RANDOM = new SecureRandom();
+
+	/**
 	 * {@link TrustManager} instances trusting only this run's certificate.
 	 */
 	private TrustManager[] trustManagers = null;
+
 
 	/**
 	 * {@link AwsCredentialsProvider} for this run's credentials.
@@ -225,6 +237,30 @@ public class AbstractAwsEmulatorConnectJunit {
 	 * Name of the stack deployed, once deployed.
 	 */
 	private String stackName = null;
+
+	/**
+	 * Secrets provided by the tests, by name.
+	 */
+	private final Map<String, String> providedSecrets = new HashMap<>();
+
+	/**
+	 * Parameter Store names of the secrets written, to remove afterwards.
+	 */
+	private final List<String> writtenSecrets = new ArrayList<>();
+
+	/**
+	 * Provides the value of a secret the tests' applications declare as provided,
+	 * such as an app secret issued by Google. On AWS it comes from the
+	 * developer's local secrets file.
+	 *
+	 * @param name  Name, under the secrets path.
+	 * @param value Value.
+	 * @return <code>this</code>.
+	 */
+	public AbstractAwsEmulatorConnectJunit provideSecret(String name, String value) {
+		this.providedSecrets.put(name, value);
+		return this;
+	}
 
 	/**
 	 * <p>
@@ -416,6 +452,92 @@ public class AbstractAwsEmulatorConnectJunit {
 		for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
 			template.adjust(adjustment.getKey(), adjustment.getValue());
 		}
+		// Resources, through CloudFormation
+		if (!template.getResources().isEmpty()) {
+			this.deployStack(template);
+		}
+
+		// Secrets, which CloudFormation cannot create
+		this.writeSecrets(template);
+	}
+
+	/**
+	 * Writes the secrets the template declares to Parameter Store, as a
+	 * deployment does after the stack.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 */
+	private void writeSecrets(CloudFormationTemplate template) {
+		if (template.getSecrets().isEmpty()) {
+			return;
+		}
+		String path = template.getSecretsPath();
+		if (path == null) {
+			throw new IllegalStateException("Secrets are declared, but no secrets module gives their path");
+		}
+		try (SsmClient ssm = this.client(SsmClient.builder())) {
+			for (CloudFormationTemplate.SecretRequirement secret : template.getSecrets()) {
+				String parameterName = path.endsWith("/") ? path + secret.getName() : path + "/" + secret.getName();
+				String value;
+				switch (secret.getSource()) {
+				case GENERATED_KEY:
+					byte[] key = new byte[32];
+					RANDOM.nextBytes(key);
+					value = Base64.getEncoder().encodeToString(key);
+					break;
+				case PROVIDED:
+					value = this.providedSecrets.get(secret.getName());
+					break;
+				default:
+					throw new IllegalStateException("Unknown secret source " + secret.getSource());
+				}
+				try {
+					ssm.getParameter((request) -> request.name(parameterName));
+					continue; // already there, so kept
+				} catch (ParameterNotFoundException ex) {
+					// Not yet written
+				}
+				if (value == null) {
+					throw new IllegalStateException("Secret " + secret.getName() + " (" + secret.getDescription()
+							+ ") must be provided. In tests, use provideSecret.");
+				}
+				String secretValue = value;
+				ssm.putParameter((request) -> request.name(parameterName).type(ParameterType.SECURE_STRING)
+						.value(secretValue).overwrite(false));
+				this.writtenSecrets.add(parameterName);
+			}
+		}
+	}
+
+	/**
+	 * Removes the secrets written for the tests.
+	 */
+	private void deleteSecrets() {
+		if (this.writtenSecrets.isEmpty()) {
+			return;
+		}
+		try (SsmClient ssm = this.client(SsmClient.builder())) {
+			for (String parameterName : this.writtenSecrets) {
+				try {
+					ssm.deleteParameter((request) -> request.name(parameterName));
+				} catch (ParameterNotFoundException ex) {
+					// Already removed
+				}
+			}
+		} catch (Exception ex) {
+			System.out.println("Failed to delete secrets: " + ex.getMessage());
+		} finally {
+			this.writtenSecrets.clear();
+		}
+	}
+
+	/**
+	 * Deploys the template's resources as a stack.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @throws Exception If fails to deploy.
+	 */
+	private void deployStack(CloudFormationTemplate template) throws Exception {
 		String body = template.toJson();
 		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
 			if (this.stackName == null) {
@@ -521,6 +643,7 @@ public class AbstractAwsEmulatorConnectJunit {
 			// Remove what was deployed
 			if (this.trustManagers != null) {
 				this.deleteStack();
+				this.deleteSecrets();
 			}
 		} finally {
 			AwsDeployment.setCurrent(null);

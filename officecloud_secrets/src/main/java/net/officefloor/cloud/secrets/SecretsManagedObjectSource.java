@@ -1,6 +1,10 @@
 package net.officefloor.cloud.secrets;
 
+import java.util.List;
 import java.util.function.Supplier;
+
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.ManagedObject;
@@ -53,6 +57,25 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 	 */
 	private Secrets secrets;
 
+	/**
+	 * {@link AwsDeployment} compiled for, so declared secrets are written before
+	 * starting. <code>null</code> if none.
+	 */
+	private AwsDeployment deployment;
+
+	/**
+	 * Creates the ARN, for <code>Fn::Sub</code>, of every parameter under a path.
+	 * Secure strings use the AWS managed key, which needs no permission of its
+	 * own.
+	 *
+	 * @param path Path, ending with <code>/</code>.
+	 * @return ARN of every parameter under the path.
+	 */
+	public static String parameterArn(String path) {
+		String prefix = path.startsWith("/") ? path : "/" + path;
+		return "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter" + prefix + "*";
+	}
+
 	/*
 	 * ====================== ManagedObjectSource ==========================
 	 */
@@ -67,10 +90,27 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 		this.path = context.getManagedObjectSourceContext().getProperty(PROPERTY_PATH, DEFAULT_PATH);
 		this.ssmFactory = SecretsConnect.getSsmClientFactory();
 		context.setObjectClass(Secrets.class);
+
+		// Describe the access for the deployment (no side effects). CloudFormation
+		// cannot create secure strings, so each module declares the secrets it
+		// needs, and they are written after the stack.
+		this.deployment = AwsDeployment.getCurrent().orElse(null);
+		if (this.deployment != null) {
+			CloudFormationTemplate template = this.deployment.getTemplate();
+			template.secretsPath(this.path);
+			template.allow(List.of("ssm:GetParameter"),
+					CloudFormationTemplate.sub(parameterArn(this.path.endsWith("/") ? this.path : this.path + "/")));
+		}
 	}
 
 	@Override
 	public void start(ManagedObjectExecuteContext<None> context) throws Exception {
+
+		// Ensure the declared secrets exist, such as in AWS Emulator
+		if (this.deployment != null) {
+			this.deployment.ensureDeployed();
+		}
+
 		context.addService(new ManagedObjectService<None>() {
 
 			@Override

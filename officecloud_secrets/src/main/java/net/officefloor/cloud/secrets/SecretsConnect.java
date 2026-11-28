@@ -1,6 +1,9 @@
 package net.officefloor.cloud.secrets;
 
+import java.util.Optional;
 import java.util.function.Supplier;
+
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.ssm.SsmClient;
@@ -46,6 +49,12 @@ public class SecretsConnect {
 		}
 
 		// Default uses the standard AWS region and credential chain
+		// Compiling for a deployment, such as AWS Emulator in tests
+		Optional<AwsDeployment> deployment = AwsDeployment.getCurrent();
+		if (deployment.isPresent()) {
+			AwsDeployment current = deployment.get();
+			return () -> current.configure(SsmClient.builder()).build();
+		}
 		return () -> SsmClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder()).build();
 	}
 

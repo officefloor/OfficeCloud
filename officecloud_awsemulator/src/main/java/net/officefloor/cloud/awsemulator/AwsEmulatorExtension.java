@@ -47,6 +47,12 @@ public class AwsEmulatorExtension extends AbstractAwsEmulatorJunit
 	}
 
 	@Override
+	public AwsEmulatorExtension provideSecret(String name, String value) {
+		super.provideSecret(name, value);
+		return this;
+	}
+
+	@Override
 	public AwsEmulatorExtension adjust(String type, java.util.function.Consumer<java.util.Map<String, Object>> change) {
 		super.adjust(type, change);
 		return this;

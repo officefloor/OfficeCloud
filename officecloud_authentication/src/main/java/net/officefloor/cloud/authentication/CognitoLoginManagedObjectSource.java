@@ -15,6 +15,8 @@ import net.officefloor.frame.api.managedobject.source.ManagedObjectSource;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectSourceContext;
 import net.officefloor.frame.api.managedobject.source.impl.AbstractManagedObjectSource;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 
 /**
  * <p>
@@ -165,6 +167,18 @@ public class CognitoLoginManagedObjectSource
 
 		// Third party providers, through Cognito's hosted sign in
 		this.providers = SignInProvider.parse(mosContext.getProperty(PROPERTY_PROVIDERS, null));
+
+		// Declare each provider's details as provided secrets, from the
+		// developer's local secrets file (no side effects)
+		AwsDeployment.getCurrent().ifPresent((deployment) -> {
+			for (SignInProvider provider : this.providers) {
+				for (String detail : provider.getSecretDetails()) {
+					deployment.getTemplate().requireSecret(provider.getSecretName(detail),
+							CloudFormationTemplate.SecretSource.PROVIDED,
+							provider.getName() + " " + detail + ", issued by " + provider.getName());
+				}
+			}
+		});
 		this.hostedLogin = null;
 		if (this.providers.size() > 0) {
 			String domainUrl = mosContext.getProperty(PROPERTY_DOMAIN_URL);

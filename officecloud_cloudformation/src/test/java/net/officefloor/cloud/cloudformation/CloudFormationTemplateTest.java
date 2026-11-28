@@ -51,6 +51,21 @@ public class CloudFormationTemplateTest {
 	}
 
 	@Test
+	public void secrets() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		template.secretsPath("/officecloud/");
+		template.secretsPath("/officecloud/");
+		assertThrows(IllegalStateException.class, () -> template.secretsPath("/other/"));
+		template.requireSecret("session.key", CloudFormationTemplate.SecretSource.GENERATED_KEY, "Session key");
+		template.requireSecret("session.key", CloudFormationTemplate.SecretSource.GENERATED_KEY, "Session key");
+		assertThrows(IllegalStateException.class, () -> template.requireSecret("session.key",
+				CloudFormationTemplate.SecretSource.PROVIDED, "Session key"));
+		assertEquals(1, template.getSecrets().size());
+		assertEquals("/officecloud/", template.getSecretsPath());
+		assertTrue(!template.isEmpty(), "Secrets alone are something to deploy");
+	}
+
+	@Test
 	public void logicalIds() {
 		assertEquals("TableOfficecloudSessions", CloudFormationTemplate.logicalId("Table", "officecloud_sessions"));
 		assertEquals("TableTestSessionsV2", CloudFormationTemplate.logicalId("Table", "test-sessions.v2"));

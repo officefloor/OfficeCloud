@@ -11,6 +11,8 @@ import net.officefloor.frame.api.managedobject.ManagedObject;
 import net.officefloor.frame.api.managedobject.ObjectRegistry;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectSource;
 import net.officefloor.frame.api.managedobject.source.impl.AbstractManagedObjectSource;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 
 /**
  * {@link ManagedObjectSource} providing {@link CognitoSessions}.
@@ -74,6 +76,10 @@ public class CognitoSessionsManagedObjectSource
 					"Property " + PROPERTY_IDLE_TIMEOUT_DAYS + " must be a whole number of days, more than 0");
 		}
 		this.idleTimeout = Duration.ofDays(days);
+
+		// Declare the key for the deployment, made on first deployment (no side effects)
+		AwsDeployment.getCurrent().ifPresent((deployment) -> deployment.getTemplate().requireSecret(this.keySecret,
+				CloudFormationTemplate.SecretSource.GENERATED_KEY, "Key encrypting sign in sessions"));
 		context.setObjectClass(CognitoSessions.class);
 		context.setManagedObjectClass(CognitoSessionsManagedObject.class);
 		context.addDependency(Dependencies.STORE, KeyValueStore.class);

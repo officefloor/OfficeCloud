@@ -41,6 +41,18 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Creates a <code>Fn::Sub</code>, such as for an ARN built from the stack's
+	 * Region and account.
+	 *
+	 * @param value Value with <code>${...}</code> parts, such as
+	 *              <code>arn:${AWS::Partition}:ssm:${AWS::Region}:...</code>.
+	 * @return <code>Fn::Sub</code>.
+	 */
+	public static Map<String, Object> sub(String value) {
+		return Map.of("Fn::Sub", value);
+	}
+
+	/**
 	 * Creates a logical id from a name, such as a table name.
 	 *
 	 * @param prefix Prefix, such as <code>Table</code>.
@@ -118,7 +130,70 @@ public class CloudFormationTemplate {
 		}
 	}
 
+	/**
+	 * Where the value of a secret comes from. CloudFormation cannot create
+	 * secure strings, so secrets are written after the stack.
+	 */
+	public static enum SecretSource {
+
+		/**
+		 * A random key, 32 bytes base64 encoded, made on first deployment and kept,
+		 * such as the key encrypting sessions.
+		 */
+		GENERATED_KEY,
+
+		/**
+		 * Given by the developer, from their local secrets file, or by a test, such
+		 * as an app secret issued by Google.
+		 */
+		PROVIDED
+	}
+
+	/**
+	 * A secret the running application needs.
+	 */
+	public static class SecretRequirement {
+
+		private final String name;
+
+		private final SecretSource source;
+
+		private final String description;
+
+		private SecretRequirement(String name, SecretSource source, String description) {
+			this.name = name;
+			this.source = source;
+			this.description = description;
+		}
+
+		/**
+		 * Obtains the name, under the secrets path.
+		 *
+		 * @return Name.
+		 */
+		public String getName() {
+			return this.name;
+		}
+
+		public SecretSource getSource() {
+			return this.source;
+		}
+
+		/**
+		 * Obtains what the secret is, in plain words, for the developer.
+		 *
+		 * @return Description.
+		 */
+		public String getDescription() {
+			return this.description;
+		}
+	}
+
 	private final Map<String, Resource> resources = new LinkedHashMap<>();
+
+	private final Map<String, SecretRequirement> secrets = new LinkedHashMap<>();
+
+	private String secretsPath = null;
 
 	private final List<Statement> statements = new ArrayList<>();
 
@@ -164,6 +239,63 @@ public class CloudFormationTemplate {
 		}
 		this.statements.add(new Statement(actions, resource));
 		this.version++;
+	}
+
+	/**
+	 * Specifies the Parameter Store path the application's secrets are under.
+	 *
+	 * @param path Path, such as <code>/officecloud/</code>.
+	 * @throws IllegalStateException If a different path is already given.
+	 */
+	public synchronized void secretsPath(String path) throws IllegalStateException {
+		if ((this.secretsPath != null) && !this.secretsPath.equals(path)) {
+			throw new IllegalStateException("Secrets are under both " + this.secretsPath + " and " + path);
+		}
+		if (this.secretsPath == null) {
+			this.secretsPath = path;
+			this.version++;
+		}
+	}
+
+	/**
+	 * Obtains the Parameter Store path the secrets are under.
+	 *
+	 * @return Path, or <code>null</code> if no secrets module is in use.
+	 */
+	public synchronized String getSecretsPath() {
+		return this.secretsPath;
+	}
+
+	/**
+	 * Declares a secret the running application needs. Never its value.
+	 *
+	 * @param name        Name, under the secrets path.
+	 * @param source      {@link SecretSource}.
+	 * @param description What the secret is, in plain words.
+	 * @throws IllegalStateException If the secret is declared with a different
+	 *                               source.
+	 */
+	public synchronized void requireSecret(String name, SecretSource source, String description)
+			throws IllegalStateException {
+		SecretRequirement existing = this.secrets.get(name);
+		if (existing != null) {
+			if (existing.source != source) {
+				throw new IllegalStateException("Secret " + name + " is declared both " + existing.source + " and "
+						+ source);
+			}
+			return;
+		}
+		this.secrets.put(name, new SecretRequirement(name, source, description));
+		this.version++;
+	}
+
+	/**
+	 * Obtains the secrets the running application needs.
+	 *
+	 * @return {@link SecretRequirement} instances.
+	 */
+	public synchronized List<SecretRequirement> getSecrets() {
+		return List.copyOf(this.secrets.values());
 	}
 
 	/**
@@ -231,7 +363,7 @@ public class CloudFormationTemplate {
 	 * @return <code>true</code> if empty.
 	 */
 	public synchronized boolean isEmpty() {
-		return this.resources.isEmpty();
+		return this.resources.isEmpty() && this.secrets.isEmpty() && this.statements.isEmpty();
 	}
 
 	/**

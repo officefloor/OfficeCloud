@@ -126,7 +126,8 @@ Nothing runs: compiling is enough.
     * **Permissions.** The least IAM statements the running application needs for that module.
     * **Settings.** Values the running application needs, such as a user pool id, passed to the Lambda function as environment variables.
     * **Outputs.** Values to show or pass on, such as the application's address.
-    * **Steps.** What CloudFormation cannot create, such as secure string secrets, run around the change set.
+    * **Secrets.** Each secret the application needs, never its value: a key made on first deployment, or one the developer gives from their local secrets file. CloudFormation cannot create secure strings, so they are written after the stack.
+    * **Steps.** Anything else CloudFormation cannot do, run around the change set.
     * **Cost notes.** The free allowance used, in plain words.
 4. Several applications or microservices can be compiled into the same model. Shared resources, such as one user pool, are described once.
 5. The deploy tool adds a Lambda function, its function URL and one IAM role for each application.
