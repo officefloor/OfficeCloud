@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
+import net.officefloor.cloud.ses.SesAccountSettings;
 import net.officefloor.cloud.ses.SesConnect;
 import software.amazon.awssdk.services.route53.Route53Client;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -32,7 +33,9 @@ import software.amazon.awssdk.services.sesv2.model.CreateEmailIdentityResponse;
  * emulator's Route 53. Email sent to any address at the domain is received and
  * saved to S3, so a test reads it back with {@link #inbox(String)}. The account
  * stays in the SES sandbox, so, as on AWS, only addresses at the verified
- * domain can be sent to.
+ * domain, and SES's mailbox simulator, can be sent to. Addresses that bounce
+ * or complain go on the account's suppression list, as set by
+ * {@link SesAccountSettings}.
  *
  * <pre>
  * &#64;RegisterExtension
@@ -164,6 +167,9 @@ public class EmailExtension implements BeforeAllCallback, BeforeEachCallback, Af
 		this.sesReceipt = this.emulator.client(SesClient.builder());
 		this.s3 = this.emulator.client(S3Client.builder());
 		this.route53 = this.emulator.client(Route53Client.builder());
+
+		// Addresses that bounce or complain are not mailed again
+		this.ses.putAccountSuppressionAttributes((request) -> SesAccountSettings.suppression(request));
 
 		// Verify the domain, publishing its DKIM records as on AWS
 		CreateEmailIdentityResponse identity = this.ses
