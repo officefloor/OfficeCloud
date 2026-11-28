@@ -61,7 +61,7 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | Sign in | Current user | Cognito, Essentials tier | AWS SDK sign in, with tokens held in sessions on the server | AWS Emulator |
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
 | Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
-| Hosting | None. The application is unchanged | Lambda, with a function URL. CloudFront in front when a front end is deployed. ECS may come later for steady heavy traffic, with its own networking (open question 36) | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
+| Hosting | None. The application is unchanged | Lambda, with a function URL reached only through CloudFront, with WAF rules, from `officecloud_lambda`. A front end adds its files to the same CloudFront distribution. ECS may come later for steady heavy traffic, as `officecloud_ecs`, with its own networking (open question 36) | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
 | Deployment | CloudFormation model, filled in while compiling | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | The same model, created in AWS Emulator by `AwsEmulatorExtension` |
 
 **Why these AWS services.**
@@ -129,10 +129,11 @@ Nothing runs: compiling is enough.
     * **Secrets.** Each secret the application needs, never its value: a key made on first deployment, or one the developer gives from their local secrets file. CloudFormation cannot create secure strings, so they are written after the stack.
     * **Steps.** Anything else CloudFormation cannot do, run around the change set.
     * **Cost notes.** The free allowance used, in plain words.
-4. Several applications or microservices can be compiled into the same model. Shared resources, such as one user pool, are described once.
-5. The deploy tool adds a Lambda function, its function URL and one IAM role for each application.
-6. The template is written out, so it can be read, reviewed and kept with the code.
-7. It is deployed through a CloudFormation change set. The change set is shown in plain words before it runs.
+4. Each build writes its part of the deployment, in the model's form, to a known directory, such as `target/officecloud/<environment>/<application>.json`. Each application or microservice writes one, and so does the front end's build.
+5. The deployer joins the parts. Shared resources, such as one user pool, are described once, and differing ones are a conflict. Each application's permissions attach to its own role only.
+6. The API module, `officecloud_lambda`, adds a Lambda function, its function URL and one IAM role for each application, and the WAF rules. All APIs and the front end share one CloudFront distribution and one web ACL. Work after deployment is named by id in the parts, and the deployer finds its code through `ServiceLoader`.
+7. The template is written out, so it can be read, reviewed and kept with the code.
+8. It is deployed through a CloudFormation change set. The change set is shown in plain words before it runs.
 
 **Testing from the same model.**
 Tests register only `AwsEmulatorExtension`.
@@ -269,7 +270,9 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_storage` | The generic `FileStore` interface, `FileStoreManagedObjectSource` keeping files in a private S3 bucket it describes while compiling, with presigned addresses so large files go directly between the browser and S3. Tested with only `AwsEmulatorExtension`. Optional, as S3 charges for storage |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_cloudformation` | The CloudFormation model each module fills in while compiling, and writing it as a template |
-| `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, the deploy tool, emulator support and trust store handling |
+| `officecloud_lambda` | The Lambda HTTP server, and the hosting it describes: the function, role, log group, function URL, its origin on the shared CloudFront distribution and the WAF rules |
+| `officecloud_ecs` | Later, if needed. The choice to `officecloud_lambda`: container hosting with its load balancer, networking, task role and the same WAF rules |
+| `officecloud_aws` | The other AWS implementations, the deploy tool, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
 | `officecloud_maven_plugin` | The `template` and `deploy` goals |
 | `tutorials` | Runnable tutorial projects. Not released to Maven Central |

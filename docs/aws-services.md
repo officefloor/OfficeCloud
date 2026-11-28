@@ -73,7 +73,7 @@ Sources: [Amazon Cognito pricing](https://aws.amazon.com/cognito/pricing/), [AWS
 ## Lambda
 
 * The application runs on Lambda in AWS, and as a plain Java web server locally, with no code change.
-* OfficeCloud provides its own Lambda HTTP server. It takes the function URL event, hands the request to OfficeFloor's HTTP handling, and returns the response.
+* OfficeCloud provides its own Lambda HTTP server, in `officecloud_lambda`. It takes the function URL event, hands the request to OfficeFloor's HTTP handling, and returns the response.
 * OfficeFloor's `officeserver_sam` is not used.
 * Java cold starts can be slow. Test Lambda SnapStart with OfficeFloor.
 
