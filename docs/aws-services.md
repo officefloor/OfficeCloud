@@ -25,7 +25,7 @@ All figures here must be checked against current AWS terms before release. They 
 | Email | SES | Check current allowance | Starts in a sandbox that only sends to verified addresses |
 | Running code | Lambda | Standing monthly allowance of requests and compute | Java cold starts need testing, with SnapStart |
 | Web requests | Lambda function URL | No separate charge known | API Gateway has its own allowance |
-| Front end | S3 with CloudFront | CloudFront has a standing allowance | Check |
+| Front end | S3 with CloudFront, Free flat rate plan | 1 million requests and 100 GB a month, with no charge above that. Includes AWS WAF with 5 rules | Suggested default. 3 Free plans per account. Not for AWS Free Tier plan accounts. See open question 27 in [decisions](decisions.md) |
 | Deployment | CloudFormation | Free for AWS resource types | |
 
 Whether Lambda, DSQL and other Always Free allowances are counted per account or shared across an organisation is still to be checked. Cognito's is shared across the organisation.

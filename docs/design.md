@@ -208,7 +208,8 @@ The server refreshes expired access tokens itself, with the client secret.
 Sign out deletes the session, so it takes effect at once. A session also ends after 7 days unused, and after 30 days in any case.
 Requests from another site that would change data are refused, using the browser's `Sec-Fetch-Site` header or the `Origin` checked against the application's configured origins.
 The front end and the API share one origin.
-See open questions 5, 16, 21, 22, 24 and 26 in [decisions](decisions.md).
+Password guessing is slowed by a WAF rate rule on sign in, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
+See open questions 5, 16, 21, 22, 24, 26 and 27 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
 
@@ -226,6 +227,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 * **Least access.** Each capability declares the AWS permissions it needs, as an IAM policy fragment. It asks for nothing more.
 * **Credentials come from the standard AWS chain.** OfficeCloud never stores them.
 * **Sign in is never hand written.** Cognito does the sign in, called through the AWS SDK. Tokens stay on the server, so their signatures are not checked. See open question 21 in [decisions](decisions.md).
+* **Password guessing is limited outside the application.** Suggested default: a WAF rule on the CloudFront Free plan limits sign in requests from each IP address, and Cognito locks out a user after repeated failures. See open question 27 in [decisions](decisions.md).
 * **Dependency scanning, a software bill of materials and signed releases** for every release.
 * **No telemetry.** The emulator's telemetry is turned off in local and test use.
 
