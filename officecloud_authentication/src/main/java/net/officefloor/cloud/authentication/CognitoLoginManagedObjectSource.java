@@ -93,7 +93,15 @@ public class CognitoLoginManagedObjectSource
 	 */
 	public static final String DEFAULT_MFA_ISSUER = "OfficeCloud";
 
+	/**
+	 * Property to let users sign themselves up. <code>false</code> by default.
+	 * Must match the user pool, which only allows it when set up to.
+	 */
+	public static final String PROPERTY_SIGN_UP = "sign.up";
+
 	private String mfaIssuer;
+
+	private boolean isSignUpEnabled;
 
 	private String userPoolId;
 
@@ -131,6 +139,7 @@ public class CognitoLoginManagedObjectSource
 		this.clientSecretName = mosContext.getProperty(PROPERTY_CLIENT_SECRET, DEFAULT_CLIENT_SECRET);
 		this.issuer = mosContext.getProperty(PROPERTY_ISSUER, null);
 		this.mfaIssuer = mosContext.getProperty(PROPERTY_MFA_ISSUER, DEFAULT_MFA_ISSUER);
+		this.isSignUpEnabled = Boolean.parseBoolean(mosContext.getProperty(PROPERTY_SIGN_UP, "false"));
 		if (this.issuer == null) {
 			this.issuer = CognitoLogin.getAwsIssuer(this.userPoolId);
 		}
@@ -162,6 +171,7 @@ public class CognitoLoginManagedObjectSource
 		this.service = new CognitoLogin.Service(client, this.userPoolId, this.clientId, this.clientSecretName,
 				this.issuer, this.providers, this.hostedLogin);
 		this.service.mfaIssuer = this.mfaIssuer;
+		this.service.isSignUpEnabled = this.isSignUpEnabled;
 
 		// Close the client on stop
 		context.addService(new ManagedObjectService<None>() {

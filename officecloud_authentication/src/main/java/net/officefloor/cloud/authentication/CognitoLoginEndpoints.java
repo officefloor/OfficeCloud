@@ -77,13 +77,24 @@ public class CognitoLoginEndpoints {
 			return;
 		}
 
-		// Authenticator code needed, to POST login/mfa
-		if (started.isMfaRequired()) {
-			setMfaCookie(connection.getResponse(), started.getMfaCookie(),
-					CognitoSessions.MFA_DURATION.getSeconds());
-			sendJson(connection, HttpStatus.ACCEPTED, Map.of("mfaRequired", true));
+		started(connection, sessions, started);
+	}
+
+	/**
+	 * Answers a step of signing in: signed in, or <code>202</code> with the
+	 * further step, <code>{"challenge": "MFA"}</code> for
+	 * <code>POST login/mfa</code> or <code>{"challenge": "NEW_PASSWORD"}</code>
+	 * for <code>POST login/password</code>.
+	 */
+	private static void started(ServerHttpConnection connection, CognitoSessions sessions,
+			CognitoSessions.Started started) throws IOException {
+		if (started.getChallenge() != null) {
+			setChallengeCookie(connection.getResponse(), started.getChallengeCookie(),
+					CognitoSessions.CHALLENGE_DURATION.getSeconds());
+			sendJson(connection, HttpStatus.ACCEPTED, Map.of("challenge", started.getChallenge().name()));
 			return;
 		}
+		setChallengeCookie(connection.getResponse(), "", 0);
 		signedIn(connection, sessions, started.getSession());
 	}
 
@@ -105,21 +116,255 @@ public class CognitoLoginEndpoints {
 			sendError(connection, HttpStatus.FORBIDDEN, "Sign in from another site is not allowed");
 			return;
 		}
-		HttpRequestCookie mfaCookie = request.getCookies().getCookie(CognitoSessions.MFA_COOKIE);
 		String code = readJson(request).path("code").asString(null);
 		CognitoSessions.NewSession session;
 		try {
-			session = sessions.completeMfa(mfaCookie == null ? null : mfaCookie.getValue(), code);
+			session = sessions.completeMfa(challengeCookie(request), code);
 		} catch (MfaCodeException ex) {
 			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage()); // may try again
 			return;
 		} catch (LoginFailedException ex) {
-			setMfaCookie(connection.getResponse(), "", 0);
+			setChallengeCookie(connection.getResponse(), "", 0);
 			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
 			return;
 		}
-		setMfaCookie(connection.getResponse(), "", 0);
+		setChallengeCookie(connection.getResponse(), "", 0);
 		signedIn(connection, sessions, session);
+	}
+
+	/**
+	 * <code>POST login/password</code>: sets the user's own password with
+	 * <code>{"password"}</code>, on first signing in after an invitation, after
+	 * <code>POST login</code> answered <code>202</code>
+	 * <code>{"challenge": "NEW_PASSWORD"}</code>. A password that is not
+	 * acceptable answers <code>400</code> and may be tried again.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param sessions       {@link CognitoSessions}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void loginPassword(ServerHttpConnection connection, CognitoSessions sessions,
+			CrossSiteCheck crossSiteCheck) throws IOException {
+		HttpRequest request = connection.getRequest();
+		if (crossSiteCheck.isCrossSiteChange(request)) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Sign in from another site is not allowed");
+			return;
+		}
+		String password = readJson(request).path("password").asString(null);
+		CognitoSessions.Started started;
+		try {
+			started = sessions.completeNewPassword(challengeCookie(request), password);
+		} catch (PasswordException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage()); // may try again
+			return;
+		} catch (LoginFailedException ex) {
+			setChallengeCookie(connection.getResponse(), "", 0);
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+			return;
+		}
+		started(connection, sessions, started);
+	}
+
+	/**
+	 * <code>POST signup</code>: signs a new user up with
+	 * <code>{"username", "password", "email"}</code>. Cognito emails a code to
+	 * confirm the email. Answers <code>202</code> with
+	 * <code>{"codeSentTo"}</code>, the masked email. Only when sign up is turned
+	 * on, otherwise <code>404</code>.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param login          {@link CognitoLogin}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void signUp(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck)
+			throws IOException {
+		if (!checkSignUp(connection, login, crossSiteCheck)) {
+			return;
+		}
+		JsonNode body = readJson(connection.getRequest());
+		String username = body.path("username").asString(null);
+		String password = body.path("password").asString(null);
+		String email = body.path("email").asString(null);
+		if (isBlank(username) || isBlank(password) || isBlank(email)) {
+			sendError(connection, HttpStatus.BAD_REQUEST, "Provide username, password and email");
+			return;
+		}
+		String codeSentTo;
+		try {
+			codeSentTo = login.signUp(username, password, email);
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage());
+			return;
+		}
+		Map<String, Object> answer = new LinkedHashMap<>();
+		answer.put("codeSentTo", codeSentTo);
+		sendJson(connection, HttpStatus.ACCEPTED, answer);
+	}
+
+	/**
+	 * <code>POST signup/confirm</code>: confirms a sign up with
+	 * <code>{"username", "code"}</code>, the code emailed. Answers
+	 * <code>204</code>, then the user signs in.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param login          {@link CognitoLogin}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void signUpConfirm(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck)
+			throws IOException {
+		if (!checkSignUp(connection, login, crossSiteCheck)) {
+			return;
+		}
+		JsonNode body = readJson(connection.getRequest());
+		String username = body.path("username").asString(null);
+		String code = body.path("code").asString(null);
+		if (isBlank(username) || isBlank(code)) {
+			sendError(connection, HttpStatus.BAD_REQUEST, "Provide username and code");
+			return;
+		}
+		try {
+			login.confirmSignUp(username, code);
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage());
+			return;
+		}
+		sendNoContent(connection);
+	}
+
+	/**
+	 * <code>POST signup/resend</code>: emails a new sign up code, for
+	 * <code>{"username"}</code>. Always answers <code>202</code>.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param login          {@link CognitoLogin}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void signUpResend(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck)
+			throws IOException {
+		if (!checkSignUp(connection, login, crossSiteCheck)) {
+			return;
+		}
+		String username = readJson(connection.getRequest()).path("username").asString(null);
+		if (!isBlank(username)) {
+			login.resendSignUpCode(username);
+		}
+		sendAccepted(connection);
+	}
+
+	/**
+	 * <code>POST password/forgot</code>: emails a code to reset the password,
+	 * for <code>{"username"}</code>, a user name or verified email. Always
+	 * answers <code>202</code>, so it does not reveal who has an account.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param login          {@link CognitoLogin}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void passwordForgot(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck)
+			throws IOException {
+		if (crossSiteCheck.isCrossSiteChange(connection.getRequest())) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Not allowed from another site");
+			return;
+		}
+		String username = readJson(connection.getRequest()).path("username").asString(null);
+		if (!isBlank(username)) {
+			login.forgotPassword(username);
+		}
+		sendAccepted(connection);
+	}
+
+	/**
+	 * <code>POST password/reset</code>: sets a new password with
+	 * <code>{"username", "code", "password"}</code>, the code emailed by
+	 * <code>POST password/forgot</code>. Answers <code>204</code>, or
+	 * <code>400</code>.
+	 *
+	 * @param connection     {@link ServerHttpConnection}.
+	 * @param login          {@link CognitoLogin}.
+	 * @param crossSiteCheck {@link CrossSiteCheck}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void passwordReset(ServerHttpConnection connection, CognitoLogin login, CrossSiteCheck crossSiteCheck)
+			throws IOException {
+		if (crossSiteCheck.isCrossSiteChange(connection.getRequest())) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Not allowed from another site");
+			return;
+		}
+		JsonNode body = readJson(connection.getRequest());
+		String username = body.path("username").asString(null);
+		String code = body.path("code").asString(null);
+		String password = body.path("password").asString(null);
+		if (isBlank(username) || isBlank(code) || isBlank(password)) {
+			sendError(connection, HttpStatus.BAD_REQUEST, "Provide username, code and password");
+			return;
+		}
+		try {
+			login.confirmForgotPassword(username, code, password);
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage());
+			return;
+		}
+		sendNoContent(connection);
+	}
+
+	/**
+	 * <code>POST password/change</code>: changes the signed in user's password
+	 * with <code>{"password", "newPassword"}</code>. Answers <code>204</code>,
+	 * <code>400</code> for a new password that is not acceptable, or
+	 * <code>401</code> for a wrong current password.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @throws IOException If fails to write the response.
+	 */
+	@HttpAccess
+	public void passwordChange(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		JsonNode body = readJson(connection.getRequest());
+		String password = body.path("password").asString(null);
+		String newPassword = body.path("newPassword").asString(null);
+		if (isBlank(password) || isBlank(newPassword)) {
+			sendError(connection, HttpStatus.BAD_REQUEST, "Provide password and newPassword");
+			return;
+		}
+		try {
+			sessions.changePassword(sessionToken(connection), password, newPassword);
+		} catch (PasswordException ex) {
+			sendError(connection, HttpStatus.BAD_REQUEST, ex.getMessage());
+			return;
+		} catch (LoginFailedException ex) {
+			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
+			return;
+		}
+		sendNoContent(connection);
+	}
+
+	/**
+	 * Checks a sign up request may go ahead.
+	 */
+	private static boolean checkSignUp(ServerHttpConnection connection, CognitoLogin login,
+			CrossSiteCheck crossSiteCheck) throws IOException {
+		if (!login.isSignUpEnabled()) {
+			sendError(connection, HttpStatus.NOT_FOUND, "Sign up is not available");
+			return false;
+		}
+		if (crossSiteCheck.isCrossSiteChange(connection.getRequest())) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Not allowed from another site");
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Obtains the value of the waiting sign in cookie.
+	 */
+	private static String challengeCookie(HttpRequest request) {
+		HttpRequestCookie cookie = request.getCookies().getCookie(CognitoSessions.CHALLENGE_COOKIE);
+		return (cookie == null) ? null : cookie.getValue();
 	}
 
 	/**
@@ -445,15 +690,24 @@ public class CognitoLoginEndpoints {
 	}
 
 	/**
-	 * Sets the cookie holding a sign in waiting for the authenticator code.
+	 * Sets the cookie holding a sign in waiting for a further step.
 	 *
-	 * @param response  {@link HttpResponse}.
-	 * @param mfaCookie Value. Empty with a zero age to clear the cookie.
-	 * @param maxAge    Age of the cookie in seconds.
+	 * @param response        {@link HttpResponse}.
+	 * @param challengeCookie Value. Empty with a zero age to clear the cookie.
+	 * @param maxAge          Age of the cookie in seconds.
 	 */
-	private static void setMfaCookie(HttpResponse response, String mfaCookie, long maxAge) {
-		response.getCookies().setCookie(CognitoSessions.MFA_COOKIE, mfaCookie, (cookie) -> cookie.setHttpOnly(true)
-				.setSecure(true).setPath("/").setMaxAge(maxAge).addExtension("SameSite=Strict"));
+	private static void setChallengeCookie(HttpResponse response, String challengeCookie, long maxAge) {
+		response.getCookies().setCookie(CognitoSessions.CHALLENGE_COOKIE, challengeCookie,
+				(cookie) -> cookie.setHttpOnly(true).setSecure(true).setPath("/").setMaxAge(maxAge)
+						.addExtension("SameSite=Strict"));
+	}
+
+	/**
+	 * Sends <code>202</code>.
+	 */
+	private static void sendAccepted(ServerHttpConnection connection) {
+		connection.getResponse().getHeaders().addHeader("Cache-Control", "no-store");
+		connection.getResponse().setStatus(HttpStatus.ACCEPTED);
 	}
 
 	/**

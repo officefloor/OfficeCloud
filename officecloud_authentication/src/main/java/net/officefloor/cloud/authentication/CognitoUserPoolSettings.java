@@ -7,9 +7,11 @@ import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.secrets.Secrets;
 
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AccountRecoverySettingType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AliasAttributeType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateIdentityProviderRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateUserPoolClientRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateUserPoolRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.EmailSendingAccountType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.OAuthFlowType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PreventUserExistenceErrorTypes;
@@ -18,6 +20,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.SetUserPool
 import software.amazon.awssdk.services.cognitoidentityprovider.model.TimeUnitsType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolMfaType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTierType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.VerifiedAttributeType;
 
 /**
  * <p>
@@ -70,7 +73,25 @@ public class CognitoUserPoolSettings {
 	 * @return The same {@link CreateUserPoolRequest.Builder}.
 	 */
 	public static CreateUserPoolRequest.Builder userPool(CreateUserPoolRequest.Builder request) {
+		return userPool(request, false);
+	}
+
+	/**
+	 * Applies the user pool settings.
+	 *
+	 * @param request    {@link CreateUserPoolRequest.Builder}.
+	 * @param isSignUp   Whether users may sign themselves up. Off by default, so
+	 *                   users are invited by the application.
+	 * @return The same {@link CreateUserPoolRequest.Builder}.
+	 */
+	public static CreateUserPoolRequest.Builder userPool(CreateUserPoolRequest.Builder request, boolean isSignUp) {
 		return request.userPoolTier(UserPoolTierType.ESSENTIALS)
+
+				// Sign in by user name, or by verified email. Fixed once the pool exists
+				.aliasAttributes(AliasAttributeType.EMAIL).autoVerifiedAttributes(VerifiedAttributeType.EMAIL)
+
+				// Cognito sends the emails itself: free, up to 50 a day
+				.emailConfiguration((email) -> email.emailSendingAccount(EmailSendingAccountType.COGNITO_DEFAULT))
 
 				// Length matters, not the kinds of characters
 				.policies((policies) -> policies.passwordPolicy((password) -> password
@@ -79,8 +100,8 @@ public class CognitoUserPoolSettings {
 						.temporaryPasswordValidityDays(TEMPORARY_PASSWORD_DAYS)
 						.passwordHistorySize(PASSWORD_HISTORY_SIZE)))
 
-				// Users are added by the application, not by signing themselves up
-				.adminCreateUserConfig((admin) -> admin.allowAdminCreateUserOnly(true))
+				// Users are invited by the application, unless they may sign up
+				.adminCreateUserConfig((admin) -> admin.allowAdminCreateUserOnly(!isSignUp))
 
 				// User names match whatever their case
 				.usernameConfiguration((username) -> username.caseSensitive(false))

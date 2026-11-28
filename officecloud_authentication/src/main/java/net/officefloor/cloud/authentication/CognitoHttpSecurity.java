@@ -138,6 +138,12 @@ public class CognitoHttpSecurity {
 	 * <code>POST &lt;base&gt;/mfa/confirm</code> and
 	 * <code>POST &lt;base&gt;/mfa/disable</code>, to manage the signed in user's
 	 * authenticator app</li>
+	 * <li><code>POST &lt;base&gt;/login/password</code>, to set a password on
+	 * first signing in after an invitation</li>
+	 * <li><code>POST &lt;base&gt;/signup</code>, <code>/signup/confirm</code> and
+	 * <code>/signup/resend</code>, when users may sign themselves up</li>
+	 * <li><code>POST &lt;base&gt;/password/forgot</code>,
+	 * <code>/password/reset</code> and <code>/password/change</code></li>
 	 * </ul>
 	 * Use with {@link #addCognitoSecurity}.
 	 *
@@ -152,7 +158,11 @@ public class CognitoHttpSecurity {
 		String[][] routes = { { "POST", "/login", "login" }, { "POST", "/logout", "logout" }, { "GET", "/me", "me" },
 				{ "GET", "/login/{provider}", "signIn" }, { "GET", "/callback", "callback" },
 				{ "POST", "/login/mfa", "loginMfa" }, { "GET", "/mfa", "mfa" }, { "POST", "/mfa/setup", "mfaSetup" },
-				{ "POST", "/mfa/confirm", "mfaConfirm" }, { "POST", "/mfa/disable", "mfaDisable" } };
+				{ "POST", "/mfa/confirm", "mfaConfirm" }, { "POST", "/mfa/disable", "mfaDisable" },
+				{ "POST", "/login/password", "loginPassword" }, { "POST", "/signup", "signUp" },
+				{ "POST", "/signup/confirm", "signUpConfirm" }, { "POST", "/signup/resend", "signUpResend" },
+				{ "POST", "/password/forgot", "passwordForgot" }, { "POST", "/password/reset", "passwordReset" },
+				{ "POST", "/password/change", "passwordChange" } };
 		for (String[] route : routes) {
 			office.link(web.getHttpInput(false, route[0], base + route[1]).getInput(),
 					endpoints.getOfficeSectionInput(route[2]));

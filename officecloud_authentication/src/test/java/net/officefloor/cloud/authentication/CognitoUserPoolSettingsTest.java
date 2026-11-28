@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Order;
@@ -17,6 +18,8 @@ import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
 import net.officefloor.cloud.secrets.Secret;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AliasAttributeType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.EmailSendingAccountType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.GetUserPoolMfaConfigResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.InvalidPasswordException;
@@ -29,6 +32,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolCli
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolMfaType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTierType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.VerifiedAttributeType;
 
 /**
  * Tests the {@link CognitoUserPoolSettings} against AWS Emulator.
@@ -86,6 +90,10 @@ public class CognitoUserPoolSettingsTest {
 		assertTrue((mfa.smsMfaConfiguration() == null) || (mfa.smsMfaConfiguration().smsConfiguration() == null),
 				"Never text messages");
 		assertTrue(pool.adminCreateUserConfig().allowAdminCreateUserOnly(), "No self sign up");
+		assertEquals(List.of(AliasAttributeType.EMAIL), pool.aliasAttributes(), "Sign in by verified email too");
+		assertEquals(List.of(VerifiedAttributeType.EMAIL), pool.autoVerifiedAttributes());
+		assertEquals(EmailSendingAccountType.COGNITO_DEFAULT, pool.emailConfiguration().emailSendingAccount(),
+				"Cognito sends email itself, free");
 		assertFalse(pool.usernameConfiguration().caseSensitive(), "User names ignore case");
 		assertEquals(1, pool.accountRecoverySetting().recoveryMechanisms().size());
 		assertEquals(RecoveryOptionNameType.VERIFIED_EMAIL,

@@ -140,14 +140,14 @@ public class CognitoMfaTest {
 		// Sign in now asks for the code
 		MockHttpResponse login = login(user, PASSWORD);
 		assertEquals(HttpStatus.ACCEPTED, login.getStatus());
-		assertTrue(json(login).path("mfaRequired").asBoolean());
+		assertEquals("MFA", json(login).path("challenge").asString());
 		assertNull(login.getCookie(CognitoSessions.SESSION_COOKIE), "Not signed in yet");
-		WritableHttpCookie mfaCookie = login.getCookie(CognitoSessions.MFA_COOKIE);
+		WritableHttpCookie mfaCookie = login.getCookie(CognitoSessions.CHALLENGE_COOKIE);
 		assertNotNull(mfaCookie);
 		assertTrue(mfaCookie.isHttpOnly());
 		assertTrue(mfaCookie.isSecure());
 		assertEquals("/", mfaCookie.getPath());
-		assertEquals(CognitoSessions.MFA_DURATION.getSeconds(), mfaCookie.getMaxAge());
+		assertEquals(CognitoSessions.CHALLENGE_DURATION.getSeconds(), mfaCookie.getMaxAge());
 		assertTrue(Arrays.asList(mfaCookie.getExtensions()).contains("SameSite=Strict"));
 
 		// Finish with the code
@@ -155,7 +155,7 @@ public class CognitoMfaTest {
 		String finishedBody = finished.getEntity(StandardCharsets.UTF_8);
 		assertEquals(HttpStatus.OK, finished.getStatus(), finishedBody);
 		assertEquals(user, mapper.readTree(finishedBody).path("username").asString());
-		assertEquals(0, finished.getCookie(CognitoSessions.MFA_COOKIE).getMaxAge(), "Should clear");
+		assertEquals(0, finished.getCookie(CognitoSessions.CHALLENGE_COOKIE).getMaxAge(), "Should clear");
 		String newSession = finished.getCookie(CognitoSessions.SESSION_COOKIE).getValue();
 		assertEquals(HttpStatus.OK, get("/auth/me", newSession).getStatus());
 	}
@@ -164,12 +164,12 @@ public class CognitoMfaTest {
 	public void wrongCodeMayBeTriedAgain() throws Exception {
 		String user = "mfa-wrong";
 		String secret = turnOnMfa(user);
-		String mfaCookie = login(user, PASSWORD).getCookie(CognitoSessions.MFA_COOKIE).getValue();
+		String mfaCookie = login(user, PASSWORD).getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue();
 
 		MockHttpResponse wrong = loginMfa(mfaCookie, wrongCode(secret));
 		assertEquals(HttpStatus.UNAUTHORIZED, wrong.getStatus());
 		assertEquals(MfaCodeException.INCORRECT_CODE, json(wrong).path("error").asString());
-		assertNull(wrong.getCookie(CognitoSessions.MFA_COOKIE), "Kept, to try again");
+		assertNull(wrong.getCookie(CognitoSessions.CHALLENGE_COOKIE), "Kept, to try again");
 		assertNull(wrong.getCookie(CognitoSessions.SESSION_COOKIE));
 
 		MockHttpResponse badFormat = loginMfa(mfaCookie, "12ab");
@@ -183,7 +183,7 @@ public class CognitoMfaTest {
 	public void needsTheWaitingSignIn() throws Exception {
 		String user = "mfa-cookie";
 		String secret = turnOnMfa(user);
-		String mfaCookie = login(user, PASSWORD).getCookie(CognitoSessions.MFA_COOKIE).getValue();
+		String mfaCookie = login(user, PASSWORD).getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue();
 
 		// No cookie
 		MockHttpResponse none = server.send(postRequest("/auth/login/mfa")
@@ -195,7 +195,7 @@ public class CognitoMfaTest {
 		String changed = mfaCookie.substring(0, mfaCookie.length() - 2) + "AA";
 		MockHttpResponse tampered = loginMfa(changed, Totp.nextCode(secret));
 		assertEquals(HttpStatus.UNAUTHORIZED, tampered.getStatus());
-		assertEquals(0, tampered.getCookie(CognitoSessions.MFA_COOKIE).getMaxAge(), "Should clear");
+		assertEquals(0, tampered.getCookie(CognitoSessions.CHALLENGE_COOKIE).getMaxAge(), "Should clear");
 		assertNull(tampered.getCookie(CognitoSessions.SESSION_COOKIE));
 	}
 
@@ -203,9 +203,9 @@ public class CognitoMfaTest {
 	public void codeFromOtherSiteRefused() throws Exception {
 		String user = "mfa-other-site";
 		String secret = turnOnMfa(user);
-		String mfaCookie = login(user, PASSWORD).getCookie(CognitoSessions.MFA_COOKIE).getValue();
+		String mfaCookie = login(user, PASSWORD).getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue();
 		MockHttpResponse response = server.send(postRequest("/auth/login/mfa").header("Sec-Fetch-Site", "cross-site")
-				.cookie(CognitoSessions.MFA_COOKIE, mfaCookie)
+				.cookie(CognitoSessions.CHALLENGE_COOKIE, mfaCookie)
 				.entity(mapper.writeValueAsString(Map.of("code", Totp.nextCode(secret)))));
 		assertEquals(HttpStatus.FORBIDDEN, response.getStatus());
 		assertNull(response.getCookie(CognitoSessions.SESSION_COOKIE));
@@ -311,7 +311,7 @@ public class CognitoMfaTest {
 	private static String signInWithCode(String user, String code) throws Exception {
 		MockHttpResponse login = login(user, PASSWORD);
 		assertEquals(HttpStatus.ACCEPTED, login.getStatus());
-		MockHttpResponse finished = loginMfa(login.getCookie(CognitoSessions.MFA_COOKIE).getValue(), code);
+		MockHttpResponse finished = loginMfa(login.getCookie(CognitoSessions.CHALLENGE_COOKIE).getValue(), code);
 		assertEquals(HttpStatus.OK, finished.getStatus(), finished.getEntity(StandardCharsets.UTF_8));
 		return finished.getCookie(CognitoSessions.SESSION_COOKIE).getValue();
 	}
@@ -326,7 +326,7 @@ public class CognitoMfaTest {
 	}
 
 	private static MockHttpResponse loginMfa(String mfaCookie, String code) throws Exception {
-		return server.send(postRequest("/auth/login/mfa").cookie(CognitoSessions.MFA_COOKIE, mfaCookie)
+		return server.send(postRequest("/auth/login/mfa").cookie(CognitoSessions.CHALLENGE_COOKIE, mfaCookie)
 				.entity(mapper.writeValueAsString(Map.of("code", code))));
 	}
 

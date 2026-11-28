@@ -101,6 +101,12 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 
 	private volatile LocalHostedLogin hostedLogin;
 
+	private boolean isSignUp = false;
+
+	private boolean isEmailCodes = false;
+
+	private CognitoMailbox mailbox;
+
 	/**
 	 * Instantiate.
 	 *
@@ -138,6 +144,41 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 	public CognitoExtension signInProvider(SignInProvider... providers) {
 		this.providers.addAll(Arrays.asList(providers));
 		return this;
+	}
+
+	/**
+	 * Lets users sign themselves up, in the user pool and the sign in endpoints.
+	 *
+	 * @return <code>this</code>.
+	 */
+	public CognitoExtension selfSignUp() {
+		this.isSignUp = true;
+		return this;
+	}
+
+	/**
+	 * Reads the codes Cognito emails, for {@link #emailedCode(String)}. Needs the
+	 * <code>kms</code>, <code>lambda</code> and <code>cloudwatchlogs</code>
+	 * modules of the AWS SDK as test dependencies.
+	 *
+	 * @return <code>this</code>.
+	 */
+	public CognitoExtension emailCodes() {
+		this.isEmailCodes = true;
+		return this;
+	}
+
+	/**
+	 * Obtains the next code, or temporary password, Cognito emailed to a user.
+	 *
+	 * @param username User name, as Cognito knows the user.
+	 * @return Code, or temporary password.
+	 */
+	public String emailedCode(String username) {
+		if (this.mailbox == null) {
+			throw new IllegalStateException("Turn on emailCodes() to read emailed codes");
+		}
+		return this.mailbox.code(username);
 	}
 
 	/**
@@ -237,6 +278,9 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 		managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CLIENT_SECRET,
 				this.clientSecretName);
 		managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_ISSUER, this.getIssuer());
+		if (this.isSignUp) {
+			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_SIGN_UP, "true");
+		}
 		if (this.providers.size() > 0) {
 			managedObjectSource.addProperty(CognitoLoginManagedObjectSource.PROPERTY_PROVIDERS, String.join(",",
 					this.providers.stream().map((provider) -> provider.getClass().getName()).toList()));
@@ -260,9 +304,21 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 
 		// Create the user pool, always on the Essentials tier
 		this.client = this.emulator.client(CognitoIdentityProviderClient.builder());
-		this.userPoolId = this.client
-				.createUserPool((request) -> CognitoUserPoolSettings.userPool(request.poolName("officecloud")))
-				.userPool().id();
+		if (this.isEmailCodes) {
+			this.mailbox = new CognitoMailbox(this.emulator);
+		}
+		CognitoMailbox emails = this.mailbox;
+		this.userPoolId = this.client.createUserPool((request) -> {
+			CognitoUserPoolSettings.userPool(request.poolName("officecloud"), this.isSignUp);
+			if (emails != null) {
+				request.lambdaConfig((lambda) -> lambda.kmsKeyID(emails.getKeyArn()).customEmailSender(
+						(sender) -> sender.lambdaArn(emails.getFunctionArn()).lambdaVersion("V1_0")));
+			}
+		}).userPool().id();
+		if (emails != null) {
+			emails.allow(this.client.describeUserPool((request) -> request.userPoolId(this.userPoolId)).userPool()
+					.arn());
+		}
 		this.client.setUserPoolMfaConfig((request) -> CognitoUserPoolSettings.mfa(request, this.userPoolId));
 
 		// Third party providers, with made up details
@@ -349,6 +405,9 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 
 		try {
 			if (this.client != null) {
+				if (this.mailbox != null) {
+					this.mailbox.close();
+				}
 				if ((this.userPoolId != null) && (this.domain != null)) {
 					this.client.deleteUserPoolDomain(
 							(request) -> request.userPoolId(this.userPoolId).domain(this.domain));
@@ -363,6 +422,7 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 			this.userPoolId = null;
 			this.domain = null;
 			this.hostedLogin = null;
+			this.mailbox = null;
 			this.clientId = null;
 			CognitoConnect.setConnection(null);
 		}

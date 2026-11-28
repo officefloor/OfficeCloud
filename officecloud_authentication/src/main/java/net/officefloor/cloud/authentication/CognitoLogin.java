@@ -12,20 +12,28 @@ import javax.crypto.spec.SecretKeySpec;
 import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.secrets.Secrets;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AliasExistsException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AuthFlowType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AuthenticationResultType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.ChallengeNameType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CodeDeliveryDetailsType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CodeMismatchException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.DeliveryMediumType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.EnableSoftwareTokenMfaException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.ExpiredCodeException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.GetUserResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.InitiateAuthResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.InvalidParameterException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.InvalidPasswordException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.NotAuthorizedException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.PasswordHistoryPolicyViolationException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PasswordResetRequiredException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.RespondToAuthChallengeResponse;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.SignUpResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotConfirmedException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoundException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UsernameExistsException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.VerifySoftwareTokenResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.VerifySoftwareTokenResponseType;
 
@@ -53,6 +61,13 @@ public class CognitoLogin {
 	public static final String SIGN_IN_EXPIRED = "Sign in has expired, please sign in again";
 
 	/**
+	 * Message for a wrong code, or an unknown user, when confirming a sign up or
+	 * resetting a password. The same for both, so it does not reveal who has an
+	 * account.
+	 */
+	public static final String INCORRECT_CODE_OR_USER = "Incorrect code or user name";
+
+	/**
 	 * Cognito details shared by all {@link CognitoLogin} instances.
 	 */
 	static class Service {
@@ -72,6 +87,8 @@ public class CognitoLogin {
 		final CognitoHostedLogin hostedLogin;
 
 		String mfaIssuer = "OfficeCloud";
+
+		boolean isSignUpEnabled = false;
 
 		Service(CognitoIdentityProviderClient client, String userPoolId, String clientId, String clientSecretName,
 				String issuer) {
@@ -184,8 +201,23 @@ public class CognitoLogin {
 	}
 
 	/**
-	 * Result of the first step of signing in with a user name and password:
-	 * either the tokens, or a request for an authenticator code.
+	 * A further step Cognito asks for before signing in.
+	 */
+	public static enum Challenge {
+
+		/**
+		 * The code from the user's authenticator app.
+		 */
+		MFA,
+
+		/**
+		 * A new password, on first signing in after an invitation.
+		 */
+		NEW_PASSWORD
+	}
+
+	/**
+	 * Result of a step of signing in: either the tokens, or a further step.
 	 */
 	public static class LoginStep {
 
@@ -193,12 +225,15 @@ public class CognitoLogin {
 
 		private final String username;
 
-		private final String mfaSession;
+		private final Challenge challenge;
 
-		private LoginStep(LoginTokens tokens, String username, String mfaSession) {
+		private final String challengeSession;
+
+		private LoginStep(LoginTokens tokens, String username, Challenge challenge, String challengeSession) {
 			this.tokens = tokens;
 			this.username = username;
-			this.mfaSession = mfaSession;
+			this.challenge = challenge;
+			this.challengeSession = challengeSession;
 		}
 
 		/**
@@ -207,14 +242,23 @@ public class CognitoLogin {
 		 * @return <code>true</code> if an authenticator code is needed.
 		 */
 		public boolean isMfaRequired() {
-			return this.tokens == null;
+			return this.challenge == Challenge.MFA;
+		}
+
+		/**
+		 * Obtains the further step needed.
+		 *
+		 * @return {@link Challenge}, or <code>null</code> if signed in.
+		 */
+		public Challenge getChallenge() {
+			return this.challenge;
 		}
 
 		/**
 		 * Obtains the tokens, when signed in.
 		 *
-		 * @return {@link LoginTokens}, or <code>null</code> if an authenticator code
-		 *         is needed.
+		 * @return {@link LoginTokens}, or <code>null</code> if a further step is
+		 *         needed.
 		 */
 		public LoginTokens getTokens() {
 			return this.tokens;
@@ -230,17 +274,26 @@ public class CognitoLogin {
 		}
 
 		/**
+		 * Obtains Cognito's session for answering the further step.
+		 *
+		 * @return Cognito's session, or <code>null</code> if signed in.
+		 */
+		public String getChallengeSession() {
+			return this.challengeSession;
+		}
+
+		/**
 		 * Obtains Cognito's session for answering with the authenticator code.
 		 *
 		 * @return Cognito's session, or <code>null</code> if signed in.
 		 */
 		public String getMfaSession() {
-			return this.mfaSession;
+			return this.challengeSession;
 		}
 
 		@Override
 		public String toString() {
-			return "LoginStep[" + (this.isMfaRequired() ? "mfa" : "signed in") + ", ****]";
+			return "LoginStep[" + (this.challenge == null ? "signed in" : this.challenge) + ", ****]";
 		}
 	}
 
@@ -287,20 +340,229 @@ public class CognitoLogin {
 			throw new LoginFailedException("Password must be reset", ex);
 		}
 
+		return toStep(username, response.authenticationResult(), response.challengeName(),
+				response.challengeParameters(), response.session(), response.challengeNameAsString());
+	}
+
+	/**
+	 * Creates the {@link LoginStep} from Cognito's answer.
+	 */
+	private static LoginStep toStep(String username, AuthenticationResultType result, ChallengeNameType challenge,
+			Map<String, String> parameters, String session, String challengeName) throws LoginFailedException {
+
 		// Signed in
-		if (response.authenticationResult() != null) {
-			return new LoginStep(toTokens(response.authenticationResult()), username, null);
+		if (result != null) {
+			return new LoginStep(toTokens(result), username, null, null);
 		}
 
-		// Authenticator code needed
-		if (response.challengeName() == ChallengeNameType.SOFTWARE_TOKEN_MFA) {
-			String cognitoUsername = response.challengeParameters().getOrDefault("USERNAME", username);
-			return new LoginStep(null, cognitoUsername, response.session());
+		// Further step needed
+		String cognitoUsername = (parameters == null) ? username
+				: parameters.getOrDefault("USER_ID_FOR_SRP", parameters.getOrDefault("USERNAME", username));
+		if (challenge == ChallengeNameType.SOFTWARE_TOKEN_MFA) {
+			return new LoginStep(null, cognitoUsername, Challenge.MFA, session);
 		}
+		if (challenge == ChallengeNameType.NEW_PASSWORD_REQUIRED) {
+			return new LoginStep(null, cognitoUsername, Challenge.NEW_PASSWORD, session);
+		}
+		throw new LoginFailedException("Sign in needs a further step not yet supported: " + challengeName, null);
+	}
 
-		// Further steps, such as a new password, are not yet supported
-		throw new LoginFailedException(
-				"Sign in needs a further step not yet supported: " + response.challengeNameAsString(), null);
+	/**
+	 * Sets the user's own password, on first signing in after an invitation.
+	 *
+	 * @param username         User name from the {@link LoginStep}.
+	 * @param challengeSession Cognito's session from the {@link LoginStep}.
+	 * @param newPassword      New password.
+	 * @return {@link LoginStep}, which may still ask for an authenticator code.
+	 * @throws LoginFailedException If the password is not acceptable, or the sign
+	 *                              in has expired.
+	 */
+	public LoginStep respondToNewPassword(String username, String challengeSession, String newPassword)
+			throws LoginFailedException {
+		String clientSecret = this.clientSecret();
+		RespondToAuthChallengeResponse response;
+		try {
+			response = this.service.client.respondToAuthChallenge((request) -> request
+					.clientId(this.service.clientId).challengeName(ChallengeNameType.NEW_PASSWORD_REQUIRED)
+					.session(challengeSession).challengeResponses(Map.of("USERNAME", username, "NEW_PASSWORD",
+							newPassword, "SECRET_HASH", secretHash(username, this.service.clientId, clientSecret))));
+		} catch (InvalidPasswordException ex) {
+			throw new PasswordException(ex);
+		} catch (NotAuthorizedException | ExpiredCodeException | CodeMismatchException ex) {
+			throw new LoginFailedException(SIGN_IN_EXPIRED, ex);
+		}
+		return toStep(username, response.authenticationResult(), response.challengeName(),
+				response.challengeParameters(), response.session(), response.challengeNameAsString());
+	}
+
+	/**
+	 * <p>
+	 * Signs a new user up. Cognito emails a code to confirm the email, given to
+	 * {@link #confirmSignUp(String, String)}.
+	 * <p>
+	 * The user pool must allow users to sign themselves up.
+	 *
+	 * @param username User name. Not an email address, as the email is an alias.
+	 * @param password Password.
+	 * @param email    Email.
+	 * @return Where the code was sent, masked, such as <code>j***@e***</code>.
+	 * @throws LoginFailedException If unable to sign up.
+	 */
+	public String signUp(String username, String password, String email) throws LoginFailedException {
+		String clientSecret = this.clientSecret();
+		try {
+			SignUpResponse response = this.service.client.signUp((request) -> request.clientId(this.service.clientId)
+					.username(username).password(password)
+					.userAttributes(AttributeType.builder().name("email").value(email).build())
+					.secretHash(secretHash(username, this.service.clientId, clientSecret)));
+			return destination(response.codeDeliveryDetails());
+		} catch (UsernameExistsException | AliasExistsException ex) {
+			throw new LoginFailedException("That user name is taken", ex);
+		} catch (InvalidPasswordException ex) {
+			throw new PasswordException(ex);
+		} catch (InvalidParameterException ex) {
+			throw new LoginFailedException("Check the user name and email", ex);
+		} catch (NotAuthorizedException ex) {
+			throw new LoginFailedException("Sign up is not available", ex);
+		}
+	}
+
+	/**
+	 * Confirms a sign up with the code emailed to the user.
+	 *
+	 * @param username User name.
+	 * @param code     Code from the email.
+	 * @throws LoginFailedException If the code is wrong or expired.
+	 */
+	public void confirmSignUp(String username, String code) throws LoginFailedException {
+		String clientSecret = this.clientSecret();
+		try {
+			this.service.client.confirmSignUp((request) -> request.clientId(this.service.clientId).username(username)
+					.confirmationCode(code).secretHash(secretHash(username, this.service.clientId, clientSecret)));
+		} catch (CodeMismatchException | ExpiredCodeException | InvalidParameterException | NotAuthorizedException
+				| UserNotFoundException | AliasExistsException ex) {
+			throw new LoginFailedException(INCORRECT_CODE_OR_USER, ex);
+		}
+	}
+
+	/**
+	 * Emails a new sign up code.
+	 *
+	 * @param username User name.
+	 */
+	public void resendSignUpCode(String username) {
+		String clientSecret = this.clientSecret();
+		try {
+			this.service.client.resendConfirmationCode((request) -> request.clientId(this.service.clientId)
+					.username(username).secretHash(secretHash(username, this.service.clientId, clientSecret)));
+		} catch (UserNotFoundException | InvalidParameterException | NotAuthorizedException ex) {
+			// Same answer whether or not the user exists
+		}
+	}
+
+	/**
+	 * Emails a code to reset the password. Answers the same whether or not the
+	 * user exists, so it does not reveal who has an account.
+	 *
+	 * @param username User name, or verified email.
+	 */
+	public void forgotPassword(String username) {
+		String clientSecret = this.clientSecret();
+		try {
+			this.service.client.forgotPassword((request) -> request.clientId(this.service.clientId).username(username)
+					.secretHash(secretHash(username, this.service.clientId, clientSecret)));
+		} catch (UserNotFoundException | InvalidParameterException | NotAuthorizedException ex) {
+			// Same answer whether or not the user exists
+		}
+	}
+
+	/**
+	 * Sets a new password with the code emailed by
+	 * {@link #forgotPassword(String)}.
+	 *
+	 * @param username    User name, or verified email, as given to
+	 *                    {@link #forgotPassword(String)}.
+	 * @param code        Code from the email.
+	 * @param newPassword New password.
+	 * @throws LoginFailedException If the code is wrong or expired, or the
+	 *                              password is not acceptable.
+	 */
+	public void confirmForgotPassword(String username, String code, String newPassword) throws LoginFailedException {
+		String clientSecret = this.clientSecret();
+		try {
+			this.service.client.confirmForgotPassword((request) -> request.clientId(this.service.clientId)
+					.username(username).confirmationCode(code).password(newPassword)
+					.secretHash(secretHash(username, this.service.clientId, clientSecret)));
+		} catch (InvalidPasswordException ex) {
+			throw new PasswordException(ex);
+		} catch (CodeMismatchException | ExpiredCodeException | InvalidParameterException | NotAuthorizedException
+				| UserNotFoundException ex) {
+			throw new LoginFailedException(INCORRECT_CODE_OR_USER, ex);
+		}
+	}
+
+	/**
+	 * Changes the signed in user's password.
+	 *
+	 * @param accessToken      Access token of the user.
+	 * @param previousPassword Current password.
+	 * @param newPassword      New password.
+	 * @throws LoginFailedException If the current password is wrong, or the new
+	 *                              one is not acceptable.
+	 */
+	public void changePassword(String accessToken, String previousPassword, String newPassword)
+			throws LoginFailedException {
+		try {
+			this.service.client.changePassword((request) -> request.accessToken(accessToken)
+					.previousPassword(previousPassword).proposedPassword(newPassword));
+		} catch (InvalidPasswordException | PasswordHistoryPolicyViolationException ex) {
+			throw new PasswordException(ex);
+		} catch (NotAuthorizedException | InvalidParameterException ex) {
+			throw new LoginFailedException("Incorrect password", ex);
+		}
+	}
+
+	/**
+	 * <p>
+	 * Invites a user. Cognito emails a temporary password, which the user
+	 * replaces on first signing in.
+	 * <p>
+	 * Only for the application's own trusted code, such as an administrator's
+	 * function, as it creates the user directly. The email is marked verified, as
+	 * receiving the temporary password proves it.
+	 *
+	 * @param username User name. Not an email address, as the email is an alias.
+	 * @param email    Email.
+	 * @throws LoginFailedException If the user name or email is taken or not
+	 *                              valid.
+	 */
+	public void invite(String username, String email) throws LoginFailedException {
+		try {
+			this.service.client.adminCreateUser((request) -> request.userPoolId(this.service.userPoolId)
+					.username(username).desiredDeliveryMediums(DeliveryMediumType.EMAIL)
+					.userAttributes(AttributeType.builder().name("email").value(email).build(),
+							AttributeType.builder().name("email_verified").value("true").build()));
+		} catch (UsernameExistsException | AliasExistsException ex) {
+			throw new LoginFailedException("That user name or email is taken", ex);
+		} catch (InvalidParameterException ex) {
+			throw new LoginFailedException("Check the user name and email", ex);
+		}
+	}
+
+	/**
+	 * Indicates whether users may sign themselves up.
+	 *
+	 * @return <code>true</code> if users may sign themselves up.
+	 */
+	public boolean isSignUpEnabled() {
+		return this.service.isSignUpEnabled;
+	}
+
+	/**
+	 * Obtains where a code was sent, masked by Cognito.
+	 */
+	private static String destination(CodeDeliveryDetailsType details) {
+		return (details == null) ? null : details.destination();
 	}
 
 	/**

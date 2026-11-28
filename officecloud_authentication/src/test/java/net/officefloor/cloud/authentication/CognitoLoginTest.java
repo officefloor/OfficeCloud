@@ -283,6 +283,14 @@ public class CognitoLoginTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void signUpOffByDefault() throws Exception {
+		String body = mapper.writeValueAsString(Map.of("username", "x", "password", PASSWORD, "email", "x@example.com"));
+		assertEquals(HttpStatus.NOT_FOUND,
+				server.send(post("/auth/signup").header("Content-Type", "application/json").entity(body)).getStatus());
+		assertEquals(HttpStatus.NOT_FOUND, server.send(post("/auth/signup/confirm")).getStatus());
+	}
+
+	@UsesAwsEmulatorTest
 	public void badRequest() {
 		assertEquals(HttpStatus.BAD_REQUEST, server.send(post("/auth/login").entity("not json")).getStatus());
 		assertEquals(HttpStatus.BAD_REQUEST,

@@ -94,21 +94,23 @@ public class CognitoSessions {
 	private static final String SIGN_IN_BINDING = "officecloud.signin";
 
 	/**
-	 * Name of the cookie holding a sign in waiting for the authenticator code.
-	 * <code>SameSite=Strict</code>, as the code is given on this site.
+	 * Name of the cookie holding a sign in waiting for a further step: the
+	 * authenticator code, or a new password after an invitation.
+	 * <code>SameSite=Strict</code>, as the step is answered on this site.
 	 */
-	public static final String MFA_COOKIE = "__Host-officecloud_mfa";
+	public static final String CHALLENGE_COOKIE = "__Host-officecloud_challenge";
 
 	/**
-	 * Time allowed to give the authenticator code, which is as long as Cognito
-	 * keeps the sign in open.
+	 * Time allowed to answer the further step, which is as long as Cognito keeps
+	 * the sign in open.
 	 */
-	public static final Duration MFA_DURATION = Duration.ofMinutes(CognitoUserPoolSettings.AUTH_SESSION_MINUTES);
+	public static final Duration CHALLENGE_DURATION = Duration
+			.ofMinutes(CognitoUserPoolSettings.AUTH_SESSION_MINUTES);
 
 	/**
 	 * Binds the encrypted waiting sign in to its purpose.
 	 */
-	private static final String MFA_BINDING = "officecloud.mfa";
+	private static final String CHALLENGE_BINDING = "officecloud.challenge";
 
 	/**
 	 * Names of the session values.
@@ -287,17 +289,20 @@ public class CognitoSessions {
 	}
 
 	/**
-	 * Result of starting to sign in with a user name and password.
+	 * Result of a step of signing in with a user name and password.
 	 */
 	public static class Started {
 
 		private final NewSession session;
 
-		private final String mfaCookie;
+		private final CognitoLogin.Challenge challenge;
 
-		private Started(NewSession session, String mfaCookie) {
+		private final String challengeCookie;
+
+		private Started(NewSession session, CognitoLogin.Challenge challenge, String challengeCookie) {
 			this.session = session;
-			this.mfaCookie = mfaCookie;
+			this.challenge = challenge;
+			this.challengeCookie = challengeCookie;
 		}
 
 		/**
@@ -306,31 +311,41 @@ public class CognitoSessions {
 		 * @return <code>true</code> if an authenticator code is needed.
 		 */
 		public boolean isMfaRequired() {
-			return this.session == null;
+			return this.challenge == CognitoLogin.Challenge.MFA;
+		}
+
+		/**
+		 * Obtains the further step needed.
+		 *
+		 * @return {@link CognitoLogin.Challenge}, or <code>null</code> if signed in.
+		 */
+		public CognitoLogin.Challenge getChallenge() {
+			return this.challenge;
 		}
 
 		/**
 		 * Obtains the session, when signed in.
 		 *
-		 * @return {@link NewSession}, or <code>null</code> if a code is needed.
+		 * @return {@link NewSession}, or <code>null</code> if a further step is
+		 *         needed.
 		 */
 		public NewSession getSession() {
 			return this.session;
 		}
 
 		/**
-		 * Obtains the value of the {@link CognitoSessions#MFA_COOKIE}, when a code
-		 * is needed.
+		 * Obtains the value of the {@link CognitoSessions#CHALLENGE_COOKIE}, when a
+		 * further step is needed.
 		 *
 		 * @return Value of the cookie, or <code>null</code> if signed in.
 		 */
-		public String getMfaCookie() {
-			return this.mfaCookie;
+		public String getChallengeCookie() {
+			return this.challengeCookie;
 		}
 
 		@Override
 		public String toString() {
-			return "Started[" + (this.isMfaRequired() ? "mfa" : "signed in") + ", ****]";
+			return "Started[" + (this.challenge == null ? "signed in" : this.challenge) + ", ****]";
 		}
 	}
 
@@ -514,47 +529,94 @@ public class CognitoSessions {
 	}
 
 	/**
-	 * Starts signing in with a user name and password. Users with an
-	 * authenticator app must then give its code to
-	 * {@link #completeMfa(String, String)}.
+	 * Starts signing in with a user name and password. A further step may be
+	 * needed: {@link #completeMfa(String, String)} or
+	 * {@link #completeNewPassword(String, String)}.
 	 *
-	 * @param username User name.
+	 * @param username User name, or verified email.
 	 * @param password Password.
 	 * @return {@link Started}.
 	 * @throws LoginFailedException If fails to sign in.
 	 */
 	public Started begin(String username, String password) throws LoginFailedException {
-		CognitoLogin.LoginStep step = this.login.signIn(username, password);
-		if (!step.isMfaRequired()) {
-			return new Started(this.startSession(step.getTokens()), null);
-		}
+		return this.toStarted(this.login.signIn(username, password));
+	}
 
-		// Hold Cognito's session in the browser until the code is given
+	/**
+	 * Starts a session, or holds the waiting sign in in the browser.
+	 */
+	private Started toStarted(CognitoLogin.LoginStep step) throws LoginFailedException {
+		if (step.getChallenge() == null) {
+			return new Started(this.startSession(step.getTokens()), null, null);
+		}
 		Map<String, Object> pending = new LinkedHashMap<>();
+		pending.put("challenge", step.getChallenge().name());
 		pending.put("username", step.getUsername());
-		pending.put("session", step.getMfaSession());
-		return new Started(null, this.seal(MFA_BINDING, pending, MFA_DURATION));
+		pending.put("session", step.getChallengeSession());
+		return new Started(null, step.getChallenge(), this.seal(CHALLENGE_BINDING, pending, CHALLENGE_DURATION));
+	}
+
+	/**
+	 * Opens the waiting sign in for a further step.
+	 */
+	private JsonNode openChallenge(String challengeCookie, CognitoLogin.Challenge challenge)
+			throws LoginFailedException {
+		Optional<JsonNode> pending = this.unseal(CHALLENGE_BINDING, challengeCookie);
+		if (pending.isEmpty() || !challenge.name().equals(pending.get().path("challenge").asString(""))) {
+			throw new LoginFailedException(CognitoLogin.SIGN_IN_EXPIRED, null);
+		}
+		return pending.get();
 	}
 
 	/**
 	 * Finishes signing in with the code from the user's authenticator app.
 	 *
-	 * @param mfaCookie Value of the {@link #MFA_COOKIE}.
-	 * @param code      Code from the authenticator app.
+	 * @param challengeCookie Value of the {@link #CHALLENGE_COOKIE}.
+	 * @param code            Code from the authenticator app.
 	 * @return {@link NewSession}.
 	 * @throws MfaCodeException     If the code is wrong. The user may try again.
 	 * @throws LoginFailedException If the sign in has expired.
 	 */
-	public NewSession completeMfa(String mfaCookie, String code) throws LoginFailedException {
-		Optional<JsonNode> pending = this.unseal(MFA_BINDING, mfaCookie);
-		if (pending.isEmpty()) {
-			throw new LoginFailedException(CognitoLogin.SIGN_IN_EXPIRED, null);
-		}
+	public NewSession completeMfa(String challengeCookie, String code) throws LoginFailedException {
+		JsonNode pending = this.openChallenge(challengeCookie, CognitoLogin.Challenge.MFA);
 		if ((code == null) || (!code.matches("[0-9]{6}"))) {
 			throw new MfaCodeException(null);
 		}
-		return this.startSession(this.login.respondToMfa(pending.get().path("username").asString(""),
-				pending.get().path("session").asString(""), code));
+		return this.startSession(this.login.respondToMfa(pending.path("username").asString(""),
+				pending.path("session").asString(""), code));
+	}
+
+	/**
+	 * Sets the user's own password, on first signing in after an invitation.
+	 *
+	 * @param challengeCookie Value of the {@link #CHALLENGE_COOKIE}.
+	 * @param newPassword     New password.
+	 * @return {@link Started}, which may still ask for an authenticator code.
+	 * @throws PasswordException    If the password is not acceptable. The user
+	 *                              may try again.
+	 * @throws LoginFailedException If the sign in has expired.
+	 */
+	public Started completeNewPassword(String challengeCookie, String newPassword) throws LoginFailedException {
+		JsonNode pending = this.openChallenge(challengeCookie, CognitoLogin.Challenge.NEW_PASSWORD);
+		if ((newPassword == null) || newPassword.isBlank()) {
+			throw new PasswordException(null);
+		}
+		return this.toStarted(this.login.respondToNewPassword(pending.path("username").asString(""),
+				pending.path("session").asString(""), newPassword));
+	}
+
+	/**
+	 * Changes the signed in user's password.
+	 *
+	 * @param sessionToken     Session token.
+	 * @param previousPassword Current password.
+	 * @param newPassword      New password.
+	 * @throws LoginFailedException If not signed in, the current password is
+	 *                              wrong, or the new one is not acceptable.
+	 */
+	public void changePassword(String sessionToken, String previousPassword, String newPassword)
+			throws LoginFailedException {
+		this.login.changePassword(this.accessToken(sessionToken), previousPassword, newPassword);
 	}
 
 	/**
@@ -631,11 +693,13 @@ public class CognitoSessions {
 		// Check the password and code by signing in again
 		CognitoLogin.LoginStep step = this.login.signIn(username, password);
 		LoginTokens tokens;
-		if (step.isMfaRequired()) {
+		if (step.getChallenge() == CognitoLogin.Challenge.NEW_PASSWORD) {
+			throw new LoginFailedException("Incorrect password", null);
+		} else if (step.isMfaRequired()) {
 			if ((code == null) || (!code.matches("[0-9]{6}"))) {
 				throw new MfaCodeException(null);
 			}
-			tokens = this.login.respondToMfa(step.getUsername(), step.getMfaSession(), code);
+			tokens = this.login.respondToMfa(step.getUsername(), step.getChallengeSession(), code);
 		} else {
 			tokens = step.getTokens(); // already off
 		}
