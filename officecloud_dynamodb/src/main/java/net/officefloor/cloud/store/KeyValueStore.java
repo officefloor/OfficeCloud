@@ -15,6 +15,9 @@ import java.util.Optional;
  * <p>
  * An entry that has expired is treated as absent, even if the cloud service has
  * not yet removed it.
+ * <p>
+ * Any call may throw {@link StoreBusyException} when the store's capacity is
+ * used up for the moment. Trying again shortly is likely to work.
  *
  * @author Daniel Sagenschneider
  */

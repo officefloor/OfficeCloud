@@ -115,14 +115,20 @@ public class CognitoSessions {
 	/**
 	 * Names of the session values.
 	 */
-	static final String ACCESS_TOKEN = "accessToken", ID_TOKEN = "idToken", REFRESH_TOKEN = "refreshToken",
+	static final String ACCESS_TOKEN = "accessToken", REFRESH_TOKEN = "refreshToken",
 			SESSION_EXPIRES_AT = "sessionExpiresAt", LAST_USED_AT = "lastUsedAt";
 
 	/**
 	 * Values encrypted when stored. All are encrypted, as encryption also detects
 	 * any change, so nothing that decides access can be changed in the store.
 	 */
-	static final String[] ENCRYPTED = { ACCESS_TOKEN, ID_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT, LAST_USED_AT };
+	static final String[] ENCRYPTED = { ACCESS_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT, LAST_USED_AT };
+
+	/*
+	 * The ID token is not kept. Every check uses the access token, and leaving the
+	 * ID token out keeps a session within 4 KB, so a strongly consistent read of
+	 * it costs one DynamoDB read unit rather than two.
+	 */
 
 	/**
 	 * Generates session ids.
@@ -992,7 +998,6 @@ public class CognitoSessions {
 		Instant sessionExpiresAt = now.plus(SESSION_DURATION);
 		Map<String, String> values = new HashMap<>();
 		values.put(ACCESS_TOKEN, tokens.getAccessToken());
-		values.put(ID_TOKEN, tokens.getIdToken());
 		values.put(REFRESH_TOKEN, tokens.getRefreshToken());
 		values.put(SESSION_EXPIRES_AT, String.valueOf(sessionExpiresAt.getEpochSecond()));
 		values.put(LAST_USED_AT, String.valueOf(now.getEpochSecond()));
@@ -1107,8 +1112,8 @@ public class CognitoSessions {
 			return Optional.empty();
 		}
 		Map<String, String> refreshed = new HashMap<>(values);
+		refreshed.remove("idToken"); // kept by earlier versions
 		refreshed.put(ACCESS_TOKEN, tokens.getAccessToken());
-		refreshed.put(ID_TOKEN, tokens.getIdToken());
 		if (tokens.getRefreshToken() != null) {
 			refreshed.put(REFRESH_TOKEN, tokens.getRefreshToken()); // rotated
 		}

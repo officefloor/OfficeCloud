@@ -87,9 +87,36 @@ public class DynamoDbExtension implements BeforeAllCallback, BeforeEachCallback,
 	 * @return <code>this</code>.
 	 */
 	public DynamoDbExtension keyValueTable(String tableName) {
-		return this.setup((client) -> DynamoDbKeyValueStore.createTable(client, tableName,
-				DynamoDbKeyValueStore.DEFAULT_CAPACITY_UNITS, DynamoDbKeyValueStore.DEFAULT_CAPACITY_UNITS));
+		return this.keyValueTable(tableName, DynamoDbKeyValueStore.DEFAULT_CAPACITY_UNITS,
+				DynamoDbKeyValueStore.DEFAULT_CAPACITY_UNITS);
 	}
+
+	/**
+	 * <p>
+	 * Adds a table for a {@link KeyValueStoreManagedObjectSource}, with its own
+	 * capacity.
+	 * <p>
+	 * AWS Emulator enforces capacity as DynamoDB does, and a new table has no
+	 * unused capacity saved up for bursts. Tests that make many requests quickly
+	 * can use {@link #TEST_CAPACITY_UNITS}, so they test their own behaviour rather
+	 * than the table's capacity.
+	 *
+	 * @param tableName     Name of the table.
+	 * @param readCapacity  Read capacity units.
+	 * @param writeCapacity Write capacity units.
+	 * @return <code>this</code>.
+	 */
+	public DynamoDbExtension keyValueTable(String tableName, long readCapacity, long writeCapacity) {
+		return this.setup(
+				(client) -> DynamoDbKeyValueStore.createTable(client, tableName, readCapacity, writeCapacity));
+	}
+
+	/**
+	 * Capacity for tests that make many requests quickly: the whole DynamoDB
+	 * Always Free allowance. Not for deployment, where it is shared by every
+	 * table.
+	 */
+	public static final long TEST_CAPACITY_UNITS = 25;
 
 	/**
 	 * Adds set up, such as creating a table for direct use of the

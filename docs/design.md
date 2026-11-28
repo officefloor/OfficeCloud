@@ -251,6 +251,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 * **Optional MFA with an authenticator app.** Free on Essentials. Turning it off needs the password and a code. See open question 30 in [decisions](decisions.md).
 * **Password guessing is limited outside the application.** Suggested default: WAF rules on the CloudFront Free plan limit sign in, email sending and code checking requests from each IP address, and Cognito locks out a user after repeated failures. See open question 27 in [decisions](decisions.md).
 * **Generated applications change data only through POST, PUT, PATCH or DELETE,** and follow the other [rules for generated applications](module-contract.md#13-rules-for-generated-applications).
+* **Busy, not broken.** When the sessions table's capacity is used up, sign in answers `503` with `Retry-After`, not an error page. The free default handles about 5 signed in requests a second, with bursts. See open question 24 in [decisions](decisions.md).
 * **Nothing sensitive in logs or error pages.** OfficeFloor logs only unhandled errors. OfficeCloud's errors and `toString` output never hold a secret, token, code or cookie. Suggested: stack traces are not sent to browsers outside local runs, and logs are kept for 30 days. See open question 31 in [decisions](decisions.md).
 * **Dependency scanning, a software bill of materials and signed releases** for every release.
 * **No telemetry.** The emulator's telemetry is turned off in local and test use.

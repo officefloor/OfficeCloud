@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 
 import net.officefloor.cloud.secrets.Secrets;
+import net.officefloor.cloud.authentication.BusyAnswerKeyValueStore;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.CoordinatingManagedObject;
@@ -82,7 +83,7 @@ public class AltchaCaptchaManagedObjectSource
 		@Override
 		public void loadObjects(ObjectRegistry<Dependencies> registry) throws Throwable {
 			Secrets secrets = (Secrets) registry.getObject(Dependencies.SECRETS);
-			KeyValueStore store = (KeyValueStore) registry.getObject(Dependencies.STORE);
+			KeyValueStore store = new BusyAnswerKeyValueStore((KeyValueStore) registry.getObject(Dependencies.STORE));
 			AltchaCaptchaManagedObjectSource source = AltchaCaptchaManagedObjectSource.this;
 			this.captcha = new AltchaCaptcha(secrets, source.keySecretName, store, source.maxNumber,
 					AltchaCaptcha.DEFAULT_EXPIRY, Clock.systemUTC());

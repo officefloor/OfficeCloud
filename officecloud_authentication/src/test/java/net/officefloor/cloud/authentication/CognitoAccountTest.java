@@ -77,7 +77,8 @@ public class CognitoAccountTest {
 	@RegisterExtension
 	@Order(4)
 	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator)
-			.keyValueTable(CognitoHttpSecurity.DEFAULT_SESSIONS_TABLE);
+			.keyValueTable(CognitoHttpSecurity.DEFAULT_SESSIONS_TABLE,
+					DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS);
 
 	private static MockHttpServer server;
 

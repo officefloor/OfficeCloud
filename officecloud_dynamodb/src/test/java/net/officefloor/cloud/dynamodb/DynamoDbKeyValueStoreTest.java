@@ -27,6 +27,11 @@ import software.amazon.awssdk.services.dynamodb.model.BillingMode;
 import software.amazon.awssdk.services.dynamodb.model.TableDescription;
 import software.amazon.awssdk.services.dynamodb.model.TimeToLiveDescription;
 import software.amazon.awssdk.services.dynamodb.model.TimeToLiveStatus;
+import net.officefloor.cloud.store.StoreBusyException;
+import software.amazon.awssdk.core.client.config.SdkAdvancedClientOption;
+import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.ProvisionedThroughputExceededException;
 
 /**
  * Tests the {@link DynamoDbKeyValueStore} against AWS Emulator.
@@ -37,13 +42,16 @@ public class DynamoDbKeyValueStoreTest {
 
 	private static final String TABLE = "test-store";
 
+	private static final String BUSY_TABLE = "test_busy_store";
+
 	@RegisterExtension
 	@Order(1)
 	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
 
 	@RegisterExtension
 	@Order(2)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(TABLE);
+	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(TABLE)
+			.keyValueTable(BUSY_TABLE, 1, 1);
 
 	/**
 	 * {@link Clock} the test moves forward.
@@ -222,6 +230,29 @@ public class DynamoDbKeyValueStoreTest {
 		HashMap<String, String> nullValue = new HashMap<>();
 		nullValue.put("a", null);
 		assertThrows(IllegalArgumentException.class, () -> this.store.put(this.key, nullValue, null));
+	}
+
+	@UsesAwsEmulatorTest
+	public void busyWhenCapacityUsedUp() {
+		// Client without the AWS SDK's own retries, so the throttling shows at once
+		DynamoDbClient noRetry = emulator.configure(DynamoDbClient.builder())
+				.overrideConfiguration((override) -> override
+						.putAdvancedOption(SdkAdvancedClientOption.DISABLE_HOST_PREFIX_INJECTION, true)
+						.retryStrategy(AwsRetryStrategy.doNotRetry()))
+				.build();
+		try {
+			DynamoDbKeyValueStore busy = new DynamoDbKeyValueStore(noRetry, BUSY_TABLE, Clock.systemUTC());
+			Map<String, String> large = Map.of("value", "x".repeat(20_000));
+			StoreBusyException ex = assertThrows(StoreBusyException.class, () -> {
+				for (int i = 0; i < 100; i++) {
+					busy.put("key-" + i, large, null);
+				}
+			}, "One write unit a second must run out");
+			assertTrue(ex.getCause() instanceof ProvisionedThroughputExceededException, String.valueOf(ex.getCause()));
+			assertFalse(ex.getMessage().contains("xxxx"), "Never shows the values");
+		} finally {
+			noRetry.close();
+		}
 	}
 
 	@UsesAwsEmulatorTest

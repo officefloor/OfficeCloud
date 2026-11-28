@@ -8,13 +8,17 @@ import java.util.Map;
 import java.util.Optional;
 
 import net.officefloor.cloud.store.KeyValueStore;
+import net.officefloor.cloud.store.StoreBusyException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.BillingMode;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
+import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
 import software.amazon.awssdk.services.dynamodb.model.KeyType;
+import software.amazon.awssdk.services.dynamodb.model.ProvisionedThroughputExceededException;
+import software.amazon.awssdk.services.dynamodb.model.RequestLimitExceededException;
 import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 import software.amazon.awssdk.services.dynamodb.model.TimeToLiveStatus;
@@ -185,8 +189,38 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 	 * ===================== KeyValueStore ========================
 	 */
 
+	/**
+	 * Runs a call to DynamoDB, reporting throttling as a
+	 * {@link StoreBusyException}. The AWS SDK has already retried by then.
+	 *
+	 * @param call Call to DynamoDB.
+	 * @return Result of the call.
+	 * @throws StoreBusyException If DynamoDB is throttling.
+	 */
+	private static <T> T busy(java.util.function.Supplier<T> call) throws StoreBusyException {
+		try {
+			return call.get();
+		} catch (DynamoDbException ex) {
+			if (ex.isThrottlingException() || (ex instanceof ProvisionedThroughputExceededException)
+					|| (ex instanceof RequestLimitExceededException)) {
+				throw new StoreBusyException(ex);
+			}
+			throw ex;
+		}
+	}
+
 	@Override
 	public Optional<Map<String, String>> get(String key) {
+		return busy(() -> this.read(key));
+	}
+
+	/**
+	 * Reads the entry.
+	 *
+	 * @param key Key.
+	 * @return Values, or empty if none or expired.
+	 */
+	private Optional<Map<String, String>> read(String key) {
 
 		// Strongly consistent, so a value just stored is seen
 		Map<String, AttributeValue> item = this.client
@@ -214,38 +248,44 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 
 	@Override
 	public boolean putIfAbsent(String key, Map<String, String> values, Instant expiresAt) {
-		try {
-			this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt))
-					.conditionExpression("attribute_not_exists(#pk) OR #expiresAt <= :now")
-					.expressionAttributeNames(Map.of("#pk", KEY_ATTRIBUTE, "#expiresAt", EXPIRES_AT_ATTRIBUTE))
-					.expressionAttributeValues(Map.of(":now", AttributeValue.fromN(String.valueOf(this.now())))));
-			return true;
-		} catch (ConditionalCheckFailedException ex) {
-			return false;
-		}
+		return busy(() -> this.write(key, values, expiresAt, "attribute_not_exists(#pk) OR #expiresAt <= :now"));
 	}
 
 	@Override
 	public void put(String key, Map<String, String> values, Instant expiresAt) {
-		this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt)));
+		busy(() -> this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt))));
 	}
 
 	@Override
 	public boolean replace(String key, Map<String, String> values, Instant expiresAt) {
+		return busy(() -> this.write(key, values, expiresAt,
+				"attribute_exists(#pk) AND (attribute_not_exists(#expiresAt) OR #expiresAt > :now)"));
+	}
+
+	@Override
+	public void delete(String key) {
+		busy(() -> this.client.deleteItem((request) -> request.tableName(this.tableName).key(itemKey(key))));
+	}
+
+	/**
+	 * Writes the entry if the condition holds.
+	 *
+	 * @param key       Key.
+	 * @param values    Values.
+	 * @param expiresAt Expiry.
+	 * @param condition Condition.
+	 * @return <code>true</code> if written.
+	 */
+	private boolean write(String key, Map<String, String> values, Instant expiresAt, String condition) {
 		try {
 			this.client.putItem((request) -> request.tableName(this.tableName).item(item(key, values, expiresAt))
-					.conditionExpression("attribute_exists(#pk) AND (attribute_not_exists(#expiresAt) OR #expiresAt > :now)")
+					.conditionExpression(condition)
 					.expressionAttributeNames(Map.of("#pk", KEY_ATTRIBUTE, "#expiresAt", EXPIRES_AT_ATTRIBUTE))
 					.expressionAttributeValues(Map.of(":now", AttributeValue.fromN(String.valueOf(this.now())))));
 			return true;
 		} catch (ConditionalCheckFailedException ex) {
 			return false;
 		}
-	}
-
-	@Override
-	public void delete(String key) {
-		this.client.deleteItem((request) -> request.tableName(this.tableName).key(itemKey(key)));
 	}
 
 	/*

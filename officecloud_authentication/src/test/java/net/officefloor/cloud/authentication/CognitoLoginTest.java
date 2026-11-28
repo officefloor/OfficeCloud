@@ -92,7 +92,8 @@ public class CognitoLoginTest {
 
 	@RegisterExtension
 	@Order(4)
-	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(SESSIONS_TABLE);
+	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(SESSIONS_TABLE,
+			DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS);
 
 	private static MockHttpServer server;
 
@@ -239,7 +240,15 @@ public class CognitoLoginTest {
 		// Readable with the key
 		Map<String, String> session = session(sessionId);
 		assertEquals(3, session.get(CognitoSessions.ACCESS_TOKEN).split("\\.").length, "Should hold access token");
-		assertEquals(3, session.get(CognitoSessions.ID_TOKEN).split("\\.").length, "Should hold ID token");
+		assertNull(session.get("idToken"), "ID token is not kept");
+
+		// Within 4 KB, so one read unit for a strongly consistent read
+		int size = 0;
+		for (Map.Entry<String, String> entry : store().get(CognitoSessions.getStoreKey(sessionId)).orElseThrow()
+				.entrySet()) {
+			size += entry.getKey().length() + entry.getValue().length();
+		}
+		assertTrue(size < 4000, "Session should fit one read unit, but is " + size + " bytes");
 	}
 
 	@UsesAwsEmulatorTest

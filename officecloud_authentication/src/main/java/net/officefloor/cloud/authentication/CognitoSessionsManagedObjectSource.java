@@ -104,7 +104,7 @@ public class CognitoSessionsManagedObjectSource
 
 		@Override
 		public void loadObjects(ObjectRegistry<Dependencies> registry) throws Throwable {
-			KeyValueStore store = (KeyValueStore) registry.getObject(Dependencies.STORE);
+			KeyValueStore store = new BusyAnswerKeyValueStore((KeyValueStore) registry.getObject(Dependencies.STORE));
 			CognitoLogin login = (CognitoLogin) registry.getObject(Dependencies.LOGIN);
 			Secrets secrets = (Secrets) registry.getObject(Dependencies.SECRETS);
 			SessionCipher cipher = SessionCipher.fromSecrets(secrets, this.keySecret);
