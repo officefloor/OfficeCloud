@@ -1,0 +1,127 @@
+package net.officefloor.cloud.authentication;
+
+import java.time.Duration;
+
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AccountRecoverySettingType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateUserPoolClientRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CreateUserPoolRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.PreventUserExistenceErrorTypes;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.RecoveryOptionNameType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.TimeUnitsType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolMfaType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTierType;
+
+/**
+ * <p>
+ * Settings for the Cognito user pool and its app client, kept in one place so
+ * the emulator set up and the deployment use the same ones.
+ * <p>
+ * The pool is always on the Essentials tier. Sign in errors never reveal
+ * whether a user exists. Passwords follow NIST SP 800-63B: a minimum length,
+ * with no rules on the kinds of characters.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class CognitoUserPoolSettings {
+
+	/**
+	 * Minimum password length.
+	 */
+	public static final int MINIMUM_PASSWORD_LENGTH = 12;
+
+	/**
+	 * Number of earlier passwords a user may not reuse. Available on Essentials.
+	 */
+	public static final int PASSWORD_HISTORY_SIZE = 5;
+
+	/**
+	 * Days a temporary password from an administrator lasts.
+	 */
+	public static final int TEMPORARY_PASSWORD_DAYS = 7;
+
+	/**
+	 * Life of an access token and id token.
+	 */
+	public static final Duration ACCESS_TOKEN_VALIDITY = Duration.ofHours(1);
+
+	/**
+	 * Life of a refresh token. Matches {@link CognitoSessions#SESSION_DURATION}.
+	 */
+	public static final Duration REFRESH_TOKEN_VALIDITY = CognitoSessions.SESSION_DURATION;
+
+	/**
+	 * Minutes a sign in that needs a further step, such as MFA, may take.
+	 */
+	public static final int AUTH_SESSION_MINUTES = 3;
+
+	/**
+	 * Applies the user pool settings.
+	 *
+	 * @param request {@link CreateUserPoolRequest.Builder}.
+	 * @return The same {@link CreateUserPoolRequest.Builder}.
+	 */
+	public static CreateUserPoolRequest.Builder userPool(CreateUserPoolRequest.Builder request) {
+		return request.userPoolTier(UserPoolTierType.ESSENTIALS)
+
+				// Length matters, not the kinds of characters
+				.policies((policies) -> policies.passwordPolicy((password) -> password
+						.minimumLength(MINIMUM_PASSWORD_LENGTH).requireLowercase(false).requireUppercase(false)
+						.requireNumbers(false).requireSymbols(false)
+						.temporaryPasswordValidityDays(TEMPORARY_PASSWORD_DAYS)
+						.passwordHistorySize(PASSWORD_HISTORY_SIZE)))
+
+				// Users are added by the application, not by signing themselves up
+				.adminCreateUserConfig((admin) -> admin.allowAdminCreateUserOnly(true))
+
+				// User names match whatever their case
+				.usernameConfiguration((username) -> username.caseSensitive(false))
+
+				// Recover an account by verified email only, never by text message
+				.accountRecoverySetting(AccountRecoverySettingType.builder()
+						.recoveryMechanisms((mechanism) -> mechanism.name(RecoveryOptionNameType.VERIFIED_EMAIL)
+								.priority(1))
+						.build())
+
+				// MFA is not yet supported by the sign in endpoints
+				.mfaConfiguration(UserPoolMfaType.OFF);
+	}
+
+	/**
+	 * Applies the app client settings.
+	 *
+	 * @param request {@link CreateUserPoolClientRequest.Builder}.
+	 * @return The same {@link CreateUserPoolClientRequest.Builder}.
+	 */
+	public static CreateUserPoolClientRequest.Builder appClient(CreateUserPoolClientRequest.Builder request) {
+		return request
+
+				// Confidential client, with the secret held on the server
+				.generateSecret(true)
+
+				// Only the sign in flows the server uses
+				.explicitAuthFlows(ExplicitAuthFlowsType.ALLOW_USER_PASSWORD_AUTH,
+						ExplicitAuthFlowsType.ALLOW_REFRESH_TOKEN_AUTH)
+
+				// Same error for an unknown user as for a wrong password
+				.preventUserExistenceErrors(PreventUserExistenceErrorTypes.ENABLED)
+
+				// Sign out revokes the refresh tokens
+				.enableTokenRevocation(true)
+
+				// Token lives
+				.accessTokenValidity((int) ACCESS_TOKEN_VALIDITY.toMinutes())
+				.idTokenValidity((int) ACCESS_TOKEN_VALIDITY.toMinutes())
+				.refreshTokenValidity((int) REFRESH_TOKEN_VALIDITY.toDays())
+				.tokenValidityUnits((units) -> units.accessToken(TimeUnitsType.MINUTES)
+						.idToken(TimeUnitsType.MINUTES).refreshToken(TimeUnitsType.DAYS))
+				.authSessionValidity(AUTH_SESSION_MINUTES);
+	}
+
+	/**
+	 * All access is static.
+	 */
+	private CognitoUserPoolSettings() {
+	}
+
+}

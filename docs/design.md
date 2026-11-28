@@ -58,7 +58,7 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | Configuration | Configuration | Systems Manager Parameter Store, standard parameters | AWS SDK for Java 2.x | AWS Emulator, or a local file |
 | Secrets | Secrets | Parameter Store secure strings, AWS managed key | AWS SDK for Java 2.x | AWS Emulator, or generated values |
 | Database | Standard JDBC `DataSource`, used through JPA | Aurora DSQL | JDBC, PostgreSQL driver, HikariCP, Hibernate, IAM token from the AWS SDK | PostgreSQL 16 in Docker, reached the same way, until AWS Emulator's DSQL runs JPA |
-| Sign in | Current user | Cognito, Essentials tier | AWS SDK sign in, and OfficeFloor's JWT security (jjwt) checking access tokens against the pool's keys | AWS Emulator |
+| Sign in | Current user | Cognito, Essentials tier | AWS SDK sign in, with tokens held in sessions on the server | AWS Emulator |
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
 | Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
 | Hosting | None. The application is unchanged | Lambda, with a function URL | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
@@ -164,7 +164,7 @@ public class S3FileStoreDeployment implements DeploymentContribution {
 * **Code upload.** The application's jar must be in S3 before the stack can use it. A small bootstrap stack creates a deployment bucket once per account. The jar is uploaded there, then the application stack refers to it.
 * **Environments.** UAT and production are separate stacks, in separate accounts, from the same template with different parameters.
 * **Local runs.** AWS Emulator's CloudFormation support is reported to be weak. Locally, OfficeCloud creates the same resources through direct API calls, from the same contributions. The template is only deployed to real AWS. The emulator spike should check whether this is still needed.
-* **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default.
+* **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default. All user pool and app client settings come from `CognitoUserPoolSettings`, shared by the emulator set up and the template. See open question 28 in [decisions](decisions.md).
 
 **How it is run.**
 A Maven plugin, `officecloud-maven-plugin`, with two goals:
@@ -227,6 +227,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 * **Least access.** Each capability declares the AWS permissions it needs, as an IAM policy fragment. It asks for nothing more.
 * **Credentials come from the standard AWS chain.** OfficeCloud never stores them.
 * **Sign in is never hand written.** Cognito does the sign in, called through the AWS SDK. Tokens stay on the server, so their signatures are not checked. See open question 21 in [decisions](decisions.md).
+* **Sign in never reveals whether a user exists.** Cognito's prevent user existence errors is on, and `CognitoLogin` gives one message for an unknown user and a wrong password. Passwords are at least 12 characters, and the last 5 may not be reused. See open question 28 in [decisions](decisions.md).
 * **Password guessing is limited outside the application.** Suggested default: a WAF rule on the CloudFront Free plan limits sign in requests from each IP address, and Cognito locks out a user after repeated failures. See open question 27 in [decisions](decisions.md).
 * **Dependency scanning, a software bill of materials and signed releases** for every release.
 * **No telemetry.** The emulator's telemetry is turned off in local and test use.
@@ -246,7 +247,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
-| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, and `CognitoExtension` for tests. Simpler than Spring Security |
+| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, `CognitoUserPoolSettings` for the user pool and app client, and `CognitoExtension` for tests. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |

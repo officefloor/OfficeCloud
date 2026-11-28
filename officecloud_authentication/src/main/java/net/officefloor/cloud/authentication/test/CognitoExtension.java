@@ -14,14 +14,13 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.authentication.CognitoConnect;
+import net.officefloor.cloud.authentication.CognitoUserPoolSettings;
 import net.officefloor.cloud.authentication.SessionCipher;
 import net.officefloor.cloud.authentication.CognitoLoginManagedObjectSource;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import net.officefloor.compile.properties.PropertyConfigurable;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
-import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolClientType;
-import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTierType;
 
 /**
  * <p>
@@ -40,7 +39,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolTie
  *
  * &#64;RegisterExtension
  * &#64;Order(3)
- * static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user("daniel", "Passw0rd!", "admin");
+ * static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user("daniel", "Local-Passw0rd!", "admin");
  * </pre>
  *
  * Requires <code>officecloud_awsemulator</code> as a test dependency.
@@ -184,15 +183,12 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 		// Create the user pool, always on the Essentials tier
 		this.client = this.emulator.client(CognitoIdentityProviderClient.builder());
 		this.userPoolId = this.client
-				.createUserPool((request) -> request.poolName("officecloud").userPoolTier(UserPoolTierType.ESSENTIALS))
+				.createUserPool((request) -> CognitoUserPoolSettings.userPool(request.poolName("officecloud")))
 				.userPool().id();
 
 		// Create the app client with a secret
-		UserPoolClientType appClient = this.client.createUserPoolClient((request) -> request
-				.userPoolId(this.userPoolId).clientName("officecloud").generateSecret(true)
-				.explicitAuthFlows(ExplicitAuthFlowsType.ALLOW_USER_PASSWORD_AUTH,
-						ExplicitAuthFlowsType.ALLOW_REFRESH_TOKEN_AUTH))
-				.userPoolClient();
+		UserPoolClientType appClient = this.client.createUserPoolClient((request) -> CognitoUserPoolSettings
+				.appClient(request.userPoolId(this.userPoolId).clientName("officecloud"))).userPoolClient();
 		this.clientId = appClient.clientId();
 		this.secrets.putSecret(this.clientSecretName, appClient.clientSecret());
 

@@ -62,6 +62,7 @@ The allowance does not expire. Machine to machine tokens are not covered.
 **Design rules.**
 
 * **Never use Plus.** Set the tier to Essentials explicitly in the template.
+* **Recover accounts by email only.** Text messages cost money through SNS. See open question 28 in [decisions](decisions.md).
 * **Prefer direct sign in and social sign in.** Federation is free for only 50 users.
 * **One allowance per organisation.** UAT and production share the 10,000. Report the combined count.
 * **Wrap behind a generic "current user" interface**, using OpenID Connect and a maintained OIDC library such as Nimbus. Application code never calls Cognito directly.
