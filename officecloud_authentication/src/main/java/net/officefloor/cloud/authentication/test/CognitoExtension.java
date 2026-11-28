@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.authentication.CognitoConnect;
+import net.officefloor.cloud.authentication.SessionCipher;
 import net.officefloor.cloud.authentication.CognitoLoginManagedObjectSource;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import net.officefloor.compile.properties.PropertyConfigurable;
@@ -194,6 +195,9 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 				.userPoolClient();
 		this.clientId = appClient.clientId();
 		this.secrets.putSecret(this.clientSecretName, appClient.clientSecret());
+
+		// Key to encrypt the session tokens
+		this.secrets.putSecret(SessionCipher.DEFAULT_KEY_SECRET, SessionCipher.generateKey());
 
 		// Create the users
 		for (User user : this.users) {

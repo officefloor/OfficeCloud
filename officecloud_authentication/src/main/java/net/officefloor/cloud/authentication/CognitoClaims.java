@@ -15,7 +15,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @author Daniel Sagenschneider
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class CognitoClaims {
+public class CognitoClaims implements java.io.Serializable {
+
+	private static final long serialVersionUID = 1L;
 
 	/**
 	 * Token use of an access token.

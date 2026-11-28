@@ -4,10 +4,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
-import net.officefloor.server.http.HttpHeader;
-import net.officefloor.server.http.HttpRequestCookie;
+import net.officefloor.server.http.HttpRequest;
 import net.officefloor.server.http.HttpResponse;
 import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
@@ -20,25 +20,15 @@ import tools.jackson.databind.ObjectMapper;
  * Standard sign in endpoints, so every front end uses the same calls. Added
  * under a base path by {@link CognitoHttpSecurity#addLoginEndpoints}.
  * <p>
- * The refresh token is kept in an <code>HttpOnly</code>, <code>Secure</code>,
- * <code>SameSite=Strict</code> cookie, limited to the base path, so the page's
- * scripts never see it. The access token is returned for the front end to hold
- * in memory and send as <code>Authorization: Bearer &lt;token&gt;</code>.
+ * Tokens never leave the server. Signing in starts a session held by
+ * {@link CognitoSessions}, and the browser holds only its id, in an
+ * <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Strict</code>
+ * cookie. The front end knows it is signed in when <code>GET me</code> returns
+ * <code>200</code>.
  *
  * @author Daniel Sagenschneider
  */
 public class CognitoLoginEndpoints {
-
-	/**
-	 * Name of the cookie holding the refresh token.
-	 */
-	public static final String REFRESH_COOKIE = "officecloud_refresh";
-
-	/**
-	 * How long the refresh cookie lasts, in seconds. Matches Cognito's default
-	 * refresh token validity of 30 days. Cognito still decides if it is valid.
-	 */
-	public static final long REFRESH_COOKIE_MAX_AGE = 30L * 24 * 60 * 60;
 
 	/**
 	 * Reads and writes JSON.
@@ -46,18 +36,26 @@ public class CognitoLoginEndpoints {
 	private static final ObjectMapper mapper = new ObjectMapper();
 
 	/**
-	 * <code>POST login</code>: signs in with <code>{"username", "password"}</code>.
+	 * <code>POST login</code>: signs in with <code>{"username", "password"}</code>
+	 * and starts a session.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
-	 * @param login      {@link CognitoLogin}.
+	 * @param sessions   {@link CognitoSessions}.
 	 * @throws IOException If fails to write the response.
 	 */
-	public void login(ServerHttpConnection connection, CognitoLogin login) throws IOException {
+	public void login(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		HttpRequest request = connection.getRequest();
+
+		// Refuse sign in from other sites
+		if (CognitoSessionHttpSecuritySource.isCrossSiteChange(request)) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Sign in from another site is not allowed");
+			return;
+		}
 
 		// Read the credentials
 		String username;
 		String password;
-		try (InputStream entity = connection.getRequest().getEntity()) {
+		try (InputStream entity = request.getEntity()) {
 			JsonNode body = mapper.readTree(entity);
 			username = (body == null) ? null : body.path("username").asString(null);
 			password = (body == null) ? null : body.path("password").asString(null);
@@ -71,61 +69,46 @@ public class CognitoLoginEndpoints {
 		}
 
 		// Sign in
-		LoginTokens tokens;
+		CognitoSessions.NewSession session;
 		try {
-			tokens = login.login(username, password);
+			session = sessions.start(username, password);
 		} catch (LoginFailedException ex) {
 			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
 			return;
 		}
 
-		// Keep the refresh token out of reach of scripts
-		setRefreshCookie(connection, tokens.getRefreshToken(), REFRESH_COOKIE_MAX_AGE);
-		sendTokens(connection, tokens);
+		// Replace any previous session, so a session id is never reused
+		String previousSessionId = CognitoSessionHttpSecuritySource.getSessionId(request);
+		if (previousSessionId != null) {
+			sessions.discard(previousSessionId);
+		}
+
+		// Only the session id goes to the browser
+		CognitoSessionHttpSecuritySource.setSessionCookie(connection.getResponse(), session.getSessionId(),
+				CognitoSessions.SESSION_DURATION.getSeconds());
+		sendUser(connection, session.getUser().getClaims(), session.getUser().getGroups());
 	}
 
 	/**
-	 * <code>POST refresh</code>: obtains new tokens with the refresh cookie.
+	 * <code>POST logout</code>: ends the session and signs the user out of every
+	 * session.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
-	 * @param login      {@link CognitoLogin}.
+	 * @param sessions   {@link CognitoSessions}.
 	 * @throws IOException If fails to write the response.
 	 */
-	public void refresh(ServerHttpConnection connection, CognitoLogin login) throws IOException {
-		HttpRequestCookie cookie = connection.getRequest().getCookies().getCookie(REFRESH_COOKIE);
-		if ((cookie == null) || isBlank(cookie.getValue())) {
-			sendError(connection, HttpStatus.UNAUTHORIZED, "Not signed in");
+	public void logout(ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		HttpRequest request = connection.getRequest();
+		if (CognitoSessionHttpSecuritySource.isCrossSiteChange(request)) {
+			sendError(connection, HttpStatus.FORBIDDEN, "Sign out from another site is not allowed");
 			return;
 		}
-		LoginTokens tokens;
-		try {
-			tokens = login.refresh(cookie.getValue());
-		} catch (LoginFailedException ex) {
-			setRefreshCookie(connection, "", 0);
-			sendError(connection, HttpStatus.UNAUTHORIZED, ex.getMessage());
-			return;
+		String sessionId = CognitoSessionHttpSecuritySource.getSessionId(request);
+		if (sessionId != null) {
+			sessions.end(sessionId);
 		}
-		sendTokens(connection, tokens);
-	}
-
-	/**
-	 * <code>POST logout</code>: signs the user out of every session.
-	 *
-	 * @param connection {@link ServerHttpConnection}.
-	 * @param login      {@link CognitoLogin}.
-	 */
-	@HttpAccess
-	public void logout(ServerHttpConnection connection, CognitoLogin login) {
-		HttpHeader authorization = connection.getRequest().getHeaders().getHeader("Authorization");
-		String value = (authorization == null) ? "" : authorization.getValue();
-		if (value.regionMatches(true, 0, "Bearer ", 0, "Bearer ".length())) {
-			try {
-				login.logout(value.substring("Bearer ".length()).trim());
-			} catch (LoginFailedException ex) {
-				// Already signed out, so carry on to clear the cookie
-			}
-		}
-		setRefreshCookie(connection, "", 0);
+		CognitoSessionHttpSecuritySource.setSessionCookie(connection.getResponse(), "", 0);
+		connection.getResponse().getHeaders().addHeader("Cache-Control", "no-store");
 		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
 
@@ -138,11 +121,7 @@ public class CognitoLoginEndpoints {
 	 */
 	@HttpAccess
 	public void me(CognitoClaims user, ServerHttpConnection connection) throws IOException {
-		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("subject", user.getSubject());
-		body.put("username", user.getUsername());
-		body.put("groups", user.getGroups());
-		sendJson(connection, HttpStatus.OK, body);
+		sendUser(connection, user, user.getGroups());
 	}
 
 	/*
@@ -153,31 +132,12 @@ public class CognitoLoginEndpoints {
 		return (value == null) || value.isBlank();
 	}
 
-	/**
-	 * Sets the refresh cookie, limited to the base path of the endpoints.
-	 */
-	private static void setRefreshCookie(ServerHttpConnection connection, String value, long maxAge) {
-		String path = basePath(connection.getRequest().getUri());
-		connection.getResponse().getCookies().setCookie(REFRESH_COOKIE, value, (cookie) -> cookie.setHttpOnly(true)
-				.setSecure(true).setPath(path).setMaxAge(maxAge).addExtension("SameSite=Strict"));
-	}
-
-	/**
-	 * Obtains the base path from the request path, such as <code>/auth</code>
-	 * from <code>/auth/login</code>.
-	 */
-	static String basePath(String uri) {
-		int query = uri.indexOf('?');
-		String path = (query >= 0) ? uri.substring(0, query) : uri;
-		int last = path.lastIndexOf('/');
-		return (last <= 0) ? "/" : path.substring(0, last);
-	}
-
-	private static void sendTokens(ServerHttpConnection connection, LoginTokens tokens) throws IOException {
+	private static void sendUser(ServerHttpConnection connection, CognitoClaims user, List<String> groups)
+			throws IOException {
 		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("accessToken", tokens.getAccessToken());
-		body.put("idToken", tokens.getIdToken());
-		body.put("expiresIn", tokens.getExpiresInSeconds());
+		body.put("subject", user.getSubject());
+		body.put("username", user.getUsername());
+		body.put("groups", groups);
 		sendJson(connection, HttpStatus.OK, body);
 	}
 

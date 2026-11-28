@@ -190,25 +190,25 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 
 **Sign in from a front end.**
 
-`CognitoHttpSecurity.addLoginEndpoints` adds these under a base path chosen by the application. As built today:
+`CognitoHttpSecurity.addLoginEndpoints` adds these under a base path chosen by the application:
 
 | Endpoint | Request | Response |
 | --- | --- | --- |
-| `POST <base>/login` | JSON `{"username", "password"}` | `200` JSON `{"accessToken", "idToken", "expiresIn"}`, with the refresh token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `400` or `401` JSON `{"error"}` |
-| `POST <base>/refresh` | The refresh cookie | `200` with new tokens, or `401` and the cookie cleared |
-| `POST <base>/logout` | Bearer token | `204`. Signs out of every session and clears the cookie |
-| `GET <base>/me` | Bearer token | `200` JSON `{"subject", "username", "groups"}`, or `401` |
+| `POST <base>/login` | JSON `{"username", "password"}` | `200` JSON `{"subject", "username", "groups"}`, with the session id in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `400` or `401` JSON `{"error"}`. `403` from another site |
+| `POST <base>/logout` | The session cookie | `204`. Ends the session, signs out of every Cognito session and clears the cookie |
+| `GET <base>/me` | The session cookie | `200` JSON `{"subject", "username", "groups"}`, or `401` |
 
-**Planned: sessions held on the server.**
-The app client secret stays on the server, and so will every token.
-On sign in the server stores the tokens in a session in the key value store from `officecloud_dynamodb` and sets one `HttpOnly` cookie holding only the session id.
-The browser never sees a token, so `login` returns only the user, `refresh` is no longer called by the front end, and requests carry the cookie instead of a bearer token.
+**Sessions held on the server.**
+The app client secret stays on the server, and so does every token.
+On sign in the server stores the tokens, encrypted, in a session in the key value store from `officecloud_dynamodb` and sets one `HttpOnly` cookie holding only the session id.
+The browser never sees a token, and requests carry the cookie, not a bearer token.
 The front end knows it is signed in when `GET <base>/me` returns `200`.
 In TanStack, a Query `me` query feeds a Router `beforeLoad` guard. No sign in library is needed.
 The server refreshes expired access tokens itself, with the client secret.
 Sign out deletes the session, so it takes effect at once.
+Requests from another site that would change data are refused.
 The front end and the API share one origin.
-See open questions 5, 16, 22 and 24 in [decisions](decisions.md).
+See open questions 5, 16, 21, 22, 24 and 26 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
 
@@ -225,7 +225,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 * **Secrets never appear in logs, error messages, `toString` output or code.** A secret is held in a dedicated type that does not print its value.
 * **Least access.** Each capability declares the AWS permissions it needs, as an IAM policy fragment. It asks for nothing more.
 * **Credentials come from the standard AWS chain.** OfficeCloud never stores them.
-* **Sign in is never hand written.** Token checks use a maintained OIDC library.
+* **Sign in is never hand written.** Cognito does the sign in, called through the AWS SDK. Tokens stay on the server, so their signatures are not checked. See open question 21 in [decisions](decisions.md).
 * **Dependency scanning, a software bill of materials and signed releases** for every release.
 * **No telemetry.** The emulator's telemetry is turned off in local and test use.
 
@@ -244,7 +244,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
-| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoHttpSecurity` to check Cognito access tokens with OfficeFloor's JWT security, `CognitoClaims` as the current user, standard sign in endpoints, and `CognitoExtension` for tests. Simpler than Spring Security |
+| `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, and `CognitoExtension` for tests. Simpler than Spring Security |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |

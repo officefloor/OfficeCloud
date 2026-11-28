@@ -1,8 +1,5 @@
 package net.officefloor.cloud.authentication;
 
-import java.net.http.HttpClient;
-import java.time.Duration;
-
 import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.CoordinatingManagedObject;
@@ -110,10 +107,8 @@ public class CognitoLoginManagedObjectSource
 
 		// Create the shared Cognito details
 		CognitoIdentityProviderClient client = this.connection.getClientFactory().get();
-		HttpClient http = HttpClient.newBuilder().sslContext(this.connection.getSslContext())
-				.connectTimeout(Duration.ofSeconds(10)).build();
 		this.service = new CognitoLogin.Service(client, this.userPoolId, this.clientId, this.clientSecretName,
-				this.issuer, http);
+				this.issuer);
 
 		// Close the client on stop
 		context.addService(new ManagedObjectService<None>() {

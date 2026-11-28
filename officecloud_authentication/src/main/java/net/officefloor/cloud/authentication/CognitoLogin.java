@@ -1,13 +1,6 @@
 package net.officefloor.cloud.authentication;
 
-import java.io.ByteArrayInputStream;
-import java.io.InputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -24,9 +17,6 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.NotAuthoriz
 import software.amazon.awssdk.services.cognitoidentityprovider.model.PasswordResetRequiredException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotConfirmedException;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoundException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * <p>
@@ -61,16 +51,13 @@ public class CognitoLogin {
 
 		final String issuer;
 
-		final HttpClient http;
-
 		Service(CognitoIdentityProviderClient client, String userPoolId, String clientId, String clientSecretName,
-				String issuer, HttpClient http) {
+				String issuer) {
 			this.client = client;
 			this.userPoolId = userPoolId;
 			this.clientId = clientId;
 			this.clientSecretName = clientSecretName;
 			this.issuer = issuer;
-			this.http = http;
 		}
 	}
 
@@ -221,8 +208,8 @@ public class CognitoLogin {
 	 * <p>
 	 * Signs the user out of every session. Refresh tokens stop working.
 	 * <p>
-	 * An access token already issued stays valid until it expires, as Cognito
-	 * access tokens are checked by signature.
+	 * An access token already issued stays valid with any service that checks
+	 * it by signature, until it expires.
 	 *
 	 * @param accessToken Access token of the user.
 	 * @throws LoginFailedException If the access token is not valid.
@@ -236,71 +223,12 @@ public class CognitoLogin {
 	}
 
 	/**
-	 * Retrieves the JSON Web Key Set (JWKS) that signs the tokens.
-	 *
-	 * @return JWKS content.
-	 * @throws Exception If fails to retrieve.
-	 */
-	public InputStream retrieveJwks() throws Exception {
-		URI jwks = URI.create(this.service.issuer + "/.well-known/jwks.json");
-		HttpResponse<InputStream> response = this.service.http.send(
-				HttpRequest.newBuilder(jwks).timeout(Duration.ofSeconds(10)).GET().build(),
-				HttpResponse.BodyHandlers.ofInputStream());
-		if (response.statusCode() != 200) {
-			response.body().close();
-			throw new IllegalStateException("Unable to retrieve Cognito keys from " + jwks + " (status "
-					+ response.statusCode() + ")");
-		}
-		try (InputStream body = response.body()) {
-			return new ByteArrayInputStream(toSignedRsaValues(body.readAllBytes()));
-		}
-	}
-
-	/**
-	 * <p>
-	 * Works around OfficeFloor 4.0.2 reading the RSA <code>n</code> and
-	 * <code>e</code> values of a JWKS as signed numbers. They are unsigned (RFC
-	 * 7518), and a full length modulus always has its top bit set, so OfficeFloor
-	 * would read it as negative and drop every key.
-	 * <p>
-	 * Adds a leading zero byte where the top bit is set, so the signed reading
-	 * gives the right value. Remove once OfficeFloor reads them as unsigned.
-	 *
-	 * @param jwks JWKS content.
-	 * @return JWKS content OfficeFloor reads correctly.
-	 */
-	static byte[] toSignedRsaValues(byte[] jwks) {
-		ObjectMapper mapper = new ObjectMapper();
-		JsonNode root = mapper.readTree(jwks);
-		JsonNode keys = root.get("keys");
-		if (keys != null) {
-			for (JsonNode key : keys) {
-				if ((key instanceof ObjectNode) && "RSA".equals(key.path("kty").asString())) {
-					ObjectNode rsa = (ObjectNode) key;
-					for (String field : new String[] { "n", "e" }) {
-						JsonNode value = rsa.get(field);
-						if ((value != null) && value.isString()) {
-							byte[] bytes = Base64.getUrlDecoder().decode(value.asString());
-							if ((bytes.length > 0) && ((bytes[0] & 0x80) != 0)) {
-								byte[] signed = new byte[bytes.length + 1];
-								System.arraycopy(bytes, 0, signed, 1, bytes.length);
-								rsa.put(field, Base64.getUrlEncoder().withoutPadding().encodeToString(signed));
-							}
-						}
-					}
-				}
-			}
-		}
-		return mapper.writeValueAsBytes(root);
-	}
-
-	/**
 	 * <p>
 	 * Checks the claims are of an access token for this user pool and client,
 	 * and obtains the user's roles.
 	 * <p>
-	 * The signature and expiry are checked before this. Without this check, an ID
-	 * token, or a token for another client of the same pool, would be accepted.
+	 * Without this check, an ID token, or a token for another client of the same
+	 * pool, would be accepted.
 	 *
 	 * @param claims {@link CognitoClaims}.
 	 * @return Roles of the user, being their Cognito groups.

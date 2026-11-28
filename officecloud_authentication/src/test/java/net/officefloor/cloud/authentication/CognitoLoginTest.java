@@ -4,10 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -17,13 +22,16 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import net.officefloor.activity.compose.build.ComposeArchitect;
 import net.officefloor.activity.compose.build.ComposeEmployer;
+import net.officefloor.cloud.authentication.test.CognitoExtension;
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
 import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
-import net.officefloor.cloud.authentication.test.CognitoExtension;
+import net.officefloor.cloud.dynamodb.DynamoDbKeyValueStore;
+import net.officefloor.cloud.dynamodb.test.DynamoDbExtension;
 import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
+import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.compile.spi.office.OfficeArchitect;
 import net.officefloor.compile.test.managedobject.ManagedObjectLoaderUtil;
 import net.officefloor.compile.test.managedobject.ManagedObjectTypeBuilder;
@@ -37,7 +45,6 @@ import net.officefloor.server.http.mock.MockHttpRequestBuilder;
 import net.officefloor.server.http.mock.MockHttpResponse;
 import net.officefloor.server.http.mock.MockHttpServer;
 import net.officefloor.web.compile.WebCompileOfficeFloor;
-import net.officefloor.web.jwt.jwks.JwksRetriever;
 import net.officefloor.web.security.HttpAccess;
 import net.officefloor.web.security.build.HttpSecurityArchitect;
 import net.officefloor.web.security.build.HttpSecurityArchitectEmployer;
@@ -45,8 +52,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Tests signing in with Cognito through the standard endpoints, and access to
- * OfficeFloor functions, against AWS Emulator.
+ * Tests signing in with Cognito through the standard endpoints, with sessions
+ * held on the server, and access to OfficeFloor functions, against AWS
+ * Emulator.
  *
  * @author Daniel Sagenschneider
  */
@@ -57,6 +65,10 @@ public class CognitoLoginTest {
 	private static final String PLAIN = "plain-user";
 
 	private static final String PASSWORD = "Local-Passw0rd!";
+
+	private static final String SESSIONS_TABLE = "test_sessions";
+
+	private static final String HOST = "app.example.com";
 
 	private static final ObjectMapper mapper = new ObjectMapper();
 
@@ -72,6 +84,10 @@ public class CognitoLoginTest {
 	@Order(3)
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(ADMIN, PASSWORD, "admin")
 			.user(PLAIN, PASSWORD);
+
+	@RegisterExtension
+	@Order(4)
+	static final DynamoDbExtension dynamo = new DynamoDbExtension(emulator).keyValueTable(SESSIONS_TABLE);
 
 	private static MockHttpServer server;
 
@@ -95,11 +111,12 @@ public class CognitoLoginTest {
 			ComposeArchitect compose = ComposeEmployer.employComposeArchitect(office, context.getOfficeSourceContext());
 			HttpSecurityArchitect security = HttpSecurityArchitectEmployer.employHttpSecurityArchitect(
 					context.getWebArchitect(), compose, office, context.getOfficeSourceContext());
-			CognitoHttpSecurity.addCognitoSecurity("COGNITO", security, office, cognito::configure);
+			CognitoHttpSecurity.addCognitoSecurity("COGNITO", SESSIONS_TABLE, security, office, cognito::configure);
 			CognitoHttpSecurity.addLoginEndpoints("/auth", context.getWebArchitect(), office);
 
-			// Application function needing a role
+			// Application functions needing a role
 			context.link(false, "/admin", AdminSection.class);
+			context.link(false, "POST", "/admin", AdminSection.class);
 
 			security.informWebArchitect();
 		});
@@ -135,23 +152,13 @@ public class CognitoLoginTest {
 	}
 
 	@Test
-	public void jwksRetrieverType() {
+	public void sessionsType() {
 		ManagedObjectTypeBuilder type = ManagedObjectLoaderUtil.createManagedObjectTypeBuilder();
-		type.setObjectClass(JwksRetriever.class);
-		type.addDependency(CognitoJwksRetrieverManagedObjectSource.Dependencies.COGNITO_LOGIN, CognitoLogin.class,
-				null);
-		ManagedObjectLoaderUtil.validateManagedObjectType(type, CognitoJwksRetrieverManagedObjectSource.class);
-	}
-
-	@Test
-	public void jwksRsaValuesMadeSigned() {
-		// Modulus with top bit set (0x9a...) gains a leading zero byte; exponent does not
-		String jwks = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"k\",\"n\":\"mvxX\",\"e\":\"AQAB\"}]}";
-		String fixed = new String(CognitoLogin.toSignedRsaValues(jwks.getBytes(StandardCharsets.UTF_8)),
-				StandardCharsets.UTF_8);
-		assertTrue(fixed.contains("\"n\":\"AJr8Vw\""), "Modulus should be made signed: " + fixed);
-		assertTrue(fixed.contains("\"e\":\"AQAB\""), "Exponent should be unchanged: " + fixed);
-		assertTrue(fixed.contains("\"kid\":\"k\""), "Other fields should be kept: " + fixed);
+		type.setObjectClass(CognitoSessions.class);
+		type.addDependency(CognitoSessionsManagedObjectSource.Dependencies.STORE, KeyValueStore.class, null);
+		type.addDependency(CognitoSessionsManagedObjectSource.Dependencies.LOGIN, CognitoLogin.class, null);
+		type.addDependency(CognitoSessionsManagedObjectSource.Dependencies.SECRETS, Secrets.class, null);
+		ManagedObjectLoaderUtil.validateManagedObjectType(type, CognitoSessionsManagedObjectSource.class);
 	}
 
 	@Test
@@ -161,10 +168,27 @@ public class CognitoLoginTest {
 	}
 
 	@Test
-	public void cookieBasePath() {
-		assertEquals("/auth", CognitoLoginEndpoints.basePath("/auth/login"));
-		assertEquals("/api/auth", CognitoLoginEndpoints.basePath("/api/auth/refresh?x=1"));
-		assertEquals("/", CognitoLoginEndpoints.basePath("/login"));
+	public void storeKeyHidesSessionId() {
+		String key = CognitoSessions.getStoreKey("session-id");
+		assertEquals(key, CognitoSessions.getStoreKey("session-id"), "Should be the same each time");
+		assertFalse(key.contains("session-id"), "Should not contain the session id");
+	}
+
+	@Test
+	public void crossSiteChange() {
+		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(
+				MockHttpServer.mockRequest("/").header("Origin", "https://evil.example").build()),
+				"Reading is allowed");
+		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(post("/").build()), "No origin is allowed");
+		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(
+				post("/").header("Host", HOST).header("Origin", "https://" + HOST).build()), "Same site is allowed");
+		assertFalse(CognitoSessionHttpSecuritySource.isCrossSiteChange(
+				post("/").header("Host", "localhost:5173").header("Origin", "http://localhost:5173").build()),
+				"Same site with port is allowed");
+		assertTrue(CognitoSessionHttpSecuritySource.isCrossSiteChange(
+				post("/").header("Host", HOST).header("Origin", "https://evil.example").build()));
+		assertTrue(CognitoSessionHttpSecuritySource
+				.isCrossSiteChange(post("/").header("Host", HOST).header("Origin", "null").build()));
 	}
 
 	/*
@@ -172,32 +196,55 @@ public class CognitoLoginTest {
 	 */
 
 	@UsesAwsEmulatorTest
-	public void loginReturnsTokensAndRefreshCookie() throws Exception {
+	public void loginSetsSessionCookieOnly() throws Exception {
 		MockHttpResponse response = login(ADMIN, PASSWORD);
 		assertEquals(HttpStatus.OK, response.getStatus());
-		assertEquals("no-store", response.getHeader("Cache-Control").getValue(), "Tokens must not be cached");
+		assertEquals("no-store", response.getHeader("Cache-Control").getValue(), "Must not be cached");
 
-		// Access and ID tokens in the body, but never the refresh token
-		JsonNode body = json(response);
-		assertEquals(3, body.path("accessToken").asString().split("\\.").length, "Should be a JWT");
-		assertEquals(3, body.path("idToken").asString().split("\\.").length, "Should be a JWT");
-		assertTrue(body.path("expiresIn").asInt() > 0, "Should give expiry");
-		assertFalse(body.has("refreshToken"), "Refresh token must not be in the body");
+		// The user, but no tokens
+		String entity = response.getEntity(StandardCharsets.UTF_8);
+		JsonNode body = mapper.readTree(entity);
+		assertEquals(ADMIN, body.path("username").asString());
+		assertEquals("admin", body.path("groups").get(0).asString());
+		assertFalse(entity.contains("Token"), "Must not return tokens: " + entity);
+		assertFalse(entity.contains("eyJ"), "Must not return tokens: " + entity);
 
-		// Refresh token in a cookie scripts cannot read
-		WritableHttpCookie cookie = response.getCookie(CognitoLoginEndpoints.REFRESH_COOKIE);
-		assertNotNull(cookie, "Should set refresh cookie");
-		assertFalse(cookie.getValue().isEmpty(), "Should hold refresh token");
+		// Session id in a cookie scripts cannot read
+		WritableHttpCookie cookie = response.getCookie(CognitoSessions.SESSION_COOKIE);
+		assertNotNull(cookie, "Should set session cookie");
+		assertTrue(cookie.getValue().length() >= 43, "Should be a long random id");
 		assertTrue(cookie.isHttpOnly(), "Must be HttpOnly");
 		assertTrue(cookie.isSecure(), "Must be Secure");
-		assertEquals("/auth", cookie.getPath(), "Must be limited to the sign in endpoints");
+		assertEquals("/", cookie.getPath());
+		assertEquals(CognitoSessions.SESSION_DURATION.getSeconds(), cookie.getMaxAge());
 		assertTrue(Arrays.asList(cookie.getExtensions()).contains("SameSite=Strict"), "Must be SameSite=Strict");
 	}
 
 	@UsesAwsEmulatorTest
+	public void tokensKeptOnServer() throws Exception {
+		String sessionId = sessionId(PLAIN);
+
+		// Kept under a hash of the session id
+		KeyValueStore store = store();
+		assertTrue(store.get(sessionId).isEmpty(), "Must not be kept under the session id");
+		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionId)).orElseThrow();
+
+		// Tokens are not readable in the store
+		for (String name : CognitoSessions.ENCRYPTED) {
+			String value = stored.get(name);
+			assertNotNull(value, "Should hold " + name);
+			assertFalse(value.contains("eyJ"), name + " must be encrypted");
+		}
+
+		// Readable with the key
+		Map<String, String> session = session(sessionId);
+		assertEquals(3, session.get(CognitoSessions.ACCESS_TOKEN).split("\\.").length, "Should hold access token");
+		assertEquals(3, session.get(CognitoSessions.ID_TOKEN).split("\\.").length, "Should hold ID token");
+	}
+
+	@UsesAwsEmulatorTest
 	public void meReturnsUser() throws Exception {
-		String token = accessToken(ADMIN);
-		MockHttpResponse response = get("/auth/me", token);
+		MockHttpResponse response = get("/auth/me", sessionId(ADMIN));
 		assertEquals(HttpStatus.OK, response.getStatus());
 		JsonNode me = json(response);
 		assertEquals(ADMIN, me.path("username").asString());
@@ -211,13 +258,28 @@ public class CognitoLoginTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void unknownSession() {
+		MockHttpResponse response = get("/auth/me", "not-a-session");
+		assertEquals(HttpStatus.UNAUTHORIZED, response.getStatus());
+		assertEquals(0, response.getCookie(CognitoSessions.SESSION_COOKIE).getMaxAge(), "Should clear cookie");
+	}
+
+	@UsesAwsEmulatorTest
+	public void bearerTokenNotAccepted() throws Exception {
+		String accessToken = session(sessionId(ADMIN)).get(CognitoSessions.ACCESS_TOKEN);
+		assertEquals(HttpStatus.UNAUTHORIZED, server
+				.send(MockHttpServer.mockRequest("/auth/me").header("Authorization", "Bearer " + accessToken))
+				.getStatus(), "Only the session cookie signs in");
+	}
+
+	@UsesAwsEmulatorTest
 	public void wrongPassword() throws Exception {
 		MockHttpResponse response = login(ADMIN, "Wrong-Passw0rd!");
 		assertEquals(HttpStatus.UNAUTHORIZED, response.getStatus());
 		String body = response.getEntity(StandardCharsets.UTF_8);
 		assertEquals(CognitoLogin.INCORRECT_LOGIN, mapper.readTree(body).path("error").asString());
 		assertFalse(body.contains("Wrong-Passw0rd!"), "Should not reveal password");
-		assertEquals(null, response.getCookie(CognitoLoginEndpoints.REFRESH_COOKIE), "Should not set cookie");
+		assertNull(response.getCookie(CognitoSessions.SESSION_COOKIE), "Should not set cookie");
 	}
 
 	@UsesAwsEmulatorTest
@@ -228,32 +290,103 @@ public class CognitoLoginTest {
 	}
 
 	@UsesAwsEmulatorTest
-	public void refreshThenLogout() throws Exception {
-		MockHttpResponse loggedIn = login(PLAIN, PASSWORD);
-		String refreshToken = loggedIn.getCookie(CognitoLoginEndpoints.REFRESH_COOKIE).getValue();
-
-		// Refresh with the cookie gives a working access token
-		MockHttpResponse refreshed = server
-				.send(post("/auth/refresh").cookie(CognitoLoginEndpoints.REFRESH_COOKIE, refreshToken));
-		assertEquals(HttpStatus.OK, refreshed.getStatus());
-		String accessToken = json(refreshed).path("accessToken").asString();
-		assertEquals(PLAIN, json(get("/auth/me", accessToken)).path("username").asString());
-
-		// Sign out clears the cookie
-		MockHttpResponse loggedOut = server
-				.send(post("/auth/logout").header("Authorization", "Bearer " + accessToken));
-		assertEquals(HttpStatus.NO_CONTENT, loggedOut.getStatus());
-		assertEquals(0, loggedOut.getCookie(CognitoLoginEndpoints.REFRESH_COOKIE).getMaxAge(),
-				"Should clear cookie");
-
-		// Refresh token no longer works
-		assertEquals(HttpStatus.UNAUTHORIZED, server
-				.send(post("/auth/refresh").cookie(CognitoLoginEndpoints.REFRESH_COOKIE, refreshToken)).getStatus());
+	public void loginFromOtherSiteRefused() throws Exception {
+		String body = mapper.writeValueAsString(Map.of("username", ADMIN, "password", PASSWORD));
+		MockHttpResponse response = server.send(post("/auth/login").header("Host", HOST)
+				.header("Origin", "https://evil.example").header("Content-Type", "application/json").entity(body));
+		assertEquals(HttpStatus.FORBIDDEN, response.getStatus());
+		assertNull(response.getCookie(CognitoSessions.SESSION_COOKIE), "Should not set cookie");
 	}
 
 	@UsesAwsEmulatorTest
-	public void refreshWithoutCookie() {
-		assertEquals(HttpStatus.UNAUTHORIZED, server.send(post("/auth/refresh")).getStatus());
+	public void newLoginReplacesSession() throws Exception {
+		String first = sessionId(PLAIN);
+		String body = mapper.writeValueAsString(Map.of("username", PLAIN, "password", PASSWORD));
+		MockHttpResponse response = server.send(post("/auth/login").header("Content-Type", "application/json")
+				.cookie(CognitoSessions.SESSION_COOKIE, first).entity(body));
+		String second = response.getCookie(CognitoSessions.SESSION_COOKIE).getValue();
+		assertNotEquals(first, second, "Should be a new session id");
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", first).getStatus(), "Old session should end");
+		assertEquals(HttpStatus.OK, get("/auth/me", second).getStatus());
+	}
+
+	@UsesAwsEmulatorTest
+	public void refreshesExpiredAccessToken() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		KeyValueStore store = store();
+
+		// Make the access token appear expired
+		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
+		session.put(CognitoSessions.ACCESS_EXPIRES_AT, "0");
+		store.put(key, session, Instant.now().plusSeconds(3600));
+
+		// Request refreshes it on the server
+		assertEquals(HttpStatus.OK, get("/auth/me", sessionId).getStatus());
+		long accessExpiresAt = Long
+				.parseLong(store.get(key).orElseThrow().get(CognitoSessions.ACCESS_EXPIRES_AT));
+		assertTrue(accessExpiresAt > Instant.now().getEpochSecond(), "Should hold a fresh access token");
+	}
+
+	@UsesAwsEmulatorTest
+	public void failedRefreshEndsSession() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		KeyValueStore store = store();
+
+		// Expired access token and a refresh token Cognito refuses
+		Map<String, String> session = new HashMap<>(store.get(key).orElseThrow());
+		session.put(CognitoSessions.ACCESS_EXPIRES_AT, "0");
+		session.put(CognitoSessions.REFRESH_TOKEN, cipher().encrypt("not-a-refresh-token", key));
+		store.put(key, session, Instant.now().plusSeconds(3600));
+
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
+		assertTrue(store.get(key).isEmpty(), "Session should be removed");
+	}
+
+	@UsesAwsEmulatorTest
+	public void tokensMovedToOtherSessionRefused() throws Exception {
+		KeyValueStore store = store();
+		Map<String, String> stored = store.get(CognitoSessions.getStoreKey(sessionId(ADMIN))).orElseThrow();
+
+		// Copy the encrypted tokens to a made up session
+		String madeUpKey = CognitoSessions.getStoreKey("made-up-session");
+		store.put(madeUpKey, stored, Instant.now().plusSeconds(3600));
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", "made-up-session").getStatus(),
+				"Tokens are bound to their session");
+		assertTrue(store.get(madeUpKey).isEmpty(), "Should remove the session");
+	}
+
+	@UsesAwsEmulatorTest
+	public void logout() throws Exception {
+		String sessionId = sessionId(PLAIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		String refreshToken = session(sessionId).get(CognitoSessions.REFRESH_TOKEN);
+
+		// Sign out clears the cookie and the session
+		MockHttpResponse loggedOut = server.send(post("/auth/logout").cookie(CognitoSessions.SESSION_COOKIE, sessionId));
+		assertEquals(HttpStatus.NO_CONTENT, loggedOut.getStatus());
+		assertEquals(0, loggedOut.getCookie(CognitoSessions.SESSION_COOKIE).getMaxAge(), "Should clear cookie");
+		assertTrue(store().get(key).isEmpty(), "Session should be removed");
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
+
+		// Signed out of Cognito too, so the refresh token no longer works
+		String clientSecret = secret(CognitoLoginManagedObjectSource.DEFAULT_CLIENT_SECRET);
+		boolean isRefreshed;
+		try {
+			cognito.getClient().getTokensFromRefreshToken((request) -> request.clientId(cognito.getClientId())
+					.clientSecret(clientSecret).refreshToken(refreshToken));
+			isRefreshed = true;
+		} catch (Exception ex) {
+			isRefreshed = false;
+		}
+		assertFalse(isRefreshed, "Refresh token should be revoked");
+	}
+
+	@UsesAwsEmulatorTest
+	public void logoutWithoutSession() {
+		MockHttpResponse response = server.send(post("/auth/logout"));
+		assertEquals(HttpStatus.NO_CONTENT, response.getStatus());
 	}
 
 	/*
@@ -262,45 +395,66 @@ public class CognitoLoginTest {
 
 	@UsesAwsEmulatorTest
 	public void adminRole() throws Exception {
-		get("/admin", accessToken(ADMIN)).assertResponse(200, "ADMIN");
-		assertEquals(HttpStatus.FORBIDDEN, get("/admin", accessToken(PLAIN)).getStatus(),
+		get("/admin", sessionId(ADMIN)).assertResponse(200, "ADMIN");
+		assertEquals(HttpStatus.FORBIDDEN, get("/admin", sessionId(PLAIN)).getStatus(),
 				"Should not have admin role");
 	}
 
 	@UsesAwsEmulatorTest
-	public void forgedToken() throws Exception {
-		String[] parts = accessToken(ADMIN).split("\\.");
-		String forged = parts[0] + "." + parts[1] + "." + new StringBuilder(parts[2]).reverse();
-		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", forged).getStatus(), "Should refuse bad signature");
-	}
-
-	@UsesAwsEmulatorTest
-	public void idTokenRefused() throws Exception {
-		String idToken = json(login(ADMIN, PASSWORD)).path("idToken").asString();
-		assertNotEquals(HttpStatus.OK, get("/auth/me", idToken).getStatus(), "Should refuse an ID token");
+	public void changeFromOtherSiteRefused() throws Exception {
+		String sessionId = sessionId(ADMIN);
+		assertEquals(HttpStatus.OK, server.send(post("/admin").header("Host", HOST).header("Origin", "https://" + HOST)
+				.cookie(CognitoSessions.SESSION_COOKIE, sessionId)).getStatus(), "Same site is allowed");
+		assertEquals(HttpStatus.UNAUTHORIZED, server.send(post("/admin").header("Host", HOST)
+				.header("Origin", "https://evil.example").cookie(CognitoSessions.SESSION_COOKIE, sessionId))
+				.getStatus(), "Other site is refused");
 	}
 
 	/*
 	 * ======================= Helpers =========================
 	 */
 
+	private static String secret(String name) {
+		return secrets.getSsmClient().getParameter(
+				(request) -> request.name(SecretsManagedObjectSource.DEFAULT_PATH + name).withDecryption(true))
+				.parameter().value();
+	}
+
+	private static SessionCipher cipher() {
+		return new SessionCipher(
+				new SessionCipher.Key(SessionCipher.DEFAULT_KEY_SECRET, secret(SessionCipher.DEFAULT_KEY_SECRET)), null);
+	}
+
+	private static Map<String, String> session(String sessionId) {
+		String key = CognitoSessions.getStoreKey(sessionId);
+		Map<String, String> session = new HashMap<>(store().get(key).orElseThrow());
+		for (String name : CognitoSessions.ENCRYPTED) {
+			session.put(name, cipher().decrypt(session.get(name), key));
+		}
+		return session;
+	}
+
+	private static KeyValueStore store() {
+		return new DynamoDbKeyValueStore(dynamo.getDynamoDbClient(), SESSIONS_TABLE, Clock.systemUTC());
+	}
+
 	private static MockHttpRequestBuilder post(String path) {
 		return MockHttpServer.mockRequest(path).method(HttpMethod.POST);
 	}
 
 	private static MockHttpResponse login(String username, String password) throws Exception {
-		String body = mapper.writeValueAsString(java.util.Map.of("username", username, "password", password));
+		String body = mapper.writeValueAsString(Map.of("username", username, "password", password));
 		return server.send(post("/auth/login").header("Content-Type", "application/json").entity(body));
 	}
 
-	private static String accessToken(String username) throws Exception {
+	private static String sessionId(String username) throws Exception {
 		MockHttpResponse response = login(username, PASSWORD);
 		assertEquals(HttpStatus.OK, response.getStatus(), "Should sign in");
-		return json(response).path("accessToken").asString();
+		return response.getCookie(CognitoSessions.SESSION_COOKIE).getValue();
 	}
 
-	private static MockHttpResponse get(String path, String token) {
-		return server.send(MockHttpServer.mockRequest(path).header("Authorization", "Bearer " + token));
+	private static MockHttpResponse get(String path, String sessionId) {
+		return server.send(MockHttpServer.mockRequest(path).cookie(CognitoSessions.SESSION_COOKIE, sessionId));
 	}
 
 	private static JsonNode json(MockHttpResponse response) {
