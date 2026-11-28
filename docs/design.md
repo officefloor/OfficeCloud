@@ -61,7 +61,7 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | Sign in | Current user | Cognito, Essentials tier | AWS SDK sign in, with tokens held in sessions on the server | AWS Emulator |
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
 | Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
-| Hosting | None. The application is unchanged | Lambda, with a function URL | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
+| Hosting | None. The application is unchanged | Lambda, with a function URL. CloudFront in front when a front end is deployed. ECS may come later for steady heavy traffic, with its own networking (open question 36) | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
 | Deployment | CloudFormation model, filled in while compiling | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | The same model, created in AWS Emulator by `AwsEmulatorExtension` |
 
 **Why these AWS services.**
@@ -157,7 +157,7 @@ The running application reads the ids as settings: environment variables on AWS,
 
 * **Secrets are not in the template.** CloudFormation cannot create Parameter Store secure strings. Secrets are written through the API at deployment, from the developer's local secrets file. The template only grants read access to them.
 * **Code upload.** The application's jar must be in S3 before the stack can use it. A small bootstrap stack creates a deployment bucket once per account. The jar is uploaded there, then the application stack refers to it.
-* **Environments.** UAT and production are separate stacks, in separate accounts, from the same template with different parameters.
+* **Environments.** UAT and production are separate stacks, in separate accounts. Suggested: the same application and build, compiled per environment into its own concrete template, with per environment values as OfficeFloor override properties. See open question 37 in [decisions](decisions.md).
 * **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default. All user pool and app client settings come from `CognitoUserPoolSettings`, shared by the emulator set up and the template. See open question 28 in [decisions](decisions.md).
 
 **How it is run.**
