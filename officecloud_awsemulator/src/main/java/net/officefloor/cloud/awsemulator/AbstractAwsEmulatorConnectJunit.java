@@ -18,6 +18,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 import javax.net.ssl.SSLContext;
@@ -517,6 +518,11 @@ public class AbstractAwsEmulatorConnectJunit {
 			@Override
 			public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder) {
 				return emulator.configure(builder);
+			}
+
+			@Override
+			public Optional<URI> getEndpoint() {
+				return Optional.of(emulator.getEndpoint());
 			}
 
 			@Override

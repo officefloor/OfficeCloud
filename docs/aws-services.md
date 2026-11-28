@@ -21,7 +21,7 @@ All figures here must be checked against current AWS terms before release. They 
 | Database | Aurora DSQL | 100,000 DPUs and 1 GB storage a month, on both plans | $8 per million DPUs and $0.33 per GB month in US East above that. No DPU charge when idle |
 | Sign in | Cognito, Lite or Essentials | 10,000 monthly active users a month | Per account or organisation, not per user pool. Plus tier has no allowance |
 | Sign in sessions | DynamoDB, provisioned capacity, Standard table class | 25 GB, 25 read and 25 write capacity units a month | On demand tables get no free requests. Use provisioned capacity, 5 and 5 by default, with no auto scaling |
-| File storage | S3 | Check current allowance | Block public access by default |
+| File storage | S3, optional | None lasting: 5 GB was for an account's first 12 months only. $0.023 per GB a month, plus a fraction of a cent per thousand requests | Private bucket, TLS only, encrypted with S3's own keys. Large files go directly between browser and S3. See open question 35 in [decisions](decisions.md) |
 | Email | SES, optional | None lasting. $0.10 per 1,000 emails, or $0.16 on the Essentials plan new accounts start on, plus $0.12 per GB of attachments | Starts in a sandbox: 200 a day, only to verified addresses. Leaving it needs a request reviewed by AWS Support. Cognito's own email is free, up to 50 a day. See open question 34 in [decisions](decisions.md) |
 | Running code | Lambda | Standing monthly allowance of requests and compute | Java cold starts need testing, with SnapStart |
 | Web requests | Lambda function URL | No separate charge known | API Gateway has its own allowance |

@@ -29,6 +29,14 @@ public interface AfterDeploymentContext {
 	<B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder);
 
 	/**
+	 * Obtains the endpoint all AWS services are reached at, such as AWS
+	 * Emulator.
+	 *
+	 * @return Endpoint, or empty for AWS as normal.
+	 */
+	java.util.Optional<java.net.URI> getEndpoint();
+
+	/**
 	 * Reads a secret.
 	 *
 	 * @param name Name, under the secrets path.
