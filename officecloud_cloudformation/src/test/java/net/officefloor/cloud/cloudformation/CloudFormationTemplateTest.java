@@ -66,6 +66,27 @@ public class CloudFormationTemplateTest {
 	}
 
 	@Test
+	public void replaceResourceForEmulator() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		template.addResource("Cluster", "AWS::DSQL::Cluster", Map.of("DeletionProtectionEnabled", true));
+		template.addResource("Role", "AWS::IAM::Role",
+				Map.of("Resource", CloudFormationTemplate.getAtt("Cluster", "ResourceArn"))).dependsOn("Cluster");
+		template.setting("cluster", CloudFormationTemplate.ref("Cluster"));
+		CloudFormationTemplate copy = template.copy();
+		copy.replaceResource("Cluster", Map.of("Ref", "abc123", "ResourceArn", "arn:aws:dsql:abc123"));
+
+		// Copy uses what was created
+		assertTrue(!copy.getResources().containsKey("Cluster"));
+		assertEquals("arn:aws:dsql:abc123", copy.getResources().get("Role").getProperties().get("Resource"));
+		assertEquals("abc123", copy.getSettings().get("cluster"));
+		assertTrue(!copy.toJson().contains("DependsOn"), "No longer depends on what is not in the stack");
+
+		// Template a deployment uses is unchanged
+		assertTrue(template.getResources().containsKey("Cluster"));
+		assertEquals(CloudFormationTemplate.ref("Cluster"), template.getSettings().get("cluster"));
+	}
+
+	@Test
 	public void logicalIds() {
 		assertEquals("TableOfficecloudSessions", CloudFormationTemplate.logicalId("Table", "officecloud_sessions"));
 		assertEquals("TableTestSessionsV2", CloudFormationTemplate.logicalId("Table", "test-sessions.v2"));

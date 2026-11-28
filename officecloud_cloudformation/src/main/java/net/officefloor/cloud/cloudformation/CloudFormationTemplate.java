@@ -220,6 +220,8 @@ public class CloudFormationTemplate {
 
 	private final Map<String, AfterDeployment> afterDeployments = new LinkedHashMap<>();
 
+	private final Map<String, EmulatorStandIn> emulatorStandIns = new LinkedHashMap<>();
+
 	private final List<Statement> statements = new ArrayList<>();
 
 	private final Map<String, Object> outputs = new LinkedHashMap<>();
@@ -386,6 +388,69 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Registers how to create a resource type through the API when deploying to
+	 * AWS Emulator, whose CloudFormation does not yet support it.
+	 *
+	 * @param type    Resource type, such as <code>AWS::DSQL::Cluster</code>.
+	 * @param standIn {@link EmulatorStandIn}.
+	 */
+	public synchronized void emulatorStandIn(String type, EmulatorStandIn standIn) {
+		this.emulatorStandIns.putIfAbsent(type, standIn);
+	}
+
+	/**
+	 * Obtains the emulator stand ins by resource type.
+	 *
+	 * @return {@link EmulatorStandIn} by resource type.
+	 */
+	public synchronized Map<String, EmulatorStandIn> getEmulatorStandIns() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.emulatorStandIns));
+	}
+
+	/**
+	 * Takes a resource out of this template, replacing each reference to it with
+	 * what was created in its place. Used on a {@link #copy()} for AWS Emulator.
+	 *
+	 * @param logicalId Logical id of the resource.
+	 * @param created   What <code>Ref</code> gives, under <code>Ref</code>, and
+	 *                  each attribute.
+	 */
+	public synchronized void replaceResource(String logicalId, Map<String, String> created) {
+		this.resources.remove(logicalId);
+		for (Resource resource : this.resources.values()) {
+			resource.properties.replaceAll((key, value) -> substitute(value, logicalId, created));
+			resource.dependsOn.remove(logicalId);
+		}
+		this.settings.replaceAll((key, value) -> substitute(value, logicalId, created));
+		this.outputs.replaceAll((key, value) -> substitute(value, logicalId, created));
+	}
+
+	private static Object substitute(Object value, String logicalId, Map<String, String> created) {
+		if (value instanceof Map) {
+			Map<?, ?> map = (Map<?, ?>) value;
+			if ((map.size() == 1) && logicalId.equals(map.get("Ref"))) {
+				return created.get("Ref");
+			}
+			Object getAtt = map.get("Fn::GetAtt");
+			if ((map.size() == 1) && (getAtt instanceof List) && logicalId.equals(((List<?>) getAtt).get(0))) {
+				return created.get(String.valueOf(((List<?>) getAtt).get(1)));
+			}
+			Map<String, Object> substituted = new LinkedHashMap<>();
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				substituted.put(String.valueOf(entry.getKey()), substitute(entry.getValue(), logicalId, created));
+			}
+			return substituted;
+		} else if (value instanceof List) {
+			List<Object> substituted = new ArrayList<>();
+			for (Object item : (List<?>) value) {
+				substituted.add(substitute(item, logicalId, created));
+			}
+			return substituted;
+		}
+		return value;
+	}
+
+	/**
 	 * Adds an output.
 	 *
 	 * @param name  Name.
@@ -438,6 +503,7 @@ public class CloudFormationTemplate {
 		copy.secretsPath = this.secretsPath;
 		copy.settings.putAll(this.settings);
 		copy.afterDeployments.putAll(this.afterDeployments);
+		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.version = this.version;
 		return copy;
 	}

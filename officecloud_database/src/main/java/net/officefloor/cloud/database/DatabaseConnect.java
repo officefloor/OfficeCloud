@@ -97,6 +97,87 @@ public class DatabaseConnect {
 	}
 
 	/**
+	 * Where to connect in place of a managed cluster, for testing.
+	 */
+	public static class Target {
+
+		private final String host;
+
+		private final int port;
+
+		private final String sslMode;
+
+		/**
+		 * Instantiate.
+		 *
+		 * @param host    Host.
+		 * @param port    Port.
+		 * @param sslMode PostgreSQL SSL mode, such as <code>disable</code>.
+		 */
+		public Target(String host, int port, String sslMode) {
+			this.host = host;
+			this.port = port;
+			this.sslMode = sslMode;
+		}
+
+		public String getHost() {
+			return this.host;
+		}
+
+		public int getPort() {
+			return this.port;
+		}
+
+		public String getSslMode() {
+			return this.sslMode;
+		}
+	}
+
+	/**
+	 * Override of where a managed cluster is connected to, for testing.
+	 */
+	private static final ThreadLocal<Target> targetOverride = new ThreadLocal<>();
+
+	/**
+	 * <p>
+	 * Connects a managed cluster's data source somewhere else, for the current
+	 * thread.
+	 * <p>
+	 * This is for testing: AWS Emulator's DSQL cannot yet run the SQL JPA sends,
+	 * so tests connect to a local PostgreSQL while the cluster itself is still
+	 * created from the template.
+	 *
+	 * @param target {@link Target}. <code>null</code> to clear the override.
+	 */
+	public static void setTarget(Target target) {
+		if (target != null) {
+			targetOverride.set(target);
+		} else {
+			targetOverride.remove();
+		}
+	}
+
+	/**
+	 * Obtains the override of where a managed cluster is connected to.
+	 *
+	 * @return {@link Target}, or <code>null</code> if none.
+	 */
+	public static Target getTarget() {
+		return targetOverride.get();
+	}
+
+	/**
+	 * Obtains the DSQL endpoint of a cluster on AWS.
+	 *
+	 * @param identifier Cluster identifier.
+	 * @param region     {@link Region}.
+	 * @return Endpoint.
+	 */
+	public static String getAwsEndpoint(String identifier, Region region) {
+		return identifier + ".dsql." + region.id() + ".on.aws";
+	}
+
+	/**
 	 * All access via static methods.
 	 */
 	private DatabaseConnect() {

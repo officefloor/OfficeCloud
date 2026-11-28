@@ -10,6 +10,7 @@ import org.postgresql.ds.PGSimpleDataSource;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.ManagedObject;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectExecuteContext;
@@ -93,14 +94,43 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 	public static final int DEFAULT_POOL_SIZE = 2;
 
 	/**
+	 * Property for the logical name of the DSQL cluster this application manages,
+	 * when no {@link #PROPERTY_ENDPOINT} is given. Applications naming the same
+	 * cluster share it.
+	 */
+	public static final String PROPERTY_CLUSTER = "cluster";
+
+	/**
+	 * Default logical name of the cluster.
+	 */
+	public static final String DEFAULT_CLUSTER = "database";
+
+	private String endpoint;
+
+	private int port;
+
+	private String cluster;
+
+	private Region region;
+
+	private String username;
+
+	private String database;
+
+	private String sslMode;
+
+	private int poolSize;
+
+	private DatabaseConnect.AwsDetails aws;
+
+	private DatabaseConnect.Target target;
+
+	private AwsDeployment deployment;
+
+	/**
 	 * Longest life of a connection. DSQL ends a connection after one hour.
 	 */
 	private static final Duration MAX_CONNECTION_LIFE = Duration.ofMinutes(50);
-
-	/**
-	 * {@link HikariConfig}.
-	 */
-	private HikariConfig poolConfig;
 
 	/**
 	 * Pooled {@link DataSource}.
@@ -113,7 +143,7 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 
 	@Override
 	protected void loadSpecification(SpecificationContext context) {
-		context.addProperty(PROPERTY_ENDPOINT, "Cluster endpoint");
+		// No required properties: the cluster is managed unless an endpoint is named
 	}
 
 	@Override
@@ -121,23 +151,47 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 		ManagedObjectSourceContext<None> mosContext = context.getManagedObjectSourceContext();
 
 		// Obtain the configuration
-		String endpoint = mosContext.getProperty(PROPERTY_ENDPOINT);
-		int port = Integer.parseInt(mosContext.getProperty(PROPERTY_PORT, String.valueOf(DEFAULT_PORT)));
+		this.endpoint = mosContext.getProperty(PROPERTY_ENDPOINT, null);
+		this.port = Integer.parseInt(mosContext.getProperty(PROPERTY_PORT, String.valueOf(DEFAULT_PORT)));
 		String regionName = mosContext.getProperty(PROPERTY_REGION, null);
-		String username = mosContext.getProperty(PROPERTY_USERNAME, DsqlDataSource.ADMIN_USERNAME);
-		String database = mosContext.getProperty(PROPERTY_DATABASE, DEFAULT_DATABASE);
-		String sslMode = mosContext.getProperty(PROPERTY_SSL_MODE, DEFAULT_SSL_MODE);
-		int poolSize = Integer.parseInt(mosContext.getProperty(PROPERTY_POOL_SIZE, String.valueOf(DEFAULT_POOL_SIZE)));
+		this.region = (regionName != null) ? Region.of(regionName) : null;
+		this.username = mosContext.getProperty(PROPERTY_USERNAME, DsqlDataSource.ADMIN_USERNAME);
+		this.database = mosContext.getProperty(PROPERTY_DATABASE, DEFAULT_DATABASE);
+		this.sslMode = mosContext.getProperty(PROPERTY_SSL_MODE, DEFAULT_SSL_MODE);
+		this.poolSize = Integer.parseInt(mosContext.getProperty(PROPERTY_POOL_SIZE, String.valueOf(DEFAULT_POOL_SIZE)));
 
-		// Obtain the AWS details (captured now, as start may be on another thread)
-		DatabaseConnect.AwsDetails aws = DatabaseConnect
-				.getAwsDetails(regionName != null ? Region.of(regionName) : null);
+		// Capture the connection details (start may be on another thread)
+		this.aws = DatabaseConnect.getAwsDetails(this.region);
+		this.target = DatabaseConnect.getTarget();
+		this.deployment = AwsDeployment.getCurrent().orElse(null);
+
+		// Managed cluster, described for the deployment (no side effects)
+		if (this.endpoint == null) {
+			this.cluster = mosContext.getProperty(PROPERTY_CLUSTER, DEFAULT_CLUSTER);
+			if (this.deployment != null) {
+				DsqlDeployment.describe(this.deployment.getTemplate(), this.cluster, this.username);
+			}
+		}
+
+		// Load the meta-data
+		context.setObjectClass(DataSource.class);
+	}
+
+	/**
+	 * Creates the pool configuration.
+	 *
+	 * @param host    Host of the cluster.
+	 * @param port    Port.
+	 * @param sslMode PostgreSQL SSL mode.
+	 * @return {@link HikariConfig}.
+	 */
+	private HikariConfig poolConfig(String host, int port, String sslMode) {
 
 		// Configure PostgreSQL connection
 		PGSimpleDataSource postgres = new PGSimpleDataSource();
-		postgres.setServerNames(new String[] { endpoint });
+		postgres.setServerNames(new String[] { host });
 		postgres.setPortNumbers(new int[] { port });
-		postgres.setDatabaseName(database);
+		postgres.setDatabaseName(this.database);
 		postgres.setProperty(PGProperty.SSL_MODE, sslMode);
 		if ("verify-full".equals(sslMode) || "verify-ca".equals(sslMode)) {
 			postgres.setProperty(PGProperty.SSL_FACTORY, "org.postgresql.ssl.DefaultJavaSSLFactory");
@@ -145,23 +199,46 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 		postgres.setApplicationName("OfficeCloud");
 
 		// Configure the pool
-		this.poolConfig = new HikariConfig();
-		this.poolConfig.setPoolName("OfficeCloud-" + endpoint);
-		this.poolConfig.setDataSource(
-				new DsqlDataSource(postgres, endpoint, username, aws.getCredentialsProvider(), aws.getRegion()));
-		this.poolConfig.setMaximumPoolSize(poolSize);
-		this.poolConfig.setMinimumIdle(0);
-		this.poolConfig.setMaxLifetime(MAX_CONNECTION_LIFE.toMillis());
-
-		// Load the meta-data
-		context.setObjectClass(DataSource.class);
+		HikariConfig config = new HikariConfig();
+		config.setPoolName("OfficeCloud-" + host);
+		config.setDataSource(
+				new DsqlDataSource(postgres, host, this.username, this.aws.getCredentialsProvider(), this.aws.getRegion()));
+		config.setMaximumPoolSize(this.poolSize);
+		config.setMinimumIdle(0);
+		config.setMaxLifetime(MAX_CONNECTION_LIFE.toMillis());
+		return config;
 	}
 
 	@Override
 	public void start(ManagedObjectExecuteContext<None> context) throws Exception {
 
+		// Where to connect
+		HikariConfig config;
+		if (this.endpoint != null) {
+			config = this.poolConfig(this.endpoint, this.port, this.sslMode);
+		} else {
+
+			// Managed cluster: ensure it exists, then read its identifier
+			String identifier;
+			if (this.deployment != null) {
+				this.deployment.ensureDeployed();
+				identifier = this.deployment.getSetting(DsqlDeployment.clusterSetting(this.cluster));
+			} else {
+				identifier = AwsDeployment.environmentSetting(DsqlDeployment.clusterSetting(this.cluster));
+			}
+			if (this.target != null) {
+				config = this.poolConfig(this.target.getHost(), this.target.getPort(), this.target.getSslMode());
+			} else if ((this.deployment != null) && this.deployment.getEndpoint().isPresent()) {
+				throw new IllegalStateException("Cluster " + identifier + " is in AWS Emulator, whose DSQL cannot yet"
+						+ " run JPA. Use LocalDatabaseExtension to connect to a local database.");
+			} else {
+				config = this.poolConfig(DatabaseConnect.getAwsEndpoint(identifier, this.aws.getRegion()), this.port,
+						this.sslMode);
+			}
+		}
+
 		// Create the pool now, so it is ready for start up functions (such as JPA)
-		this.dataSource = new HikariDataSource(this.poolConfig);
+		this.dataSource = new HikariDataSource(config);
 
 		// Close the pool on stop
 		context.addService(new ManagedObjectService<None>() {

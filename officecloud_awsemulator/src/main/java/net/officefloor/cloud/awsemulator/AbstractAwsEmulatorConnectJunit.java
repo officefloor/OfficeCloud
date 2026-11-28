@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +30,7 @@ import net.officefloor.cloud.cloudformation.AfterDeployment;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.EmulatorStandIn;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -241,6 +243,12 @@ public class AbstractAwsEmulatorConnectJunit {
 	 * Name of the stack deployed, once deployed.
 	 */
 	private String stackName = null;
+
+	/**
+	 * Resources created through the API in place of CloudFormation, by logical
+	 * id, with what each gave, to remove afterwards.
+	 */
+	private final Map<String, Map.Entry<EmulatorStandIn, Map<String, String>>> standIns = new LinkedHashMap<>();
 
 	/**
 	 * Secrets provided by the tests, by name.
@@ -459,17 +467,33 @@ public class AbstractAwsEmulatorConnectJunit {
 		for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
 			template.adjust(adjustment.getKey(), adjustment.getValue());
 		}
+		// Resources the emulator's CloudFormation does not yet support, through the API
+		AfterDeploymentContext context = this.afterDeploymentContext(template);
+		Map<String, EmulatorStandIn> standInTypes = template.getEmulatorStandIns();
+		for (Map.Entry<String, CloudFormationTemplate.Resource> resource : new LinkedHashMap<>(
+				template.getResources()).entrySet()) {
+			EmulatorStandIn standIn = standInTypes.get(resource.getValue().getType());
+			if (standIn == null) {
+				continue;
+			}
+			Map.Entry<EmulatorStandIn, Map<String, String>> created = this.standIns.get(resource.getKey());
+			if (created == null) {
+				created = Map.entry(standIn, standIn.create(resource.getValue().getProperties(), context));
+				this.standIns.put(resource.getKey(), created);
+			}
+			template.replaceResource(resource.getKey(), created.getValue());
+		}
+
 		// Resources, through CloudFormation, and the settings they produce
 		if (!template.getResources().isEmpty()) {
 			this.deployStack(template);
-			this.readSettings(template);
 		}
+		this.readSettings(template);
 
 		// Secrets, which CloudFormation cannot create
 		this.writeSecrets(template);
 
 		// Work the modules need done once the stack exists
-		AfterDeploymentContext context = this.afterDeploymentContext(template);
 		for (AfterDeployment work : template.getAfterDeployments().values()) {
 			work.run(context);
 		}
@@ -484,19 +508,28 @@ public class AbstractAwsEmulatorConnectJunit {
 		if (template.getSettings().isEmpty()) {
 			return;
 		}
-		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
-			Map<String, String> outputs = new HashMap<>();
-			for (Output output : cloudFormation.describeStacks((request) -> request.stackName(this.stackName)).stacks()
-					.get(0).outputs()) {
-				outputs.put(output.outputKey(), output.outputValue());
+
+		// Settings already known, such as from a resource created through the API
+		Map<String, String> outputs = new HashMap<>();
+		for (Map.Entry<String, Object> setting : template.getSettings().entrySet()) {
+			if (setting.getValue() instanceof String) {
+				outputs.put(CloudFormationTemplate.settingOutput(setting.getKey()), (String) setting.getValue());
 			}
-			for (String name : template.getSettings().keySet()) {
-				String value = outputs.get(CloudFormationTemplate.settingOutput(name));
-				if (value == null) {
-					throw new IllegalStateException("Stack gave no value for setting " + name);
+		}
+		if (this.stackName != null) {
+			try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
+				for (Output output : cloudFormation.describeStacks((request) -> request.stackName(this.stackName))
+						.stacks().get(0).outputs()) {
+					outputs.putIfAbsent(output.outputKey(), output.outputValue());
 				}
-				this.deployment.putSetting(name, value);
 			}
+		}
+		for (String name : template.getSettings().keySet()) {
+			String value = outputs.get(CloudFormationTemplate.settingOutput(name));
+			if (value == null) {
+				throw new IllegalStateException("Stack gave no value for setting " + name);
+			}
+			this.deployment.putSetting(name, value);
 		}
 	}
 
@@ -610,6 +643,24 @@ public class AbstractAwsEmulatorConnectJunit {
 				this.writtenSecrets.add(parameterName);
 			}
 		}
+	}
+
+	/**
+	 * Removes the resources created through the API in place of CloudFormation.
+	 */
+	private void deleteStandIns() {
+		if (this.standIns.isEmpty()) {
+			return;
+		}
+		AfterDeploymentContext context = this.afterDeploymentContext(new CloudFormationTemplate());
+		for (Map.Entry<String, Map.Entry<EmulatorStandIn, Map<String, String>>> created : this.standIns.entrySet()) {
+			try {
+				created.getValue().getKey().delete(created.getValue().getValue(), context);
+			} catch (Exception ex) {
+				System.out.println("Failed to delete " + created.getKey() + ": " + ex.getMessage());
+			}
+		}
+		this.standIns.clear();
 	}
 
 	/**
@@ -746,6 +797,7 @@ public class AbstractAwsEmulatorConnectJunit {
 			// Remove what was deployed
 			if (this.trustManagers != null) {
 				this.deleteStack();
+				this.deleteStandIns();
 				this.deleteSecrets();
 			}
 		} finally {

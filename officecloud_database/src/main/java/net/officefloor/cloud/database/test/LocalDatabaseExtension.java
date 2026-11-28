@@ -18,6 +18,7 @@ import com.github.dockerjava.api.model.Ports.Binding;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.database.DatabaseConnect;
+import net.officefloor.cloud.database.DsqlDeployment;
 import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
 import net.officefloor.cloud.database.DsqlDataSource;
 import net.officefloor.compile.properties.PropertyConfigurable;
@@ -193,6 +194,13 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 		// Make tokens with the emulator's keys
 		DatabaseConnect.setAwsDetails(
 				new DatabaseConnect.AwsDetails(this.emulator.getCredentialsProvider(), this.emulator.getRegion()));
+
+		// A managed cluster is still created from the template in the emulator,
+		// without deletion protection so the stack can be removed, but connects
+		// here, as the emulator's DSQL cannot yet run JPA
+		this.emulator.adjust(DsqlDeployment.CLUSTER_TYPE,
+				(properties) -> properties.put("DeletionProtectionEnabled", false));
+		DatabaseConnect.setTarget(new DatabaseConnect.Target(ENDPOINT, this.port, "disable"));
 	}
 
 	/**
@@ -212,6 +220,7 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 		} finally {
 			this.container = null;
 			DatabaseConnect.setAwsDetails(null);
+			DatabaseConnect.setTarget(null);
 		}
 	}
 

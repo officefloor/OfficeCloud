@@ -29,6 +29,13 @@ import net.officefloor.jpa.JpaManagedObjectSource;
 import net.officefloor.jpa.JpaManagedObjectSource.DependencyType;
 import net.officefloor.jpa.hibernate.HibernateJpaManagedObjectSource;
 import net.officefloor.plugin.section.clazz.Parameter;
+import software.amazon.awssdk.services.dsql.model.GetClusterResponse;
+import software.amazon.awssdk.services.dsql.DsqlClient;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import java.util.Set;
+import java.util.Map;
+import java.util.List;
 
 /**
  * Tests JPA through {@link DatabaseDataSourceManagedObjectSource}, against the
@@ -53,8 +60,8 @@ public class DatabaseJpaTest {
 	 */
 	@Test
 	public void specification() {
-		ManagedObjectLoaderUtil.validateSpecification(DatabaseDataSourceManagedObjectSource.class,
-				DatabaseDataSourceManagedObjectSource.PROPERTY_ENDPOINT, "Cluster endpoint");
+		// No required properties: the cluster is managed unless an endpoint is named
+		ManagedObjectLoaderUtil.validateSpecification(DatabaseDataSourceManagedObjectSource.class);
 	}
 
 	/**
@@ -107,6 +114,43 @@ public class DatabaseJpaTest {
 		assertTrue(CREATED.isEqual(found.getCreated()), "Incorrect created: " + found.getCreated());
 	}
 
+	@UsesAwsEmulatorTest
+	public void clusterCreatedFromTemplate() throws Exception {
+		try (OfficeFloor officeFloor = compile()) {
+			String identifier = emulator.getDeployment()
+					.getSetting(DsqlDeployment.clusterSetting(DatabaseDataSourceManagedObjectSource.DEFAULT_CLUSTER));
+			try (DsqlClient dsql = emulator.client(DsqlClient.builder())) {
+				GetClusterResponse cluster = dsql.getCluster((request) -> request.identifier(identifier));
+				assertEquals(identifier, cluster.identifier(), "Cluster created by the stack");
+			}
+		}
+	}
+
+	@Test
+	public void describesClusterWhileCompiling() throws Exception {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
+		AwsDeployment.setCurrent(collect);
+		try {
+			CompileOfficeFloor compile = new CompileOfficeFloor();
+			compile.office((context) -> context.getOfficeArchitect()
+					.addOfficeManagedObjectSource("DATA_SOURCE", DatabaseDataSourceManagedObjectSource.class.getName())
+					.addOfficeManagedObject("DATA_SOURCE", ManagedObjectScope.THREAD));
+			compile.compileOfficeFloor();
+		} finally {
+			AwsDeployment.setCurrent(previous);
+		}
+		CloudFormationTemplate template = collect.getTemplate();
+		CloudFormationTemplate.Resource cluster = template.getResources().get("ClusterDatabase");
+		assertEquals(DsqlDeployment.CLUSTER_TYPE, cluster.getType());
+		assertEquals(Map.of("DeletionProtectionEnabled", true), cluster.getProperties(), "Data protected");
+		assertEquals(Set.of(DsqlDeployment.clusterSetting("database")), template.getSettings().keySet());
+		assertEquals(1, template.getStatements().size());
+		assertEquals(List.of("dsql:DbConnectAdmin"), template.getStatements().get(0).getActions());
+		assertEquals(CloudFormationTemplate.getAtt("ClusterDatabase", "ResourceArn"),
+				template.getStatements().get(0).getResource(), "This cluster only");
+	}
+
 	private static OfficeFloor compile() throws Exception {
 		return compile(true);
 	}
@@ -118,7 +162,7 @@ public class DatabaseJpaTest {
 			// Data source to DSQL (locally, PostgreSQL)
 			OfficeManagedObjectSource dataSource = context.getOfficeArchitect().addOfficeManagedObjectSource(
 					"DATA_SOURCE", DatabaseDataSourceManagedObjectSource.class.getName());
-			database.configure(dataSource);
+			// No endpoint: the application describes its own cluster
 			dataSource.addOfficeManagedObject("DATA_SOURCE", ManagedObjectScope.THREAD);
 
 			// JPA, using the data source
