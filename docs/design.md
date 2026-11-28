@@ -62,7 +62,7 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
 | Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
 | Hosting | None. The application is unchanged | Lambda, with a function URL | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
-| Deployment | Deployment contribution | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | Direct API calls to AWS Emulator |
+| Deployment | CloudFormation model, filled in while compiling | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | The same model, created in AWS Emulator by `AwsEmulatorExtension` |
 
 **Why these AWS services.**
 
@@ -114,42 +114,35 @@ OfficeCloud uses AWS SDK for Java 2.x only. Version 1.x is past end of support. 
 ## Deployment with CloudFormation
 
 Each module knows what AWS resources it needs.
-So each module produces its own part of the deployment, from its own configuration.
-OfficeCloud assembles the parts into one CloudFormation template for the application.
+So each module describes its own part of the deployment, from its own configuration, while OfficeFloor compiles the application.
+Nothing runs: compiling is enough.
 
 **How it works.**
 
 1. The application is configured as usual: which capabilities it uses, and their settings.
-2. OfficeCloud finds every module in use. Each implements a deployment contribution, found through Java's `ServiceLoader`.
-3. OfficeCloud asks each module for its contribution, given that module's configuration and the target environment.
-4. Each contribution returns:
-    * **Resources.** For example, a Cognito user pool, an S3 bucket or a DSQL cluster.
+2. The deploy tool compiles the application with OfficeFloor, with a CloudFormation model from `officecloud_cloudformation` made available to the compile.
+3. Each AWS module's managed object source, in `loadMetaData`, adds to the model what its configuration needs:
+    * **Resources.** For example, a Cognito user pool, a DynamoDB table or an SES identity.
     * **Permissions.** The least IAM statements the running application needs for that module.
-    * **Settings.** Values the running application needs, such as a bucket name, passed to the Lambda function as environment variables or parameters.
+    * **Settings.** Values the running application needs, such as a user pool id, passed to the Lambda function as environment variables.
     * **Outputs.** Values to show or pass on, such as the application's address.
+    * **Steps.** What CloudFormation cannot create, such as secure string secrets, run around the change set.
     * **Cost notes.** The free allowance used, in plain words.
-5. OfficeCloud adds the Lambda function, its function URL and one IAM role holding all the permissions.
+4. Several applications or microservices can be compiled into the same model. Shared resources, such as one user pool, are described once.
+5. The deploy tool adds a Lambda function, its function URL and one IAM role for each application.
 6. The template is written out, so it can be read, reviewed and kept with the code.
-7. OfficeCloud deploys it through a CloudFormation change set. The change set is shown in plain words before it runs.
+7. It is deployed through a CloudFormation change set. The change set is shown in plain words before it runs.
 
-**An illustration.** The exact interface is settled during implementation.
+**Testing from the same model.**
+Tests register only `AwsEmulatorExtension`.
+Compiling the test's application fills in the same model, and the extension creates those resources in AWS Emulator before the application opens.
+So the infrastructure a deployment would create is what the tests run against.
+Test data, such as users, and test only additions, such as reading emailed codes, are added on top.
+The extension deploys the same template through the emulator's CloudFormation, which a spike showed works for the resource types OfficeCloud uses, so the template itself is tested. Gaps and steps are in open question 13 in [decisions](decisions.md).
 
-```java
-public interface DeploymentContribution {
-
-    void contribute(DeploymentContext context);
-}
-
-public class S3FileStoreDeployment implements DeploymentContribution {
-
-    public void contribute(DeploymentContext context) {
-        String bucket = context.addResource("Files", "AWS::S3::Bucket", Map.of(
-            "PublicAccessBlockConfiguration", Map.of("BlockPublicAcls", true, "BlockPublicPolicy", true)));
-        context.allow(List.of("s3:GetObject", "s3:PutObject", "s3:DeleteObject"), context.arn(bucket, "/*"));
-        context.setting("officecloud.files.bucket", context.ref(bucket));
-    }
-}
-```
+**Names and settings.**
+Module configuration names logical resources, not physical ids, as the stack creates the ids.
+The running application reads the ids as settings: environment variables on AWS, values the extension supplies in tests.
 
 **Why CloudFormation.**
 
@@ -164,7 +157,6 @@ public class S3FileStoreDeployment implements DeploymentContribution {
 * **Secrets are not in the template.** CloudFormation cannot create Parameter Store secure strings. Secrets are written through the API at deployment, from the developer's local secrets file. The template only grants read access to them.
 * **Code upload.** The application's jar must be in S3 before the stack can use it. A small bootstrap stack creates a deployment bucket once per account. The jar is uploaded there, then the application stack refers to it.
 * **Environments.** UAT and production are separate stacks, in separate accounts, from the same template with different parameters.
-* **Local runs.** AWS Emulator's CloudFormation support is reported to be weak. Locally, OfficeCloud creates the same resources through direct API calls, from the same contributions. The template is only deployed to real AWS. The emulator spike should check whether this is still needed.
 * **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default. All user pool and app client settings come from `CognitoUserPoolSettings`, shared by the emulator set up and the template. See open question 28 in [decisions](decisions.md).
 
 **How it is run.**
@@ -274,7 +266,8 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, sign in through third party providers in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, and MFA with an authenticator app, invitations by an administrator, sign up with a CAPTCHA behind the generic `Captcha` interface, password reset, and `CognitoExtension` with `LocalHostedLogin`, `Totp`, `CognitoMailbox` and `AltchaSolver` for tests. Simpler than Spring Security |
 | `officecloud_email` | The generic `EmailSender` interface and `Email`, `EmailSenderManagedObjectSource` sending through SES, `SesAccountSettings` so addresses that bounce or complain are not mailed again, and `EmailExtension` with `ReceivedEmail` to verify a domain and receive sent email in AWS Emulator for tests. Optional, as SES charges for every email |
 | `officecloud_api` | The generic interfaces. No cloud dependencies |
-| `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, deployment contributions, the template assembler, emulator support and trust store handling |
+| `officecloud_cloudformation` | The CloudFormation model each module fills in while compiling, and writing it as a template |
+| `officecloud_aws` | The other AWS implementations, the Lambda HTTP server, the deploy tool, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
 | `officecloud_maven_plugin` | The `template` and `deploy` goals |
 | `tutorials` | Runnable tutorial projects. Not released to Maven Central |
@@ -288,7 +281,7 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
 1. **Unit tests** run against AWS Emulator, started in Docker by `officecloud_awsemulator`.
 2. **Conformance tests.** One suite per capability. It must pass against AWS Emulator and against a real AWS test account. Passing both is the evidence that local testing can be trusted.
 3. **Hosting test.** The same tutorial application passes its tests as a plain server locally and on Lambda in AWS, with no code change.
-4. **Template tests.** Each module's contribution is checked from configuration alone, without AWS. The assembled template is validated, and its IAM statements checked for least access.
+4. **Template tests.** Each module's part of the model is checked from configuration alone, by compiling, without AWS. The assembled template is validated, and its IAM statements checked for least access.
 5. **Continuous integration** on GitHub Actions. AWS Emulator runs in Docker, or natively on Linux runners through `AwsEmulatorConnectExtension`.
 6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack.
 
@@ -319,15 +312,15 @@ Each tutorial is a runnable project in `tutorials`, tested in the build, so the 
 | --- | --- | --- |
 | 0 | Repository | Public repository, Apache 2.0 licence, parent build, CI building on JDK 17 |
 | 1 | Emulator spike | Answers: does Java work with the emulator certificate, is DSQL emulated, how well is Cognito emulated, how well does the emulator handle CloudFormation. The answers shape everything after |
-| 2 | Deployment and Lambda | The contribution interface, template assembler, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change |
-| 3 | Configuration and secrets | Both interfaces, AWS implementations, deployment contributions and conformance tests. Every later capability uses them |
+| 2 | Deployment and Lambda | The CloudFormation model filled in while compiling, the test extension creating it in AWS Emulator, the template writer, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change |
+| 3 | Configuration and secrets | Both interfaces, AWS implementations, their part of the model and conformance tests. Every later capability uses them |
 | 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented |
 | 5 | Sign in | Current user from Cognito access tokens, locally and on AWS. Hosted sign in pages once the emulator supports them |
 | 6 | File storage and email | S3 and SES |
 | 7 | Cold start | Cold start measured on Lambda, with and without SnapStart |
 | 8 | First release | Site live at cloud.officefloor.net with tutorials. Version 1.0.0 on Maven Central |
 
-Deployment and Lambda come early, because every capability adds a deployment contribution.
+Deployment and Lambda come early, because every capability adds its infrastructure to the model.
 Configuration and secrets come next, because every other capability reads its settings through them.
 
 ## Open questions

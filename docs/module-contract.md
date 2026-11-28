@@ -31,16 +31,18 @@ The capability must run fully on a laptop, with no internet and no account.
 * All keys and passwords go through OfficeCloud's secrets interface.
 * The module declares every setting it needs, with a plain words description.
 
-## 5. Deployment contribution
+## 5. Infrastructure from configuration
 
-* The module produces its own CloudFormation resources from its configuration and the target environment.
-* It declares the settings the running application needs from those resources.
-* It provides local setup that creates the same resources by direct API calls against the emulator, and seeds sample data.
+* While OfficeFloor compiles the application, the module's managed object source adds what its configuration needs to the CloudFormation model: resources, the least IAM statements, the settings the running application needs, outputs and cost notes.
+* Compiling must have no side effects. `loadMetaData` never calls AWS, reads a secret or starts anything, so a deployment and a test can compile the application safely.
+* The module names logical resources in its configuration, and reads their physical ids as settings when running.
+* What CloudFormation cannot create is listed in the model as steps, such as writing a secure string.
+* The same model creates the resources in AWS Emulator for tests, so the infrastructure is tested with the code. Test only additions are marked as such.
 * See [design](design.md#deployment-with-cloudformation).
 
 ## 6. Least access
 
-* The module declares the IAM permissions it needs, as policy statements in its contribution.
+* The module declares the IAM permissions it needs, as policy statements in its part of the CloudFormation model.
 * It must not ask for more than it uses. Wildcard actions and resources need a written reason.
 
 ## 7. Three environments
