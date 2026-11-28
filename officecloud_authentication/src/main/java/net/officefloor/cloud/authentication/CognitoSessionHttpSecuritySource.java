@@ -71,7 +71,8 @@ public class CognitoSessionHttpSecuritySource
 	/**
 	 * Sets the session cookie. It is <code>HttpOnly</code>, <code>Secure</code>
 	 * and <code>SameSite=Strict</code>, so page scripts cannot read it and other
-	 * sites cannot send it.
+	 * sites cannot send it. It has <code>Path=/</code> and no
+	 * <code>Domain</code>, as its <code>__Host-</code> name requires.
 	 *
 	 * @param response  {@link HttpResponse}.
 	 * @param sessionToken Session token. Empty with a zero age to clear the cookie.

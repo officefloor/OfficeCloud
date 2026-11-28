@@ -225,7 +225,9 @@ public class CognitoLoginTest {
 		assertTrue(cookie.getValue().length() >= 43, "Should be a long random id");
 		assertTrue(cookie.isHttpOnly(), "Must be HttpOnly");
 		assertTrue(cookie.isSecure(), "Must be Secure");
-		assertEquals("/", cookie.getPath());
+		assertEquals("/", cookie.getPath(), "__Host- cookies must have Path=/");
+		assertNull(cookie.getDomain(), "__Host- cookies must not have a Domain");
+		assertTrue(CognitoSessions.SESSION_COOKIE.startsWith("__Host-"), "Should be limited to this host");
 		assertEquals(CognitoSessions.SESSION_DURATION.getSeconds(), cookie.getMaxAge());
 		assertTrue(Arrays.asList(cookie.getExtensions()).contains("SameSite=Strict"), "Must be SameSite=Strict");
 	}
@@ -445,7 +447,10 @@ public class CognitoLoginTest {
 		// Sign out clears the cookie and the session
 		MockHttpResponse loggedOut = server.send(post("/auth/logout").cookie(CognitoSessions.SESSION_COOKIE, sessionId));
 		assertEquals(HttpStatus.NO_CONTENT, loggedOut.getStatus());
-		assertEquals(0, loggedOut.getCookie(CognitoSessions.SESSION_COOKIE).getMaxAge(), "Should clear cookie");
+		WritableHttpCookie cleared = loggedOut.getCookie(CognitoSessions.SESSION_COOKIE);
+		assertEquals(0, cleared.getMaxAge(), "Should clear cookie");
+		assertTrue(cleared.isSecure() && "/".equals(cleared.getPath()) && (cleared.getDomain() == null),
+				"Browser only accepts clearing a __Host- cookie that meets its rules");
 		assertTrue(store().get(key).isEmpty(), "Session should be removed");
 		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", sessionId).getStatus());
 

@@ -36,9 +36,15 @@ import tools.jackson.databind.ObjectMapper;
 public class CognitoSessions {
 
 	/**
-	 * Name of the cookie holding the session id.
+	 * <p>
+	 * Name of the cookie holding the session token.
+	 * <p>
+	 * The <code>__Host-</code> prefix makes the browser accept the cookie only
+	 * when it is <code>Secure</code>, has <code>Path=/</code> and no
+	 * <code>Domain</code>, and comes from this exact host. So another site on a
+	 * sibling subdomain cannot set or replace it.
 	 */
-	public static final String SESSION_COOKIE = "officecloud_session";
+	public static final String SESSION_COOKIE = "__Host-officecloud_session";
 
 	/**
 	 * How long a session lasts. Matches Cognito's default refresh token validity
