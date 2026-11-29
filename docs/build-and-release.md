@@ -18,6 +18,21 @@ Layout, as in OfficeFloor: `bom/pom.xml` is the parent of every module and holds
 OfficeFloor's own build is a good reference: `~/OfficeFloor/bom/pom.xml` drives its reactor, and `~/OfficeFloor/CONTRIBUTING.md` describes it.
 OfficeFloor skips some integration tests unless environment variables such as `OFFICEFLOOR_DOCKER_AVAILABLE` or `OFFICEFLOOR_AWS_AVAILABLE` are set. OfficeCloud does the same: tests marked `@UsesAwsEmulatorTest` are skipped when `OFFICECLOUD_EMULATOR_AVAILABLE` is `false`. `OFFICECLOUD_AWS_AVAILABLE` is planned for real AWS tests.
 
+## Front end plugins
+
+Front end plugins are in `frontend/`, built with their own tools, not Maven. The first is `frontend/vite-plugin`, the npm package `officecloud-vite-plugin`.
+
+| | |
+| --- | --- |
+| Language | Plain JavaScript modules, with a hand written `index.d.ts`, so there is no compile step |
+| Node | 20 or later |
+| Dependencies | None at run time. Vite is a peer dependency, and a development dependency for the tests, pinned with `package-lock.json` committed |
+| Licence | Apache 2.0. Dependencies must be Apache 2.0 compatible, such as MIT |
+| Tests | `npm test`, Node's own test runner, building a small front end with Vite |
+| Telemetry | None. The plugin only writes a file, and never calls AWS or anything else |
+
+The package is marked private until its npm name is settled, so it cannot be published by accident. CI is to run `npm ci` and `npm test` in `frontend/vite-plugin` alongside the Maven build. Releasing to npm is to be added to `release.yml`, with npm's trusted publishing from GitHub Actions rather than a stored token.
+
 ## Continuous integration
 
 GitHub Actions, modelled on OfficeFloor's `.github/workflows/`:

@@ -91,6 +91,8 @@ public class LocalFunctionUrl implements AutoCloseable {
 
 		private boolean isContentHashRequired = true;
 
+		private int port = 0;
+
 		/**
 		 * Instantiate.
 		 *
@@ -128,6 +130,21 @@ public class LocalFunctionUrl implements AutoCloseable {
 		 */
 		public Configuration contentHashRequired(boolean isContentHashRequired) {
 			this.isContentHashRequired = isContentHashRequired;
+			return this;
+		}
+
+		/**
+		 * Specifies the port to listen on, on loopback only, such as for a person
+		 * to keep a bookmark. By default any free port.
+		 *
+		 * @param port Port, or <code>0</code> for any free port.
+		 * @return <code>this</code>.
+		 */
+		public Configuration port(int port) {
+			if ((port < 0) || (port > 65535)) {
+				throw new IllegalArgumentException("Invalid port " + port);
+			}
+			this.port = port;
 			return this;
 		}
 	}
@@ -177,7 +194,7 @@ public class LocalFunctionUrl implements AutoCloseable {
 		ssl.init(keys.getKeyManagers(), null, null);
 
 		// Start the server, on loopback only
-		this.server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		this.server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), configuration.port), 0);
 		this.server.setHttpsConfigurator(new HttpsConfigurator(ssl));
 		this.executor = Executors.newFixedThreadPool(4);
 		this.server.setExecutor(this.executor);

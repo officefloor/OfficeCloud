@@ -89,6 +89,17 @@ public class FrontDoor implements ModelPart {
 	public static final String DISTRIBUTION_ID_OUTPUT = "DistributionId";
 
 	/**
+	 * Logical id of the response headers policy of the front end.
+	 */
+	public static final String SECURITY_HEADERS = "SecurityHeaders";
+
+	/**
+	 * AWS managed cache policy <code>CachingOptimized</code>, for a front end's
+	 * files.
+	 */
+	public static final String CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
+
+	/**
 	 * Logical id of the pricing plan.
 	 */
 	public static final String PLAN = "Plan";
@@ -391,6 +402,26 @@ public class FrontDoor implements ModelPart {
 		// Behaviours: without a front end, the first API takes the other paths
 		Map<String, Object> defaultBehaviour = (this.defaultBehaviour != null) ? this.defaultBehaviour
 				: apiBehaviour(this.apis.get(0).id);
+
+		// A front end's pages carry the content security policy and security headers
+		if (this.defaultBehaviour != null) {
+			Map<String, Object> security = new LinkedHashMap<>();
+			security.put("ContentSecurityPolicy", Map.of("ContentSecurityPolicy",
+					ContentSecurityPolicy.of(template).getPolicy(), "Override", true));
+			security.put("StrictTransportSecurity",
+					Map.of("AccessControlMaxAgeSec", 31536000, "IncludeSubdomains", true, "Override", true));
+			security.put("ContentTypeOptions", Map.of("Override", true));
+			security.put("FrameOptions", Map.of("FrameOption", "DENY", "Override", true));
+			security.put("ReferrerPolicy", Map.of("ReferrerPolicy", "strict-origin-when-cross-origin", "Override", true));
+			Map<String, Object> headers = new LinkedHashMap<>();
+			headers.put("Name", CloudFormationTemplate.sub("${AWS::StackName}-security"));
+			headers.put("Comment", "Content security policy and security headers of the front end");
+			headers.put("SecurityHeadersConfig", security);
+			set(template, SECURITY_HEADERS, "AWS::CloudFront::ResponseHeadersPolicy",
+					Map.of("ResponseHeadersPolicyConfig", headers));
+			defaultBehaviour = new LinkedHashMap<>(defaultBehaviour);
+			defaultBehaviour.put("ResponseHeadersPolicyId", CloudFormationTemplate.ref(SECURITY_HEADERS));
+		}
 		List<Object> behaviours = new ArrayList<>();
 		for (int i = 0; i < this.apis.size(); i++) {
 			ApiOrigin api = this.apis.get(i);

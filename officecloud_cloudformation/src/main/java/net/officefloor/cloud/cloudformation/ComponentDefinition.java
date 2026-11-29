@@ -59,7 +59,8 @@ public class ComponentDefinition {
 	 * Loads each part saved by its id.
 	 */
 	private static final Map<String, BiConsumer<CloudFormationTemplate, Map<String, Object>>> PART_LOADERS = Map.of(
-			FrontDoor.PART_ID, FrontDoor::load, WebAcl.PART_ID, WebAcl::load, Workloads.PART_ID, Workloads::load);
+			FrontDoor.PART_ID, FrontDoor::load, WebAcl.PART_ID, WebAcl::load, Workloads.PART_ID, Workloads::load,
+			ContentSecurityPolicy.PART_ID, ContentSecurityPolicy::load);
 
 	private static final ObjectMapper mapper = new ObjectMapper();
 

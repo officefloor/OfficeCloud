@@ -276,6 +276,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_aws` | The other AWS implementations, the deploy tool, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
 | `officecloud_maven_plugin` | Artifact `officecloud-maven-plugin`. Goal `officecloud:describe` writes an OfficeFloor application's component definition into its jar while building. The key command, goal `officecloud:assemble`, puts the application together from its components' definitions and writes the stacks and their manifest to `target/officecloud/<environment>`. The `deploy` goal comes with the deployer |
+| `frontend/vite-plugin` | npm package `officecloud-vite-plugin`. Describes a front end's infrastructure while Vite builds it, writing its definition into the bundle: its private bucket, origin access control, the CloudFront Function for its own routes, its place as the default origin, and its content security policy sources. Works in any Vite build, including TanStack's |
 | `tutorials` | Runnable tutorial projects. Not released to Maven Central |
 
 If `officecloud_aws` grows too large for fast Lambda start, split it per capability later.
@@ -293,7 +294,7 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
     * The same tutorial application also passes its tests on Lambda in AWS, with no code change.
 4. **Template tests.** Each module's part of the model is checked from configuration alone, by compiling, without AWS. The assembled template is validated, and its IAM statements checked for least access.
 5. **Continuous integration** on GitHub Actions. AWS Emulator runs in Docker, or natively on Linux runners through `AwsEmulatorConnectExtension`.
-6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack.
+6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack. Whole applications are also checked end to end in a separate repository, OfficeCloud Check, with the same Playwright tests locally and in AWS.
 
 ## Website and tutorials
 
