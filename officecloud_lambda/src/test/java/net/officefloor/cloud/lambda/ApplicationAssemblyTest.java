@@ -1,0 +1,182 @@
+package net.officefloor.cloud.lambda;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import net.officefloor.cloud.cloudformation.ApplicationAssembly;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.ComponentDefinition;
+import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.WebAcl;
+import net.officefloor.compile.OfficeFloorCompiler;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Tests putting an application together from the definitions of its
+ * components, as the key command does.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class ApplicationAssemblyTest {
+
+	private static final ObjectMapper mapper = new ObjectMapper();
+
+	/**
+	 * Compiles the test application into a component's definition, as its build
+	 * does.
+	 */
+	private static ComponentDefinition component(String name, Consumer<CloudFormationTemplate> add,
+			String... properties) {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null);
+		AwsDeployment.setCurrent(collect);
+		DockerTestApplication.describing = true;
+		try {
+			OfficeFloorCompiler compiler = OfficeFloorCompiler.newOfficeFloorCompiler(null);
+			for (int i = 0; i < properties.length; i += 2) {
+				compiler.addProperty(properties[i], properties[i + 1]);
+			}
+			if (compiler.compile("OfficeFloor") == null) {
+				throw new IllegalStateException("Failed to compile");
+			}
+		} finally {
+			DockerTestApplication.describing = false;
+			AwsDeployment.setCurrent(previous);
+		}
+		if (add != null) {
+			add.accept(collect.getTemplate());
+		}
+		return ComponentDefinition.read(ComponentDefinition.write(collect.getTemplate(), name));
+	}
+
+	/**
+	 * Definition of a component only adding WAF rules.
+	 */
+	private static ComponentDefinition rules(String name, int count) {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		for (int i = 0; i < count; i++) {
+			WebAcl.of(template).rateLimit(name.replace("-", "") + i, 10, "POST", List.of("/" + name + "/" + i));
+		}
+		return ComponentDefinition.read(ComponentDefinition.write(template, name));
+	}
+
+	private static JsonNode json(CloudFormationTemplate template) {
+		return mapper.readTree(template.toJson());
+	}
+
+	@Test
+	public void sameAsCompilingDirectly() {
+		ApplicationAssembly assembly = new ApplicationAssembly(List.of(component("app", null)));
+
+		// Compiled directly, for comparison
+		AwsDeployment collect = new AwsDeployment(null, null);
+		AwsDeployment.setCurrent(collect);
+		DockerTestApplication.describing = true;
+		try {
+			OfficeFloorCompiler.newOfficeFloorCompiler(null).compile("OfficeFloor");
+		} finally {
+			DockerTestApplication.describing = false;
+			AwsDeployment.setCurrent(null);
+		}
+		CloudFormationTemplate direct = collect.getTemplate();
+		assertEquals(json(direct), json(assembly.getTemplate()));
+		for (String stack : new String[] { FrontDoor.EDGE_FIRST_STACK, FrontDoor.EDGE_LAST_STACK }) {
+			assertEquals(mapper.readTree(direct.getStacks().get(stack).toJson()),
+					mapper.readTree(assembly.getTemplate().getStacks().get(stack).toJson()), stack);
+		}
+	}
+
+	@Test
+	public void eachApplicationKeepsLeastAccess() {
+		ComponentDefinition app = component("app", null);
+		ComponentDefinition orders = component("orders", (template) -> {
+			template.allow(List.of("sqs:SendMessage"), CloudFormationTemplate.getAtt("QueueOrders", "Arn"));
+			template.setting("officecloud.orders.queue", "orders");
+		}, LambdaDeployment.PROPERTY_NAME, "orders", LambdaDeployment.PROPERTY_PATHS, "/orders/*");
+		JsonNode resources = json(new ApplicationAssembly(List.of(app, orders)).getTemplate()).path("Resources");
+
+		// Each role holds only its own component's statements
+		String appRole = resources.path("RoleApp").path("Properties").path("Policies").toString();
+		String ordersRole = resources.path("RoleOrders").path("Properties").path("Policies").toString();
+		assertFalse(appRole.contains("sqs:SendMessage"), appRole);
+		assertTrue(ordersRole.contains("sqs:SendMessage"), ordersRole);
+		assertTrue(appRole.contains("dynamodb:GetItem") && ordersRole.contains("dynamodb:GetItem"),
+				"Both use the shared table");
+
+		// Each function receives only its own component's settings
+		String variable = AwsDeployment.environmentVariable("officecloud.orders.queue");
+		assertTrue(resources.path("FunctionApp").path("Properties").path("Environment").path("Variables")
+				.path(variable).isMissingNode());
+		assertEquals("orders", resources.path("FunctionOrders").path("Properties").path("Environment")
+				.path("Variables").path(variable).asString());
+
+		// One distribution, both behind it
+		JsonNode config = resources.path("Distribution").path("Properties").path("DistributionConfig");
+		assertEquals(2, config.path("Origins").size());
+		assertEquals("LambdaApp", config.path("DefaultCacheBehavior").path("TargetOriginId").asString());
+		assertEquals("/orders/*", config.path("CacheBehaviors").path(0).path("PathPattern").asString());
+	}
+
+	@Test
+	public void sharedLimitNamesComponents() {
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> new ApplicationAssembly(List.of(component("app", null), rules("search", 3), rules("reports", 3))));
+		assertTrue(failure.getMessage().contains("allows 5 WAF rules, but the components add 6"), failure.getMessage());
+		assertTrue(failure.getMessage().contains("from search") && failure.getMessage().contains("from reports"),
+				failure.getMessage());
+	}
+
+	@Test
+	public void overlappingPathsNameComponents() {
+		IllegalStateException failure = assertThrows(IllegalStateException.class, () -> new ApplicationAssembly(
+				List.of(component("app", null), component("orders", null, LambdaDeployment.PROPERTY_NAME, "orders"))));
+		assertTrue(failure.getMessage().contains("of app") && failure.getMessage().contains("of orders"),
+				failure.getMessage());
+	}
+
+	@Test
+	public void componentsNamedOnce() {
+		assertThrows(IllegalStateException.class,
+				() -> new ApplicationAssembly(List.of(rules("search", 1), rules("search", 1))));
+	}
+
+	@Test
+	public void writesStacksAndManifest(@TempDir Path directory) throws Exception {
+		new ApplicationAssembly(List.of(component("app", null))).write(directory);
+		for (String file : new String[] { "EdgeFirst.json", "Main.json", "EdgeLast.json",
+				ApplicationAssembly.MANIFEST_FILE }) {
+			assertTrue(Files.isRegularFile(directory.resolve(file)), file);
+		}
+		try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+			assertTrue(files.noneMatch((file) -> file.toString().endsWith(".tmp")), "No temporary files left");
+		}
+
+		JsonNode manifest = mapper.readTree(Files.readString(directory.resolve(ApplicationAssembly.MANIFEST_FILE)));
+		assertEquals(ApplicationAssembly.MANIFEST_FORMAT, manifest.path("Format").asString());
+		assertEquals("app", manifest.path("Components").path(0).asString());
+		JsonNode stacks = manifest.path("Stacks");
+		assertEquals(List.of("EdgeFirst", "Main", "EdgeLast"),
+				List.of(stacks.path(0).path("Stack").asString(), stacks.path(1).path("Stack").asString(),
+						stacks.path(2).path("Stack").asString()));
+		assertEquals("us-east-1", stacks.path(0).path("Region").asString());
+		assertTrue(stacks.path(1).path("Region").isMissingNode(), "Application's own Region");
+		assertEquals("InputEdgeFirstWebAclArn", stacks.path(1).path("Inputs").path(0).path("Parameter").asString());
+		assertEquals(Set.of("CodeBucket", "CodeKeyApp"), Set.of(stacks.path(1).path("Parameters").path(0).asString(),
+				stacks.path(1).path("Parameters").path(1).asString()));
+		assertEquals(2, stacks.path(1).path("Parameters").size(), "Inputs are given by the stacks before");
+	}
+
+}

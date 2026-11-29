@@ -275,7 +275,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_watch` | Later. Gathers what each component's CloudWatch alarms report and turns it into alerts the owner can act on, in plain words, with what to consider and a way to get help. See open question 42 in [decisions](decisions.md) |
 | `officecloud_aws` | The other AWS implementations, the deploy tool, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
-| `officecloud_maven_plugin` | The `template` and `deploy` goals |
+| `officecloud_maven_plugin` | Artifact `officecloud-maven-plugin`. The key command, goal `officecloud:assemble`: puts the application together from its components' definitions and writes the stacks and their manifest to `target/officecloud/<environment>`. The `deploy` goal comes with the deployer |
 | `tutorials` | Runnable tutorial projects. Not released to Maven Central |
 
 If `officecloud_aws` grows too large for fast Lambda start, split it per capability later.

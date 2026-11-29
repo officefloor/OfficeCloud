@@ -28,7 +28,12 @@ import java.util.Map;
  *
  * @author Daniel Sagenschneider
  */
-public class FrontDoor {
+public class FrontDoor implements ModelPart {
+
+	/**
+	 * Id the part is saved under.
+	 */
+	public static final String PART_ID = "front-door";
 
 	/**
 	 * Logical id of the distribution.
@@ -209,6 +214,7 @@ public class FrontDoor {
 	 */
 	public static FrontDoor of(CloudFormationTemplate template) {
 		FrontDoor frontDoor = template.part(FrontDoor.class, FrontDoor::new);
+		frontDoor.setComponent(template.getComponent());
 		template.beforeWrite("front-door", (complete) -> complete.part(FrontDoor.class, FrontDoor::new).write(complete));
 		template.output(ADDRESS_OUTPUT, CloudFormationTemplate.sub("https://${" + DISTRIBUTION + ".DomainName}"));
 		return frontDoor;
@@ -225,10 +231,13 @@ public class FrontDoor {
 
 		private final List<String> paths;
 
-		private ApiOrigin(String id, Map<String, Object> origin, List<String> paths) {
+		private final String component;
+
+		private ApiOrigin(String id, Map<String, Object> origin, List<String> paths, String component) {
 			this.id = id;
 			this.origin = origin;
 			this.paths = paths;
+			this.component = component;
 		}
 	}
 
@@ -239,6 +248,25 @@ public class FrontDoor {
 	private Map<String, Object> defaultBehaviour = null;
 
 	private Plan plan = null;
+
+	private String defaultId = null;
+
+	private Map<String, Object> defaultOriginGiven = null;
+
+	private Map<String, Object> defaultBehaviourGiven = null;
+
+	/**
+	 * Component of the template this was last obtained for, which is adding.
+	 */
+	private String component = null;
+
+	private synchronized void setComponent(String component) {
+		this.component = component;
+	}
+
+	private static String describe(String component) {
+		return (component != null) ? component : "the application";
+	}
 
 	private FrontDoor() {
 	}
@@ -262,12 +290,12 @@ public class FrontDoor {
 			}
 			for (String path : paths) {
 				if (existing.paths.contains(path)) {
-					throw new IllegalStateException(
-							"Path " + path + " is served by both " + existing.id + " and " + id);
+					throw new IllegalStateException("Path " + path + " is served by both " + existing.id + " of "
+							+ describe(existing.component) + " and " + id + " of " + describe(this.component));
 				}
 			}
 		}
-		this.apis.add(new ApiOrigin(id, new LinkedHashMap<>(origin), List.copyOf(paths)));
+		this.apis.add(new ApiOrigin(id, new LinkedHashMap<>(origin), List.copyOf(paths), this.component));
 	}
 
 	/**
@@ -292,6 +320,9 @@ public class FrontDoor {
 		}
 		this.defaultOrigin = withId;
 		this.defaultBehaviour = target;
+		this.defaultId = id;
+		this.defaultOriginGiven = new LinkedHashMap<>(origin);
+		this.defaultBehaviourGiven = new LinkedHashMap<>(behaviour);
 	}
 
 	/**
@@ -379,7 +410,7 @@ public class FrontDoor {
 		WebAcl webAcl = WebAcl.of(template);
 		if (webAcl.getRuleCount() > plan.maxRules) {
 			throw new IllegalStateException("The CloudFront " + plan.property + " plan allows " + plan.maxRules
-					+ " WAF rules, but the components add " + webAcl.getRuleCount());
+					+ " WAF rules, but the components add " + webAcl.getRuleCount() + ": " + webAcl.describeRules());
 		}
 		if ((behaviours.size() + 1) > plan.maxBehaviours) {
 			throw new IllegalStateException("The CloudFront " + plan.property + " plan allows " + plan.maxBehaviours
@@ -465,6 +496,54 @@ public class FrontDoor {
 		} else {
 			existing.getProperties().clear();
 			existing.getProperties().putAll(properties);
+		}
+	}
+
+	@Override
+	public String getPartId() {
+		return PART_ID;
+	}
+
+	@Override
+	public synchronized Map<String, Object> save() {
+		Map<String, Object> saved = new LinkedHashMap<>();
+		List<Object> apis = new ArrayList<>();
+		for (ApiOrigin api : this.apis) {
+			apis.add(Map.of("Id", api.id, "Origin", api.origin, "Paths", api.paths));
+		}
+		saved.put("Apis", apis);
+		if (this.defaultId != null) {
+			saved.put("Default", Map.of("Id", this.defaultId, "Origin", this.defaultOriginGiven, "Behaviour",
+					this.defaultBehaviourGiven));
+		}
+		if (this.plan != null) {
+			saved.put("Plan", this.plan.property);
+		}
+		return saved;
+	}
+
+	/**
+	 * Loads what was saved, for the component being loaded.
+	 *
+	 * @param template Application's {@link CloudFormationTemplate}.
+	 * @param data     Saved by {@link #save()}.
+	 */
+	@SuppressWarnings("unchecked")
+	static void load(CloudFormationTemplate template, Map<String, Object> data) {
+		FrontDoor frontDoor = of(template);
+		for (Object item : (List<Object>) data.getOrDefault("Apis", List.of())) {
+			Map<String, Object> api = (Map<String, Object>) item;
+			frontDoor.addApi((String) api.get("Id"), (Map<String, Object>) api.get("Origin"),
+					(List<String>) api.get("Paths"));
+		}
+		Map<String, Object> defaultOrigin = (Map<String, Object>) data.get("Default");
+		if (defaultOrigin != null) {
+			frontDoor.defaultOrigin((String) defaultOrigin.get("Id"), (Map<String, Object>) defaultOrigin.get("Origin"),
+					(Map<String, Object>) defaultOrigin.get("Behaviour"));
+		}
+		Object plan = data.get("Plan");
+		if (plan != null) {
+			frontDoor.plan(Plan.parse((String) plan));
 		}
 	}
 

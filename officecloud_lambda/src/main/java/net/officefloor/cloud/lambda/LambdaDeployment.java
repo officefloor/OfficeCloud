@@ -4,13 +4,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.EmulatorStandIn;
 import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.Workloads;
 import net.officefloor.frame.api.source.SourceProperties;
 
 /**
@@ -338,8 +338,9 @@ public class LambdaDeployment {
 		// Behind WAF, on the chosen plan
 		frontDoor.plan(configuration.plan);
 
-		// Complete the role and settings once every module has described itself
-		template.beforeWrite("lambda:" + name, (complete) -> complete(complete, name));
+		// Role and settings completed once every module has described itself
+		Workloads.of(template).lambda(template.getComponent(), roleId, List.of(logsPolicy(logGroupId)), functionId,
+				Map.of("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS));
 
 		// AWS Emulator does not run Java functions, so they run in Docker instead
 		template.emulatorStandIn("AWS::Lambda::Function", FUNCTION_STAND_IN);
@@ -358,38 +359,6 @@ public class LambdaDeployment {
 				Map.of("Version", "2012-10-17", "Statement",
 						List.of(Map.of("Effect", "Allow", "Action", List.of("logs:CreateLogStream", "logs:PutLogEvents"),
 								"Resource", CloudFormationTemplate.getAtt(logGroupId, "Arn")))));
-	}
-
-	/**
-	 * Completes the role and settings of the function.
-	 *
-	 * @param template {@link CloudFormationTemplate}.
-	 * @param name     Application name.
-	 */
-	private static void complete(CloudFormationTemplate template, String name) {
-		Map<String, CloudFormationTemplate.Resource> resources = template.getResources();
-
-		// Role: its own logs, and what the modules declared
-		CloudFormationTemplate.Resource role = resources.get(roleId(name));
-		if (role != null) {
-			List<Object> policies = new ArrayList<>();
-			policies.add(logsPolicy(logGroupId(name)));
-			if (!template.getStatements().isEmpty()) {
-				policies.add(Map.of("PolicyName", "application", "PolicyDocument", template.policyDocument()));
-			}
-			role.getProperties().put("Policies", policies);
-		}
-
-		// Function: every setting as an environment variable
-		CloudFormationTemplate.Resource function = resources.get(functionId(name));
-		if (function != null) {
-			Map<String, Object> variables = new TreeMap<>();
-			for (Map.Entry<String, Object> setting : template.getSettings().entrySet()) {
-				variables.put(AwsDeployment.environmentVariable(setting.getKey()), setting.getValue());
-			}
-			variables.put("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS);
-			function.getProperties().put("Environment", Map.of("Variables", variables));
-		}
 	}
 
 	/**

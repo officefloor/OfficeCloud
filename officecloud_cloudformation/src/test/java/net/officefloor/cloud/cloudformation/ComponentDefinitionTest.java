@@ -1,0 +1,116 @@
+package net.officefloor.cloud.cloudformation;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Tests the {@link ComponentDefinition}, OfficeCloud's shared format.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class ComponentDefinitionTest {
+
+	/**
+	 * Template as a component's build describes it.
+	 */
+	private static CloudFormationTemplate described() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		template.addResource("Table", "AWS::DynamoDB::Table", Map.of("TableName", "items")).dependsOn("Other");
+		template.allow(List.of("dynamodb:GetItem"), CloudFormationTemplate.getAtt("Table", "Arn"));
+		template.setting("officecloud.table", CloudFormationTemplate.ref("Table"));
+		template.parameter("CodeBucket", "Bucket the code is uploaded to");
+		template.secretsPath("/officecloud/");
+		template.requireSecret("key", CloudFormationTemplate.SecretSource.GENERATED_KEY, "Key for sessions");
+		WebAcl.of(template).rateLimit("SignIn", 20, "POST", List.of("/auth/login"));
+		FrontDoor.of(template).addApi("Api", Map.of("DomainName", "api.example.com"), List.of("/api/*"));
+		return template;
+	}
+
+	@Test
+	public void loadsWhatWasAdded() {
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(described(), "app"));
+		assertEquals("app", definition.getComponent());
+
+		// Loaded, it gives the same as described directly
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		CloudFormationTemplate direct = described();
+		assertEquals(direct.toJson(), loaded.toJson());
+		assertEquals(direct.getStacks().get(FrontDoor.EDGE_FIRST_STACK).toJson(),
+				loaded.getStacks().get(FrontDoor.EDGE_FIRST_STACK).toJson(), "Rules restored");
+
+		// Each entry recorded as the component's
+		assertEquals("app", loaded.getResources().get("Table").getComponent());
+		assertEquals("app", loaded.getStatements().get(0).getComponent());
+		assertEquals(java.util.Set.of("app"), loaded.getSettingComponents("officecloud.table"));
+	}
+
+	@Test
+	public void neverHoldsSecretValues() {
+		String json = ComponentDefinition.write(described(), "app");
+		assertTrue(json.contains("\"Name\":\"key\""), json);
+		assertTrue(json.contains("\"Source\":\"GENERATED_KEY\""), json);
+		assertTrue(!json.contains("Value"), "Only that the secret is needed");
+	}
+
+	@Test
+	public void onlyWhatWasAdded() {
+		CloudFormationTemplate template = described();
+		template.toJson(); // completes
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> ComponentDefinition.write(template, "app"));
+		assertTrue(failure.getMessage().contains("before completing"), failure.getMessage());
+	}
+
+	@Test
+	public void refusesWhatItCannotRead() {
+		assertThrows(IllegalArgumentException.class, () -> ComponentDefinition.read("not json"));
+		assertThrows(IllegalArgumentException.class, () -> ComponentDefinition.read("{\"Format\":\"other\"}"));
+		IllegalArgumentException newer = assertThrows(IllegalArgumentException.class, () -> ComponentDefinition
+				.read("{\"Format\":\"officecloud.component\",\"Version\":99,\"Component\":\"app\"}"));
+		assertTrue(newer.getMessage().contains("newer"), newer.getMessage());
+		assertThrows(IllegalArgumentException.class, () -> ComponentDefinition
+				.read("{\"Format\":\"officecloud.component\",\"Version\":1,\"Component\":\"Has Spaces\"}"));
+		assertThrows(IllegalArgumentException.class, () -> ComponentDefinition.read(
+				"{\"Format\":\"officecloud.component\",\"Version\":1,\"Component\":\"app\",\"Parts\":{\"unknown\":{}}}")
+				.load(new CloudFormationTemplate()));
+	}
+
+	@Test
+	public void foundInFolder(@TempDir Path folder) throws Exception {
+		Path file = folder.resolve(ComponentDefinition.FOLDER_LOCATIONS.get(1));
+		Files.createDirectories(file.getParent());
+		Files.writeString(file, ComponentDefinition.write(described(), "frontend"));
+		assertEquals("frontend", ComponentDefinition.find(folder).getComponent());
+	}
+
+	@Test
+	public void foundInJar(@TempDir Path folder) throws Exception {
+		Path jar = folder.resolve("app-1.0.0.jar");
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+			zip.putNextEntry(new ZipEntry(ComponentDefinition.JAR_ENTRY));
+			zip.write(ComponentDefinition.write(described(), "app").getBytes(StandardCharsets.UTF_8));
+			zip.closeEntry();
+		}
+		assertEquals("app", ComponentDefinition.find(jar).getComponent());
+	}
+
+	@Test
+	public void notFound(@TempDir Path folder) {
+		Exception failure = assertThrows(java.io.IOException.class, () -> ComponentDefinition.find(folder));
+		assertTrue(failure.getMessage().contains("Build the component first"), failure.getMessage());
+	}
+
+}

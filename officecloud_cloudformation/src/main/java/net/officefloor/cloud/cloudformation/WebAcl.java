@@ -18,7 +18,12 @@ import java.util.Map;
  *
  * @author Daniel Sagenschneider
  */
-public class WebAcl {
+public class WebAcl implements ModelPart {
+
+	/**
+	 * Id the part is saved under.
+	 */
+	public static final String PART_ID = "web-acl";
 
 	/**
 	 * Lowest limit WAF allows for a rate rule.
@@ -37,13 +42,29 @@ public class WebAcl {
 	 * @return {@link WebAcl}.
 	 */
 	public static WebAcl of(CloudFormationTemplate template) {
-		return template.part(WebAcl.class, WebAcl::new);
+		WebAcl webAcl = template.part(WebAcl.class, WebAcl::new);
+		webAcl.setComponent(template.getComponent());
+		return webAcl;
 	}
 
 	/**
 	 * Rules by name, in the order added.
 	 */
 	private final Map<String, Map<String, Object>> rules = new LinkedHashMap<>();
+
+	/**
+	 * Component that added each rule.
+	 */
+	private final Map<String, String> ruleComponents = new LinkedHashMap<>();
+
+	/**
+	 * Component of the template this was last obtained for, which is adding.
+	 */
+	private String component = null;
+
+	private synchronized void setComponent(String component) {
+		this.component = component;
+	}
 
 	private WebAcl() {
 	}
@@ -98,14 +119,44 @@ public class WebAcl {
 		rule.put("Statement", Map.of("RateBasedStatement", rate));
 		rule.put("VisibilityConfig", visibility(name));
 
+		this.addRule(rule);
+	}
+
+	/**
+	 * Adds a rule, without its priority.
+	 *
+	 * @param rule Rule.
+	 * @throws IllegalStateException If a different rule has the name.
+	 */
+	private void addRule(Map<String, Object> rule) throws IllegalStateException {
+		String name = (String) rule.get("Name");
 		Map<String, Object> existing = this.rules.get(name);
 		if (existing != null) {
 			if (existing.equals(rule)) {
 				return; // same rule described again
 			}
-			throw new IllegalStateException("WAF rule " + name + " is described differently");
+			throw new IllegalStateException("WAF rule " + name + " is described differently by "
+					+ describe(this.ruleComponents.get(name)) + " and " + describe(this.component));
 		}
 		this.rules.put(name, rule);
+		this.ruleComponents.put(name, this.component);
+	}
+
+	private static String describe(String component) {
+		return (component != null) ? component : "the application";
+	}
+
+	/**
+	 * Lists each rule with the component that added it, for messages.
+	 *
+	 * @return Rules and their components.
+	 */
+	public synchronized String describeRules() {
+		List<String> described = new ArrayList<>();
+		for (Map.Entry<String, String> entry : this.ruleComponents.entrySet()) {
+			described.add(entry.getKey() + ((entry.getValue() != null) ? " from " + entry.getValue() : ""));
+		}
+		return String.join(", ", described);
 	}
 
 	/**
@@ -152,6 +203,32 @@ public class WebAcl {
 	 *
 	 * @return Rules, as JSON ready values.
 	 */
+	@Override
+	public String getPartId() {
+		return PART_ID;
+	}
+
+	@Override
+	public synchronized Map<String, Object> save() {
+		return Map.of("Rules", new ArrayList<>(this.rules.values()));
+	}
+
+	/**
+	 * Loads saved rules, for the component being loaded.
+	 *
+	 * @param template Application's {@link CloudFormationTemplate}.
+	 * @param data     Saved by {@link #save()}.
+	 */
+	@SuppressWarnings("unchecked")
+	static void load(CloudFormationTemplate template, Map<String, Object> data) {
+		WebAcl webAcl = of(template);
+		synchronized (webAcl) {
+			for (Object rule : (List<Object>) data.getOrDefault("Rules", List.of())) {
+				webAcl.addRule(new LinkedHashMap<>((Map<String, Object>) rule));
+			}
+		}
+	}
+
 	public synchronized List<Object> getRules() {
 		List<Object> rules = new ArrayList<>();
 		int priority = 0;

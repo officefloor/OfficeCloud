@@ -85,9 +85,30 @@ public class CloudFormationTemplate {
 
 		private final List<String> dependsOn = new ArrayList<>();
 
-		private Resource(String type, Map<String, Object> properties) {
+		private final String component;
+
+		private Resource(String type, Map<String, Object> properties, String component) {
 			this.type = type;
 			this.properties = properties;
+			this.component = component;
+		}
+
+		/**
+		 * Obtains the component that added the resource.
+		 *
+		 * @return Component, or <code>null</code> if not added for a component.
+		 */
+		public String getComponent() {
+			return this.component;
+		}
+
+		/**
+		 * Obtains the resources this is created after.
+		 *
+		 * @return Logical ids.
+		 */
+		public List<String> getDependsOn() {
+			return Collections.unmodifiableList(this.dependsOn);
 		}
 
 		/**
@@ -132,9 +153,21 @@ public class CloudFormationTemplate {
 
 		private final Object resource;
 
-		private Statement(List<String> actions, Object resource) {
+		private final String component;
+
+		private Statement(List<String> actions, Object resource, String component) {
 			this.actions = List.copyOf(actions);
 			this.resource = resource;
+			this.component = component;
+		}
+
+		/**
+		 * Obtains the component the statement is for.
+		 *
+		 * @return Component, or <code>null</code> if for every component.
+		 */
+		public String getComponent() {
+			return this.component;
 		}
 
 		public List<String> getActions() {
@@ -218,6 +251,16 @@ public class CloudFormationTemplate {
 	private String secretsPath = null;
 
 	private final Map<String, Object> settings = new LinkedHashMap<>();
+
+	/**
+	 * Components needing each setting.
+	 */
+	private final Map<String, java.util.Set<String>> settingComponents = new LinkedHashMap<>();
+
+	/**
+	 * Component being added for, such as while loading its definition.
+	 */
+	private String component = null;
 
 	private final Map<String, AfterDeployment> afterDeployments = new LinkedHashMap<>();
 
@@ -484,7 +527,7 @@ public class CloudFormationTemplate {
 			}
 			throw new IllegalStateException("Resource " + logicalId + " is asked for with different settings");
 		}
-		Resource resource = new Resource(type, new LinkedHashMap<>(properties));
+		Resource resource = new Resource(type, new LinkedHashMap<>(properties), this.component);
 		this.resources.put(logicalId, resource);
 		this.changed();
 		return resource;
@@ -498,11 +541,12 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized void allow(List<String> actions, Object resource) {
 		for (Statement statement : this.statements) {
-			if (statement.actions.equals(actions) && statement.resource.equals(resource)) {
+			if (statement.actions.equals(actions) && statement.resource.equals(resource)
+					&& java.util.Objects.equals(statement.component, this.component)) {
 				return;
 			}
 		}
-		this.statements.add(new Statement(actions, resource));
+		this.statements.add(new Statement(actions, resource, this.component));
 		this.changed();
 	}
 
@@ -583,6 +627,11 @@ public class CloudFormationTemplate {
 		if (existing == null) {
 			this.changed();
 		}
+		if ((this.component != null)
+				&& this.settingComponents.computeIfAbsent(name, (key) -> new java.util.LinkedHashSet<>())
+						.add(this.component)) {
+			this.changed();
+		}
 	}
 
 	/**
@@ -592,6 +641,54 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized Map<String, Object> getSettings() {
 		return Collections.unmodifiableMap(new LinkedHashMap<>(this.settings));
+	}
+
+	/**
+	 * Obtains the settings a component needs.
+	 *
+	 * @param component Component. <code>null</code> for every setting.
+	 * @return Settings by name.
+	 */
+	public synchronized Map<String, Object> getSettings(String component) {
+		Map<String, Object> settings = new LinkedHashMap<>();
+		for (Map.Entry<String, Object> setting : this.settings.entrySet()) {
+			java.util.Set<String> components = this.settingComponents.get(setting.getKey());
+			if ((component == null) || (components == null) || components.contains(component)) {
+				settings.put(setting.getKey(), setting.getValue());
+			}
+		}
+		return Collections.unmodifiableMap(settings);
+	}
+
+	/**
+	 * Obtains the components needing a setting.
+	 *
+	 * @param name Name of the setting.
+	 * @return Components, empty if not added for a component.
+	 */
+	public synchronized java.util.Set<String> getSettingComponents(String name) {
+		java.util.Set<String> components = this.settingComponents.get(name);
+		return (components == null) ? java.util.Set.of() : java.util.Set.copyOf(components);
+	}
+
+	/**
+	 * Specifies the component what is added next is for, such as while loading
+	 * the component's definition, so each application's role holds only its own
+	 * statements.
+	 *
+	 * @param component Component. <code>null</code> for none.
+	 */
+	public synchronized void setComponent(String component) {
+		this.component = component;
+	}
+
+	/**
+	 * Obtains the component what is added is for.
+	 *
+	 * @return Component, or <code>null</code> if none.
+	 */
+	public synchronized String getComponent() {
+		return (this.main != null) ? this.main.getComponent() : this.component;
 	}
 
 	/**
@@ -796,6 +893,43 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Obtains the outputs.
+	 *
+	 * @return Outputs by name.
+	 */
+	public synchronized Map<String, Object> getOutputs() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.outputs));
+	}
+
+	/**
+	 * Obtains the parts several modules add to.
+	 *
+	 * @return Parts.
+	 */
+	public synchronized List<Object> getParts() {
+		return List.copyOf(this.parts.values());
+	}
+
+	/**
+	 * Obtains the ids of the steps completing the template.
+	 *
+	 * @return Ids.
+	 */
+	public synchronized List<String> getCompletionIds() {
+		return List.copyOf(this.completions.keySet());
+	}
+
+	/**
+	 * Indicates whether the template has been completed, so holds what completing
+	 * works out, not only what was added.
+	 *
+	 * @return <code>true</code> if completed.
+	 */
+	public synchronized boolean isCompleted() {
+		return (this.main != null) ? this.main.isCompleted() : (this.completedVersion >= 0);
+	}
+
+	/**
 	 * Obtains the resources.
 	 *
 	 * @return Resources by logical id.
@@ -840,7 +974,8 @@ public class CloudFormationTemplate {
 	 */
 	private synchronized CloudFormationTemplate copyInto(CloudFormationTemplate copy) {
 		for (Map.Entry<String, Resource> entry : this.resources.entrySet()) {
-			Resource resource = new Resource(entry.getValue().type, new LinkedHashMap<>(entry.getValue().properties));
+			Resource resource = new Resource(entry.getValue().type, new LinkedHashMap<>(entry.getValue().properties),
+					entry.getValue().component);
 			resource.dependsOn.addAll(entry.getValue().dependsOn);
 			copy.resources.put(entry.getKey(), resource);
 		}
@@ -849,6 +984,10 @@ public class CloudFormationTemplate {
 		copy.secrets.putAll(this.secrets);
 		copy.secretsPath = this.secretsPath;
 		copy.settings.putAll(this.settings);
+		for (Map.Entry<String, java.util.Set<String>> entry : this.settingComponents.entrySet()) {
+			copy.settingComponents.put(entry.getKey(), new java.util.LinkedHashSet<>(entry.getValue()));
+		}
+		copy.component = this.component;
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.parameters.putAll(this.parameters);
@@ -958,8 +1097,22 @@ public class CloudFormationTemplate {
 	 * @return Policy document, as a JSON ready value.
 	 */
 	public synchronized Map<String, Object> policyDocument() {
+		return this.policyDocument(null);
+	}
+
+	/**
+	 * Obtains the IAM policy document for a component's role: the statements
+	 * added for it, and those added for every component.
+	 *
+	 * @param component Component. <code>null</code> for every statement.
+	 * @return Policy document, as a JSON ready value.
+	 */
+	public synchronized Map<String, Object> policyDocument(String component) {
 		List<Object> statements = new ArrayList<>();
 		for (Statement statement : this.statements) {
+			if ((component != null) && (statement.component != null) && !statement.component.equals(component)) {
+				continue; // another component's
+			}
 			Map<String, Object> json = new LinkedHashMap<>();
 			json.put("Effect", "Allow");
 			json.put("Action", statement.actions);
