@@ -1,7 +1,11 @@
 package net.officefloor.cloud.authentication;
 
+import java.util.List;
 import java.util.function.Consumer;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.WebAcl;
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
 import net.officefloor.cloud.authentication.captcha.AltchaCaptchaManagedObjectSource;
 import net.officefloor.cloud.store.KeyValueStore;
@@ -34,6 +38,23 @@ public class CognitoHttpSecurity {
 	 * Default name of the table holding the sessions.
 	 */
 	public static final String DEFAULT_SESSIONS_TABLE = "officecloud_sessions";
+
+	/**
+	 * Most sign in attempts from one address over the WAF window of 5 minutes.
+	 */
+	public static final int SIGN_IN_RATE_LIMIT = 20;
+
+	/**
+	 * Most requests sending an email from one address over the WAF window. The
+	 * lowest WAF allows, protecting people from unwanted emails and the pool's
+	 * emails a day.
+	 */
+	public static final int SEND_EMAIL_RATE_LIMIT = 10;
+
+	/**
+	 * Most checks of an emailed code from one address over the WAF window.
+	 */
+	public static final int CHECK_CODE_RATE_LIMIT = 10;
 
 	/**
 	 * Adds Cognito security, with sessions in the default table.
@@ -180,6 +201,27 @@ public class CognitoHttpSecurity {
 			office.link(web.getHttpInput(false, route[0], base + route[1]).getInput(),
 					endpoints.getOfficeSectionInput(route[2]));
 		}
+
+		// Slow password guessing and email floods from one address
+		AwsDeployment.getCurrent().ifPresent((deployment) -> describeRateRules(deployment.getTemplate(), base));
+	}
+
+	/**
+	 * Adds the WAF rate rules for the sign in endpoints, so guessing is slowed
+	 * before it reaches the application. Cognito's lockout of each user is the
+	 * second protection.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @param basePath Base path, without a trailing <code>/</code>.
+	 */
+	public static void describeRateRules(CloudFormationTemplate template, String basePath) {
+		WebAcl webAcl = WebAcl.of(template);
+		webAcl.rateLimit("SignIn", SIGN_IN_RATE_LIMIT, "POST",
+				List.of(basePath + "/login", basePath + "/login/mfa", basePath + "/login/password"));
+		webAcl.rateLimit("SendEmail", SEND_EMAIL_RATE_LIMIT, "POST",
+				List.of(basePath + "/signup", basePath + "/signup/resend", basePath + "/password/forgot"));
+		webAcl.rateLimit("CheckCode", CHECK_CODE_RATE_LIMIT, "POST",
+				List.of(basePath + "/signup/confirm", basePath + "/password/reset"));
 	}
 
 	/**

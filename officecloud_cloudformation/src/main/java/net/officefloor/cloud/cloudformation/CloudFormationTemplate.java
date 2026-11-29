@@ -238,6 +238,235 @@ public class CloudFormationTemplate {
 	private int completedVersion = -1;
 
 	/**
+	 * Key of the application's own stack, in the application's Region.
+	 */
+	public static final String MAIN_STACK = "Main";
+
+	/**
+	 * Region of resources AWS creates only there, such as a web ACL for
+	 * CloudFront.
+	 */
+	public static final String US_EAST_1 = "us-east-1";
+
+	/**
+	 * An input of a stack: a parameter given the output of another stack.
+	 */
+	public static class StackInput {
+
+		private final String parameter;
+
+		private final String stack;
+
+		private final String output;
+
+		private StackInput(String parameter, String stack, String output) {
+			this.parameter = parameter;
+			this.stack = stack;
+			this.output = output;
+		}
+
+		/**
+		 * Obtains the parameter given the value.
+		 *
+		 * @return Parameter name.
+		 */
+		public String getParameter() {
+			return this.parameter;
+		}
+
+		/**
+		 * Obtains the key of the stack the value comes from.
+		 *
+		 * @return Stack key.
+		 */
+		public String getStack() {
+			return this.stack;
+		}
+
+		/**
+		 * Obtains the output of that stack giving the value.
+		 *
+		 * @return Output name.
+		 */
+		public String getOutput() {
+			return this.output;
+		}
+	}
+
+	/**
+	 * Application's template, for a related stack. <code>null</code> for the
+	 * application's own.
+	 */
+	private final CloudFormationTemplate main;
+
+	private final String stackKey;
+
+	private final String region;
+
+	private final Map<String, CloudFormationTemplate> stacks = new LinkedHashMap<>();
+
+	private final List<StackInput> inputs = new ArrayList<>();
+
+	/**
+	 * Changes in related stacks, so the application's template knows it changed.
+	 */
+	private final java.util.concurrent.atomic.AtomicInteger stackVersions = new java.util.concurrent.atomic.AtomicInteger();
+
+	/**
+	 * Instantiate the application's template.
+	 */
+	public CloudFormationTemplate() {
+		this(null, MAIN_STACK, null);
+	}
+
+	private CloudFormationTemplate(CloudFormationTemplate main, String stackKey, String region) {
+		this.main = main;
+		this.stackKey = stackKey;
+		this.region = region;
+	}
+
+	/**
+	 * Records a change.
+	 */
+	private void changed() {
+		this.version++;
+		if (this.main != null) {
+			this.main.stackVersions.incrementAndGet();
+		}
+	}
+
+	/**
+	 * <p>
+	 * Obtains a related stack, deployed with the application's, creating it on
+	 * first use. Used for resources AWS creates only in one Region, such as a web
+	 * ACL for CloudFront in <code>us-east-1</code>.
+	 * <p>
+	 * Stacks pass values to each other through {@link #input(String, String)},
+	 * which also orders their deployment.
+	 *
+	 * @param key    Key of the stack, letters and digits only.
+	 * @param region Region of the stack.
+	 * @return Template of the stack.
+	 * @throws IllegalStateException If not the application's template, or the
+	 *                               stack is in another Region.
+	 */
+	public synchronized CloudFormationTemplate stack(String key, String region) throws IllegalStateException {
+		if (this.main != null) {
+			throw new IllegalStateException("Related stacks are added to the application's template");
+		}
+		if (!key.matches("[A-Za-z][A-Za-z0-9]*") || MAIN_STACK.equals(key)) {
+			throw new IllegalArgumentException("Invalid stack key " + key);
+		}
+		CloudFormationTemplate stack = this.stacks.get(key);
+		if (stack == null) {
+			stack = new CloudFormationTemplate(this, key, region);
+			this.stacks.put(key, stack);
+			this.changed();
+		} else if (!stack.region.equals(region)) {
+			throw new IllegalStateException("Stack " + key + " is in both " + stack.region + " and " + region);
+		}
+		return stack;
+	}
+
+	/**
+	 * Obtains the related stacks.
+	 *
+	 * @return Templates of the related stacks, by key.
+	 */
+	public synchronized Map<String, CloudFormationTemplate> getStacks() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.stacks));
+	}
+
+	/**
+	 * Obtains the key of this template's stack.
+	 *
+	 * @return {@link #MAIN_STACK} for the application's own.
+	 */
+	public String getStackKey() {
+		return this.stackKey;
+	}
+
+	/**
+	 * Obtains the Region of this template's stack.
+	 *
+	 * @return Region, or empty for the application's Region.
+	 */
+	public java.util.Optional<String> getRegion() {
+		return java.util.Optional.ofNullable(this.region);
+	}
+
+	/**
+	 * Takes a value from the output of another stack, as a parameter the deployer
+	 * gives. The other stack is then deployed first.
+	 *
+	 * @param stack  Key of the other stack, such as {@link #MAIN_STACK}.
+	 * @param output Output of the other stack.
+	 * @return <code>Ref</code> to the parameter.
+	 */
+	public synchronized Map<String, Object> input(String stack, String output) {
+		String parameter = logicalId("Input", stack + " " + output);
+		for (StackInput existing : this.inputs) {
+			if (existing.parameter.equals(parameter)) {
+				return ref(parameter);
+			}
+		}
+		this.inputs.add(new StackInput(parameter, stack, output));
+		this.parameter(parameter, "Output " + output + " of stack " + stack);
+		return ref(parameter);
+	}
+
+	/**
+	 * Obtains the parameters given the outputs of other stacks.
+	 *
+	 * @return {@link StackInput} instances.
+	 */
+	public synchronized List<StackInput> getInputs() {
+		return List.copyOf(this.inputs);
+	}
+
+	/**
+	 * Obtains every stack, the application's and the related ones, in the order
+	 * to deploy them, so each stack's inputs are deployed before it.
+	 *
+	 * @return Templates in deployment order.
+	 * @throws IllegalStateException If stacks need each other's outputs.
+	 */
+	public synchronized List<CloudFormationTemplate> getDeploymentOrder() throws IllegalStateException {
+		if (this.main != null) {
+			return this.main.getDeploymentOrder();
+		}
+		Map<String, CloudFormationTemplate> all = new LinkedHashMap<>();
+		all.put(MAIN_STACK, this);
+		all.putAll(this.stacks);
+		List<CloudFormationTemplate> order = new ArrayList<>();
+		List<String> visiting = new ArrayList<>();
+		for (String key : all.keySet()) {
+			this.order(key, all, order, visiting);
+		}
+		return order;
+	}
+
+	private void order(String key, Map<String, CloudFormationTemplate> all, List<CloudFormationTemplate> order,
+			List<String> visiting) {
+		CloudFormationTemplate stack = all.get(key);
+		if (stack == null) {
+			throw new IllegalStateException("No stack " + key);
+		}
+		if (order.contains(stack)) {
+			return;
+		}
+		if (visiting.contains(key)) {
+			throw new IllegalStateException("Stacks need each other's outputs: " + visiting + " and " + key);
+		}
+		visiting.add(key);
+		for (StackInput input : stack.getInputs()) {
+			this.order(input.stack, all, order, visiting);
+		}
+		visiting.remove(key);
+		order.add(stack);
+	}
+
+	/**
 	 * Adds a resource.
 	 *
 	 * @param logicalId  Logical id.
@@ -257,7 +486,7 @@ public class CloudFormationTemplate {
 		}
 		Resource resource = new Resource(type, new LinkedHashMap<>(properties));
 		this.resources.put(logicalId, resource);
-		this.version++;
+		this.changed();
 		return resource;
 	}
 
@@ -274,7 +503,7 @@ public class CloudFormationTemplate {
 			}
 		}
 		this.statements.add(new Statement(actions, resource));
-		this.version++;
+		this.changed();
 	}
 
 	/**
@@ -289,7 +518,7 @@ public class CloudFormationTemplate {
 		}
 		if (this.secretsPath == null) {
 			this.secretsPath = path;
-			this.version++;
+			this.changed();
 		}
 	}
 
@@ -322,7 +551,7 @@ public class CloudFormationTemplate {
 			return;
 		}
 		this.secrets.put(name, new SecretRequirement(name, source, description));
-		this.version++;
+		this.changed();
 	}
 
 	/**
@@ -352,7 +581,7 @@ public class CloudFormationTemplate {
 			throw new IllegalStateException("Setting " + name + " is given different values");
 		}
 		if (existing == null) {
-			this.version++;
+			this.changed();
 		}
 	}
 
@@ -383,7 +612,7 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized void afterDeployment(String id, AfterDeployment work) {
 		if (this.afterDeployments.putIfAbsent(id, work) == null) {
-			this.version++;
+			this.changed();
 		}
 	}
 
@@ -468,7 +697,7 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized void parameter(String name, String description) {
 		if (this.parameters.putIfAbsent(name, description) == null) {
-			this.version++;
+			this.changed();
 		}
 	}
 
@@ -496,7 +725,7 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized void beforeWrite(String id, Consumer<CloudFormationTemplate> completion) {
 		if (this.completions.putIfAbsent(id, completion) == null) {
-			this.version++;
+			this.changed();
 		}
 	}
 
@@ -505,14 +734,30 @@ public class CloudFormationTemplate {
 	 * they last ran. Done by {@link #toJson()}, and before deploying. Changes made
 	 * after completing, such as by {@link #replaceResource(String, Map)}, are kept.
 	 */
-	public synchronized void complete() {
-		if (this.completedVersion == this.version) {
-			return; // already complete
+	public void complete() {
+		if (this.main != null) {
+			this.main.complete(); // completes the related stacks too
+			return;
 		}
+		synchronized (this) {
+			if (this.completedVersion == this.getVersion()) {
+				return; // already complete
+			}
+			this.runCompletions();
+			for (CloudFormationTemplate stack : new ArrayList<>(this.stacks.values())) {
+				stack.runCompletions();
+			}
+			this.completedVersion = this.getVersion();
+		}
+	}
+
+	/**
+	 * Runs this template's own completing steps.
+	 */
+	private synchronized void runCompletions() {
 		for (Consumer<CloudFormationTemplate> completion : new ArrayList<>(this.completions.values())) {
 			completion.accept(this);
 		}
-		this.completedVersion = this.version;
 	}
 
 	/**
@@ -529,7 +774,7 @@ public class CloudFormationTemplate {
 		if (part == null) {
 			part = create.get();
 			this.parts.put(type, part);
-			this.version++;
+			this.changed();
 		}
 		return type.cast(part);
 	}
@@ -546,7 +791,7 @@ public class CloudFormationTemplate {
 			throw new IllegalStateException("Output " + name + " is given different values");
 		}
 		if (existing == null) {
-			this.version++;
+			this.changed();
 		}
 	}
 
@@ -575,7 +820,25 @@ public class CloudFormationTemplate {
 	 * @return Copy.
 	 */
 	public synchronized CloudFormationTemplate copy() {
-		CloudFormationTemplate copy = new CloudFormationTemplate();
+		if (this.main != null) {
+			throw new IllegalStateException("Copy the application's template, which copies its related stacks");
+		}
+		CloudFormationTemplate copy = this.copyInto(new CloudFormationTemplate());
+		for (Map.Entry<String, CloudFormationTemplate> stack : this.stacks.entrySet()) {
+			copy.stacks.put(stack.getKey(), stack.getValue().copyInto(
+					new CloudFormationTemplate(copy, stack.getKey(), stack.getValue().region)));
+		}
+		copy.stackVersions.set(this.stackVersions.get());
+		return copy;
+	}
+
+	/**
+	 * Copies this template's own content into another.
+	 *
+	 * @param copy Template to copy into.
+	 * @return The copy.
+	 */
+	private synchronized CloudFormationTemplate copyInto(CloudFormationTemplate copy) {
 		for (Map.Entry<String, Resource> entry : this.resources.entrySet()) {
 			Resource resource = new Resource(entry.getValue().type, new LinkedHashMap<>(entry.getValue().properties));
 			resource.dependsOn.addAll(entry.getValue().dependsOn);
@@ -591,6 +854,7 @@ public class CloudFormationTemplate {
 		copy.parameters.putAll(this.parameters);
 		copy.completions.putAll(this.completions);
 		copy.parts.putAll(this.parts);
+		copy.inputs.addAll(this.inputs);
 		copy.version = this.version;
 		return copy;
 	}
@@ -617,7 +881,7 @@ public class CloudFormationTemplate {
 	 * @return Version.
 	 */
 	public synchronized int getVersion() {
-		return this.version;
+		return this.version + this.stackVersions.get();
 	}
 
 	/**
@@ -626,6 +890,11 @@ public class CloudFormationTemplate {
 	 * @return <code>true</code> if empty.
 	 */
 	public synchronized boolean isEmpty() {
+		for (CloudFormationTemplate stack : this.stacks.values()) {
+			if (!stack.isEmpty()) {
+				return false;
+			}
+		}
 		return this.resources.isEmpty() && this.secrets.isEmpty() && this.statements.isEmpty();
 	}
 
@@ -634,8 +903,17 @@ public class CloudFormationTemplate {
 	 *
 	 * @return Template as JSON.
 	 */
-	public synchronized String toJson() {
+	public String toJson() {
 		this.complete();
+		return this.writeJson();
+	}
+
+	/**
+	 * Writes this template, once completed, as JSON.
+	 *
+	 * @return Template as JSON.
+	 */
+	private synchronized String writeJson() {
 		Map<String, Object> template = new LinkedHashMap<>();
 		template.put("AWSTemplateFormatVersion", "2010-09-09");
 		if (!this.parameters.isEmpty()) {

@@ -240,9 +240,19 @@ public class AbstractAwsEmulatorConnectJunit {
 	private AwsDeployment deployment = null;
 
 	/**
-	 * Name of the stack deployed, once deployed.
+	 * Name the stacks are named from, once the first is deployed.
 	 */
-	private String stackName = null;
+	private String stackBaseName = null;
+
+	/**
+	 * Names of the stacks deployed, by key, in the order created.
+	 */
+	private final Map<String, String> stackNames = new LinkedHashMap<>();
+
+	/**
+	 * Outputs of the stacks deployed, by stack key.
+	 */
+	private final Map<String, Map<String, String>> stackOutputs = new HashMap<>();
 
 	/**
 	 * Resources created through the API in place of CloudFormation, by logical
@@ -465,30 +475,39 @@ public class AbstractAwsEmulatorConnectJunit {
 		// Adjust a copy, so what the modules described is unchanged
 		CloudFormationTemplate template = described.copy();
 		template.complete();
-		for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
-			template.adjust(adjustment.getKey(), adjustment.getValue());
-		}
-		// Resources the emulator's CloudFormation does not yet support, through the API
 		AfterDeploymentContext context = this.afterDeploymentContext(template);
-		Map<String, EmulatorStandIn> standInTypes = template.getEmulatorStandIns();
-		for (Map.Entry<String, CloudFormationTemplate.Resource> resource : new LinkedHashMap<>(
-				template.getResources()).entrySet()) {
-			EmulatorStandIn standIn = standInTypes.get(resource.getValue().getType());
-			if (standIn == null) {
-				continue;
+
+		// Each stack, after the stacks it takes outputs from. The emulator has one
+		// Region, so stacks of us-east-1 are in the same emulator.
+		for (CloudFormationTemplate stack : template.getDeploymentOrder()) {
+			for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
+				stack.adjust(adjustment.getKey(), adjustment.getValue());
 			}
-			Map.Entry<EmulatorStandIn, Map<String, String>> created = this.standIns.get(resource.getKey());
-			if (created == null) {
-				created = Map.entry(standIn, standIn.create(resource.getValue().getProperties(), context));
-				this.standIns.put(resource.getKey(), created);
+
+			// Resources the emulator's CloudFormation does not yet support, through the API
+			Map<String, EmulatorStandIn> standInTypes = stack.getEmulatorStandIns();
+			for (Map.Entry<String, CloudFormationTemplate.Resource> resource : new LinkedHashMap<>(
+					stack.getResources()).entrySet()) {
+				EmulatorStandIn standIn = standInTypes.get(resource.getValue().getType());
+				if (standIn == null) {
+					continue;
+				}
+				String standInKey = stack.getStackKey() + "/" + resource.getKey();
+				Map.Entry<EmulatorStandIn, Map<String, String>> created = this.standIns.get(standInKey);
+				if (created == null) {
+					created = Map.entry(standIn, standIn.create(resource.getValue().getProperties(), context));
+					this.standIns.put(standInKey, created);
+				}
+				stack.replaceResource(resource.getKey(), created.getValue());
 			}
-			template.replaceResource(resource.getKey(), created.getValue());
+
+			// Resources, through CloudFormation
+			if (!stack.getResources().isEmpty()) {
+				this.deployStack(stack);
+			}
 		}
 
-		// Resources, through CloudFormation, and the settings they produce
-		if (!template.getResources().isEmpty()) {
-			this.deployStack(template);
-		}
+		// Settings the application's stack produces
 		this.readSettings(template);
 
 		// Secrets, which CloudFormation cannot create
@@ -517,14 +536,7 @@ public class AbstractAwsEmulatorConnectJunit {
 				outputs.put(CloudFormationTemplate.settingOutput(setting.getKey()), (String) setting.getValue());
 			}
 		}
-		if (this.stackName != null) {
-			try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
-				for (Output output : cloudFormation.describeStacks((request) -> request.stackName(this.stackName))
-						.stacks().get(0).outputs()) {
-					outputs.putIfAbsent(output.outputKey(), output.outputValue());
-				}
-			}
-		}
+		outputs.putAll(this.stackOutputs.getOrDefault(CloudFormationTemplate.MAIN_STACK, Map.of()));
 		for (String name : template.getSettings().keySet()) {
 			String value = outputs.get(CloudFormationTemplate.settingOutput(name));
 			if (value == null) {
@@ -694,30 +706,60 @@ public class AbstractAwsEmulatorConnectJunit {
 	 */
 	private void deployStack(CloudFormationTemplate template) throws Exception {
 		String body = template.toJson();
-		// Parameters, such as where code is uploaded, are not used by the emulator
+
+		// Outputs of the stacks deployed before, and the rest, such as where code is
+		// uploaded, which the emulator does not use
+		Map<String, String> inputs = new HashMap<>();
+		for (CloudFormationTemplate.StackInput input : template.getInputs()) {
+			String value = this.stackOutputs.getOrDefault(input.getStack(), Map.of()).get(input.getOutput());
+			if (value == null) {
+				throw new IllegalStateException(
+						"Stack " + input.getStack() + " gave no output " + input.getOutput() + " for " + template.getStackKey());
+			}
+			inputs.put(input.getParameter(), value);
+		}
 		List<software.amazon.awssdk.services.cloudformation.model.Parameter> parameters = new java.util.ArrayList<>();
 		for (String name : template.getParameters().keySet()) {
 			parameters.add(software.amazon.awssdk.services.cloudformation.model.Parameter.builder().parameterKey(name)
-					.parameterValue("officecloud-emulator").build());
+					.parameterValue(inputs.getOrDefault(name, "officecloud-emulator")).build());
 		}
+
 		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
-			if (this.stackName == null) {
-				String name = "officecloud-test-" + Long.toHexString(System.nanoTime());
+			if (this.stackBaseName == null) {
+				this.stackBaseName = "officecloud-test-" + Long.toHexString(System.nanoTime());
+			}
+			String key = template.getStackKey();
+			String existing = this.stackNames.get(key);
+			String name = (existing != null) ? existing
+					: CloudFormationTemplate.MAIN_STACK.equals(key) ? this.stackBaseName
+							: this.stackBaseName + "-" + key.toLowerCase(java.util.Locale.ROOT);
+			boolean isChanged = true;
+			if (existing == null) {
 				cloudFormation.createStack((request) -> request.stackName(name).templateBody(body).parameters(parameters)
 						.capabilities(Capability.CAPABILITY_IAM, Capability.CAPABILITY_NAMED_IAM));
-				this.stackName = name;
+				this.stackNames.put(key, name);
 			} else {
 				try {
-					cloudFormation.updateStack((request) -> request.stackName(this.stackName).templateBody(body).parameters(parameters)
+					cloudFormation.updateStack((request) -> request.stackName(name).templateBody(body).parameters(parameters)
 							.capabilities(Capability.CAPABILITY_IAM, Capability.CAPABILITY_NAMED_IAM));
 				} catch (CloudFormationException ex) {
-					if (String.valueOf(ex.getMessage()).contains("No updates")) {
-						return; // already deployed
+					if (!String.valueOf(ex.getMessage()).contains("No updates")) {
+						throw ex;
 					}
-					throw ex;
+					isChanged = false; // already deployed
 				}
 			}
-			awaitStack(cloudFormation, this.stackName, true);
+			if (isChanged) {
+				awaitStack(cloudFormation, name, true);
+			}
+
+			// Outputs, for the stacks deployed after and the settings
+			Map<String, String> outputs = new HashMap<>();
+			for (Output output : cloudFormation.describeStacks((request) -> request.stackName(name)).stacks().get(0)
+					.outputs()) {
+				outputs.put(output.outputKey(), output.outputValue());
+			}
+			this.stackOutputs.put(key, outputs);
 		}
 	}
 
@@ -766,16 +808,25 @@ public class AbstractAwsEmulatorConnectJunit {
 	 * Deletes the deployed stack, removing what the tests' applications asked for.
 	 */
 	private void deleteStack() {
-		if (this.stackName == null) {
+		if (this.stackNames.isEmpty()) {
 			return;
 		}
-		String name = this.stackName;
-		this.stackName = null;
+
+		// Last created first, as each may use what the ones before it created
+		List<String> names = new ArrayList<>(this.stackNames.values());
+		java.util.Collections.reverse(names);
+		this.stackNames.clear();
+		this.stackOutputs.clear();
+		this.stackBaseName = null;
 		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
-			cloudFormation.deleteStack((request) -> request.stackName(name));
-			awaitStack(cloudFormation, name, false);
-		} catch (Exception ex) {
-			System.out.println("Failed to delete stack " + name + ": " + ex.getMessage());
+			for (String name : names) {
+				try {
+					cloudFormation.deleteStack((request) -> request.stackName(name));
+					awaitStack(cloudFormation, name, false);
+				} catch (Exception ex) {
+					System.out.println("Failed to delete stack " + name + ": " + ex.getMessage());
+				}
+			}
 		}
 	}
 

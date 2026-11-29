@@ -172,7 +172,8 @@ public class OfficeCloudLambdaDockerTest {
 				}
 			}
 			for (String resource : new String[] { LambdaDeployment.roleId("app"), LambdaDeployment.logGroupId("app"),
-					"OriginAccessApp", FrontDoor.DISTRIBUTION }) {
+					"OriginAccessApp", FrontDoor.DISTRIBUTION, FrontDoor.WEB_ACL, FrontDoor.ALERTS_TOPIC,
+					FrontDoor.REQUESTS_ALARM }) {
 				assertTrue(deployed.contains(resource), resource + " in " + deployed);
 			}
 		}

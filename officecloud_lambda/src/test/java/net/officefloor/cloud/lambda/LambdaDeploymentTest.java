@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.WebAcl;
 import net.officefloor.cloud.s3.S3FileStoreDeployment;
 import net.officefloor.compile.OfficeFloorCompiler;
 import net.officefloor.frame.api.source.SourceProperties;
@@ -78,7 +79,8 @@ public class LambdaDeploymentTest {
 	@Test
 	public void codeLocationGivenByDeployer() {
 		JsonNode parameters = json(compile()).path("Parameters");
-		assertEquals(Set.of("CodeBucket", "CodeKeyApp"), Set.copyOf(parameters.propertyNames()));
+		assertEquals(Set.of("CodeBucket", "CodeKeyApp", "InputEdgeFirstWebAclArn"),
+				Set.copyOf(parameters.propertyNames()));
 	}
 
 	@Test
@@ -187,7 +189,7 @@ public class LambdaDeploymentTest {
 		for (String[] bad : new String[][] { { LambdaDeployment.PROPERTY_NAME, "Has Spaces" },
 				{ LambdaDeployment.PROPERTY_MEMORY, "64" }, { LambdaDeployment.PROPERTY_TIMEOUT, "901" },
 				{ LambdaDeployment.PROPERTY_ARCHITECTURE, "sparc" }, { LambdaDeployment.PROPERTY_CONCURRENCY, "0" },
-				{ LambdaDeployment.PROPERTY_PATHS, "api/*" } }) {
+				{ LambdaDeployment.PROPERTY_PATHS, "api/*" }, { FrontDoor.PROPERTY_PLAN, "pro" } }) {
 			SourceProperties source = new SourcePropertiesImpl(bad[0], bad[1]);
 			assertThrows(IllegalArgumentException.class, () -> new LambdaDeployment.Configuration(source), bad[0]);
 		}
@@ -203,6 +205,103 @@ public class LambdaDeploymentTest {
 		} finally {
 			AwsDeployment.setCurrent(previous);
 		}
+	}
+
+	/**
+	 * Obtains a related stack of the template, once completed.
+	 */
+	private static JsonNode stack(CloudFormationTemplate template, String key) {
+		template.complete();
+		return mapper.readTree(template.getStacks().get(key).toJson());
+	}
+
+	@Test
+	public void wafAlwaysOnInUsEast1() {
+		CloudFormationTemplate template = compile();
+		JsonNode acl = stack(template, FrontDoor.EDGE_FIRST_STACK).path("Resources").path(FrontDoor.WEB_ACL);
+		assertEquals(CloudFormationTemplate.US_EAST_1,
+				template.getStacks().get(FrontDoor.EDGE_FIRST_STACK).getRegion().orElse(null));
+		assertEquals("AWS::WAFv2::WebACL", acl.path("Type").asString());
+		assertEquals("CLOUDFRONT", acl.path("Properties").path("Scope").asString());
+		assertTrue(acl.path("Properties").path("DefaultAction").has("Allow"));
+
+		// Distribution uses it, given the first stack's output
+		JsonNode config = json(template).path("Resources").path("Distribution").path("Properties")
+				.path("DistributionConfig");
+		assertEquals("InputEdgeFirstWebAclArn", config.path("WebACLId").path("Ref").asString());
+	}
+
+	@Test
+	public void componentsAddRules() {
+		CloudFormationTemplate template = compile();
+		WebAcl.of(template).rateLimit("Orders", 50, "POST", List.of("/api/orders"));
+		JsonNode rule = stack(template, FrontDoor.EDGE_FIRST_STACK).path("Resources").path(FrontDoor.WEB_ACL)
+				.path("Properties").path("Rules").path(0);
+		assertEquals("Orders", rule.path("Name").asString());
+		assertEquals(0, rule.path("Priority").asInt());
+		JsonNode rate = rule.path("Statement").path("RateBasedStatement");
+		assertEquals(50, rate.path("Limit").asInt());
+		assertEquals(300, rate.path("EvaluationWindowSec").asInt());
+		assertEquals("IP", rate.path("AggregateKeyType").asString());
+		String scope = rate.path("ScopeDownStatement").toString();
+		assertTrue(scope.contains("\"SearchString\":\"POST\""), scope);
+		assertTrue(scope.contains("\"SearchString\":\"/api/orders\""), scope);
+	}
+
+	@Test
+	public void rulesWithinPlan() {
+		CloudFormationTemplate template = compile();
+		for (int i = 0; i < 6; i++) {
+			WebAcl.of(template).rateLimit("Rule" + i, 10, "POST", List.of("/api/rule" + i));
+		}
+		IllegalStateException failure = assertThrows(IllegalStateException.class, () -> template.toJson());
+		assertTrue(failure.getMessage().contains("allows 5 WAF rules"), failure.getMessage());
+	}
+
+	@Test
+	public void freePlanByDefault() {
+		JsonNode plan = stack(compile(), FrontDoor.EDGE_LAST_STACK).path("Resources").path(FrontDoor.PLAN);
+		assertEquals("AWS::PricingPlanManager::Subscription", plan.path("Type").asString());
+		JsonNode properties = plan.path("Properties");
+		assertEquals("CloudFront", properties.path("PlanFamily").asString());
+		assertEquals("FREE", properties.path("PlanTier").asString());
+		assertEquals("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${InputMainDistributionId}",
+				properties.path("ResourceArns").path(0).path("Fn::Sub").asString());
+		assertEquals("InputEdgeFirstWebAclArn", properties.path("ResourceArns").path(1).path("Ref").asString());
+	}
+
+	@Test
+	public void alarmWhenGrowing() {
+		JsonNode last = stack(compile(), FrontDoor.EDGE_LAST_STACK).path("Resources");
+		JsonNode alarm = last.path(FrontDoor.REQUESTS_ALARM).path("Properties");
+		assertEquals("AWS/CloudFront", alarm.path("Namespace").asString());
+		assertEquals("Requests", alarm.path("MetricName").asString());
+		assertEquals("InputMainDistributionId", alarm.path("Dimensions").path(0).path("Value").path("Ref").asString());
+		assertEquals("Global", alarm.path("Dimensions").path(1).path("Value").asString());
+		assertEquals(86400, alarm.path("Period").asInt());
+		assertEquals(26667, alarm.path("Threshold").asInt(), "On pace for 80% of 1 million a month");
+		assertTrue(alarm.path("AlarmDescription").asString().startsWith("[" + FrontDoor.REQUESTS_ALERT + "]"));
+		assertEquals(FrontDoor.ALERTS_TOPIC, alarm.path("AlarmActions").path(0).path("Ref").asString());
+		assertEquals("AWS::SNS::Topic", last.path(FrontDoor.ALERTS_TOPIC).path("Type").asString());
+	}
+
+	@Test
+	public void payAsYouGo() {
+		CloudFormationTemplate template = compile(FrontDoor.PROPERTY_PLAN, "none");
+		JsonNode last = stack(template, FrontDoor.EDGE_LAST_STACK).path("Resources");
+		assertTrue(last.path(FrontDoor.PLAN).isMissingNode(), "No plan");
+		assertEquals(266667, last.path(FrontDoor.REQUESTS_ALARM).path("Properties").path("Threshold").asInt(),
+				"On pace for 80% of the free 10 million a month");
+		assertEquals("AWS::WAFv2::WebACL", stack(template, FrontDoor.EDGE_FIRST_STACK).path("Resources")
+				.path(FrontDoor.WEB_ACL).path("Type").asString(), "WAF still on");
+	}
+
+	@Test
+	public void deployedInOrder() {
+		CloudFormationTemplate template = compile();
+		template.complete();
+		assertEquals(List.of(FrontDoor.EDGE_FIRST_STACK, CloudFormationTemplate.MAIN_STACK, FrontDoor.EDGE_LAST_STACK),
+				template.getDeploymentOrder().stream().map(CloudFormationTemplate::getStackKey).toList());
 	}
 
 	@Test

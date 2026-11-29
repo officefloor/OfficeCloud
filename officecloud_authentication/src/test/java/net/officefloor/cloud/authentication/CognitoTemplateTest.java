@@ -17,6 +17,7 @@ import net.officefloor.cloud.authentication.provider.GoogleSignIn;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate.SecretSource;
+import net.officefloor.cloud.cloudformation.WebAcl;
 import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
 import net.officefloor.compile.spi.office.OfficeArchitect;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
@@ -118,6 +119,18 @@ public class CognitoTemplateTest {
 			assertEquals(SecretSource.PROVIDED, secrets.get(apple.getSecretName(detail)), detail);
 		}
 		assertEquals(SecretsManagedObjectSource.DEFAULT_PATH, template.getSecretsPath());
+
+		// WAF rate rules on the sign in endpoints, under the same base path
+		WebAcl webAcl = WebAcl.of(template);
+		assertEquals(3, webAcl.getRuleCount(), "Leaves 2 of the Free plan's 5 rules");
+		String rules = webAcl.getRules().toString();
+		assertTrue(rules.contains("Name=SignIn"), rules);
+		assertTrue(rules.contains("Limit=" + CognitoHttpSecurity.SIGN_IN_RATE_LIMIT), rules);
+		for (String path : new String[] { "/auth/login", "/auth/login/mfa", "/auth/login/password", "/auth/signup",
+				"/auth/signup/resend", "/auth/password/forgot", "/auth/signup/confirm", "/auth/password/reset" }) {
+			assertTrue(rules.contains("SearchString=" + path + ","), path);
+		}
+		assertTrue(!rules.contains("/auth/logout"), "Only guessing and email sending are limited");
 		assertEquals(SecretSource.AFTER_DEPLOYMENT, secrets.get(CognitoLoginManagedObjectSource.DEFAULT_CLIENT_SECRET),
 				"Copied from the app client");
 	}

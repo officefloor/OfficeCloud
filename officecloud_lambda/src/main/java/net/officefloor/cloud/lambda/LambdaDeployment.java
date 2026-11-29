@@ -25,7 +25,8 @@ import net.officefloor.frame.api.source.SourceProperties;
  * compiling.
  * <p>
  * The function URL uses IAM authentication, and only CloudFront may call it,
- * through origin access control, so nothing can skip CloudFront.
+ * through origin access control, so nothing can skip CloudFront and its WAF
+ * rules. Putting the application behind CloudFront turns WAF on.
  *
  * @author Daniel Sagenschneider
  */
@@ -140,7 +141,10 @@ public class LambdaDeployment {
 
 		final List<String> paths;
 
+		final FrontDoor.Plan plan;
+
 		Configuration(SourceProperties properties) {
+			this.plan = FrontDoor.Plan.parse(properties.getProperty(FrontDoor.PROPERTY_PLAN, "free"));
 			this.name = properties.getProperty(PROPERTY_NAME, DEFAULT_NAME).trim();
 			if (!this.name.matches("[a-z][a-z0-9-]{0,19}")) {
 				throw new IllegalArgumentException("Property " + PROPERTY_NAME
@@ -328,7 +332,11 @@ public class LambdaDeployment {
 		origin.put("OriginAccessControlId", CloudFormationTemplate.getAtt(accessId, "Id"));
 		origin.put("CustomOriginConfig", Map.of("OriginProtocolPolicy", "https-only", "OriginSSLProtocols",
 				List.of("TLSv1.2"), "OriginReadTimeout", Math.min(configuration.timeout, 60)));
-		FrontDoor.of(template).addApi(CloudFormationTemplate.logicalId("Lambda", name), origin, configuration.paths);
+		FrontDoor frontDoor = FrontDoor.of(template);
+		frontDoor.addApi(CloudFormationTemplate.logicalId("Lambda", name), origin, configuration.paths);
+
+		// Behind WAF, on the chosen plan
+		frontDoor.plan(configuration.plan);
 
 		// Complete the role and settings once every module has described itself
 		template.beforeWrite("lambda:" + name, (complete) -> complete(complete, name));

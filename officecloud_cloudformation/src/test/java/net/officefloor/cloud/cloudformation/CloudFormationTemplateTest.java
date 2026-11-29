@@ -127,4 +127,38 @@ public class CloudFormationTemplateTest {
 		assertTrue(AwsDeployment.getCurrent().isEmpty());
 	}
 
+	@Test
+	public void relatedStacksPassOutputs() {
+		CloudFormationTemplate main = new CloudFormationTemplate();
+		CloudFormationTemplate edge = main.stack("Edge", CloudFormationTemplate.US_EAST_1);
+		assertSame(edge, main.stack("Edge", CloudFormationTemplate.US_EAST_1), "Created once");
+		assertThrows(IllegalStateException.class, () -> main.stack("Edge", "eu-west-1"));
+		int version = main.getVersion();
+		edge.addResource("Acl", "AWS::WAFv2::WebACL", Map.of("Scope", "CLOUDFRONT"));
+		assertTrue(main.getVersion() > version, "Change in a related stack changes the deployment");
+		edge.output("AclArn", CloudFormationTemplate.getAtt("Acl", "Arn"));
+		main.addResource("Distribution", "AWS::CloudFront::Distribution",
+				Map.of("WebACLId", main.input("Edge", "AclArn")));
+		assertTrue(main.toJson().contains("\"InputEdgeAclArn\":{\"Type\":\"String\""), main.toJson());
+		assertEquals(List.of("Edge", CloudFormationTemplate.MAIN_STACK),
+				main.getDeploymentOrder().stream().map(CloudFormationTemplate::getStackKey).toList());
+
+		// Copy keeps the related stacks, separate from the original
+		CloudFormationTemplate copy = main.copy();
+		CloudFormationTemplate copyEdge = copy.getStacks().get("Edge");
+		copyEdge.replaceResource("Acl", Map.of("Arn", "emulator"));
+		assertTrue(edge.getResources().containsKey("Acl"), "Original unchanged");
+		assertEquals(CloudFormationTemplate.US_EAST_1, copyEdge.getRegion().orElse(null));
+		assertEquals(1, copy.getInputs().size());
+	}
+
+	@Test
+	public void stacksCannotNeedEachOther() {
+		CloudFormationTemplate main = new CloudFormationTemplate();
+		CloudFormationTemplate edge = main.stack("Edge", CloudFormationTemplate.US_EAST_1);
+		edge.input(CloudFormationTemplate.MAIN_STACK, "DistributionId");
+		main.input("Edge", "AclArn");
+		assertThrows(IllegalStateException.class, () -> main.getDeploymentOrder());
+	}
+
 }

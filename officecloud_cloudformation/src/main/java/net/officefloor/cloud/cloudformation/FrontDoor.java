@@ -18,6 +18,13 @@ import java.util.Map;
  * API paths are never cached, and the viewer's headers, including
  * <code>Cookie</code>, <code>Origin</code> and <code>Sec-Fetch-Site</code>, are
  * passed on, except <code>Host</code>.
+ * <p>
+ * WAF is always on. The rules every component adds to the {@link WebAcl} go on
+ * one web ACL. AWS creates a web ACL for CloudFront only in
+ * <code>us-east-1</code>, so it is in a related stack deployed first. The
+ * pricing plan and the alarm on requests need the distribution, so they are in
+ * a related stack deployed last, also in <code>us-east-1</code>, where
+ * CloudFront's metrics are.
  *
  * @author Daniel Sagenschneider
  */
@@ -42,6 +49,157 @@ public class FrontDoor {
 	 * AWS managed origin request policy <code>AllViewerExceptHostHeader</code>.
 	 */
 	public static final String ALL_VIEWER_EXCEPT_HOST_HEADER = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
+
+	/**
+	 * Property choosing the CloudFront pricing plan, <code>free</code> or
+	 * <code>none</code>.
+	 */
+	public static final String PROPERTY_PLAN = "officecloud.cloudfront.plan";
+
+	/**
+	 * Key of the related stack deployed first, in <code>us-east-1</code>, holding
+	 * the web ACL.
+	 */
+	public static final String EDGE_FIRST_STACK = "EdgeFirst";
+
+	/**
+	 * Key of the related stack deployed last, in <code>us-east-1</code>, holding
+	 * the pricing plan and the alarm on requests.
+	 */
+	public static final String EDGE_LAST_STACK = "EdgeLast";
+
+	/**
+	 * Logical id of the web ACL.
+	 */
+	public static final String WEB_ACL = "WebAcl";
+
+	/**
+	 * Output of the web ACL's ARN.
+	 */
+	public static final String WEB_ACL_ARN_OUTPUT = "WebAclArn";
+
+	/**
+	 * Output of the distribution's id.
+	 */
+	public static final String DISTRIBUTION_ID_OUTPUT = "DistributionId";
+
+	/**
+	 * Logical id of the pricing plan.
+	 */
+	public static final String PLAN = "Plan";
+
+	/**
+	 * Logical id of the topic the alarms in <code>us-east-1</code> send to.
+	 */
+	public static final String ALERTS_TOPIC = "AlertsTopic";
+
+	/**
+	 * Output of the alerts topic's ARN.
+	 */
+	public static final String ALERTS_TOPIC_OUTPUT = "AlertsTopicArn";
+
+	/**
+	 * Logical id of the alarm on requests.
+	 */
+	public static final String REQUESTS_ALARM = "AlarmRequests";
+
+	/**
+	 * Id of the alert the alarm on requests raises, explained to the owner by
+	 * <code>officecloud_watch</code>.
+	 */
+	public static final String REQUESTS_ALERT = "cloudfront-requests";
+
+	/**
+	 * Share of the monthly allowance the alarm on requests warns at.
+	 */
+	public static final double REQUESTS_ALERT_SHARE = 0.8;
+
+	/**
+	 * CloudFront pricing plan.
+	 */
+	public static enum Plan {
+
+		/**
+		 * The flat rate Free plan, the default: $0, including WAF, never charging
+		 * more.
+		 */
+		FREE("free", "FREE", 1_000_000, 5, 5,
+				"The application is growing. Requests are on pace to pass 80% of the CloudFront Free plan's 1 million a month. Nothing more is charged, but pages may slow if it keeps going over. The next plan is Pro, at $15 a month for 10 million."),
+
+		/**
+		 * No plan: pay as you go, inside CloudFront's Always Free allowance, with WAF
+		 * charged. A labelled cost: about $5 a month for the web ACL and $1 a month
+		 * for each rule.
+		 */
+		NONE("none", null, 10_000_000, 100, 25,
+				"The application is growing. Requests are on pace to pass 80% of CloudFront's free 10 million a month. After that, each 10,000 requests costs about 1 cent, and WAF $0.60 a million.");
+
+		private final String property;
+
+		private final String tier;
+
+		private final int monthlyRequests;
+
+		private final int maxRules;
+
+		private final int maxBehaviours;
+
+		private final String requestsAlert;
+
+		private Plan(String property, String tier, int monthlyRequests, int maxRules, int maxBehaviours,
+				String requestsAlert) {
+			this.property = property;
+			this.tier = tier;
+			this.monthlyRequests = monthlyRequests;
+			this.maxRules = maxRules;
+			this.maxBehaviours = maxBehaviours;
+			this.requestsAlert = requestsAlert;
+		}
+
+		/**
+		 * Obtains the plan from its property value.
+		 *
+		 * @param value Property value, such as <code>free</code>.
+		 * @return {@link Plan}.
+		 * @throws IllegalArgumentException If not a plan.
+		 */
+		public static Plan parse(String value) throws IllegalArgumentException {
+			for (Plan plan : values()) {
+				if (plan.property.equalsIgnoreCase(value.trim())) {
+					return plan;
+				}
+			}
+			throw new IllegalArgumentException("Property " + PROPERTY_PLAN + " must be free or none");
+		}
+
+		/**
+		 * Obtains the requests a month the plan's allowance covers, for free.
+		 *
+		 * @return Requests a month.
+		 */
+		public int getMonthlyRequests() {
+			return this.monthlyRequests;
+		}
+
+		/**
+		 * Obtains the most WAF rules allowed.
+		 *
+		 * @return Most WAF rules.
+		 */
+		public int getMaxRules() {
+			return this.maxRules;
+		}
+
+		/**
+		 * Obtains the requests a day the alarm on requests warns above, being on
+		 * pace to pass {@link #REQUESTS_ALERT_SHARE} of the month's allowance.
+		 *
+		 * @return Requests a day.
+		 */
+		public int getDailyRequestsAlarm() {
+			return (int) Math.ceil(this.monthlyRequests * REQUESTS_ALERT_SHARE / 30);
+		}
+	}
 
 	/**
 	 * Obtains the {@link FrontDoor} of the template, adding the distribution.
@@ -79,6 +237,8 @@ public class FrontDoor {
 	private Map<String, Object> defaultOrigin = null;
 
 	private Map<String, Object> defaultBehaviour = null;
+
+	private Plan plan = null;
 
 	private FrontDoor() {
 	}
@@ -132,6 +292,29 @@ public class FrontDoor {
 		}
 		this.defaultOrigin = withId;
 		this.defaultBehaviour = target;
+	}
+
+	/**
+	 * Specifies the CloudFront pricing plan.
+	 *
+	 * @param plan {@link Plan}.
+	 * @throws IllegalStateException If a different plan is already given.
+	 */
+	public synchronized void plan(Plan plan) throws IllegalStateException {
+		if ((this.plan != null) && (this.plan != plan)) {
+			throw new IllegalStateException("CloudFront plan is given as both " + this.plan.property + " and "
+					+ plan.property);
+		}
+		this.plan = plan;
+	}
+
+	/**
+	 * Obtains the CloudFront pricing plan.
+	 *
+	 * @return {@link Plan}, {@link Plan#FREE} if none given.
+	 */
+	public synchronized Plan getPlan() {
+		return (this.plan != null) ? this.plan : Plan.FREE;
 	}
 
 	/**
@@ -191,8 +374,32 @@ public class FrontDoor {
 			}
 		}
 
+		// Within what the plan allows
+		Plan plan = this.getPlan();
+		WebAcl webAcl = WebAcl.of(template);
+		if (webAcl.getRuleCount() > plan.maxRules) {
+			throw new IllegalStateException("The CloudFront " + plan.property + " plan allows " + plan.maxRules
+					+ " WAF rules, but the components add " + webAcl.getRuleCount());
+		}
+		if ((behaviours.size() + 1) > plan.maxBehaviours) {
+			throw new IllegalStateException("The CloudFront " + plan.property + " plan allows " + plan.maxBehaviours
+					+ " cache behaviours, but there are " + (behaviours.size() + 1));
+		}
+
+		// WAF, always on, with its web ACL in us-east-1, deployed first
+		CloudFormationTemplate first = template.stack(EDGE_FIRST_STACK, CloudFormationTemplate.US_EAST_1);
+		Map<String, Object> acl = new LinkedHashMap<>();
+		acl.put("Name", CloudFormationTemplate.sub("${AWS::StackName}"));
+		acl.put("Scope", "CLOUDFRONT");
+		acl.put("DefaultAction", Map.of("Allow", Map.of()));
+		acl.put("VisibilityConfig", WebAcl.visibility(WEB_ACL));
+		acl.put("Rules", webAcl.getRules());
+		set(first, WEB_ACL, "AWS::WAFv2::WebACL", acl);
+		first.output(WEB_ACL_ARN_OUTPUT, CloudFormationTemplate.getAtt(WEB_ACL, "Arn"));
+
 		Map<String, Object> config = new LinkedHashMap<>();
 		config.put("Enabled", true);
+		config.put("WebACLId", template.input(EDGE_FIRST_STACK, WEB_ACL_ARN_OUTPUT));
 		config.put("HttpVersion", "http2and3");
 		config.put("IPV6Enabled", true);
 		config.put("PriceClass", "PriceClass_100");
@@ -204,14 +411,78 @@ public class FrontDoor {
 		Map<String, Object> properties = new LinkedHashMap<>();
 		properties.put("DistributionConfig", config);
 
-		// Set rather than add, as completing may run more than once
-		CloudFormationTemplate.Resource existing = template.getResources().get(DISTRIBUTION);
+		set(template, DISTRIBUTION, "AWS::CloudFront::Distribution", properties);
+		template.output(DISTRIBUTION_ID_OUTPUT, CloudFormationTemplate.ref(DISTRIBUTION));
+
+		// Plan and alarm need the distribution, so are in us-east-1, deployed last
+		CloudFormationTemplate last = template.stack(EDGE_LAST_STACK, CloudFormationTemplate.US_EAST_1);
+		Map<String, Object> distributionId = last.input(CloudFormationTemplate.MAIN_STACK, DISTRIBUTION_ID_OUTPUT);
+		if (plan.tier != null) {
+			Map<String, Object> subscription = new LinkedHashMap<>();
+			subscription.put("PlanFamily", "CloudFront");
+			subscription.put("PlanTier", plan.tier);
+			subscription.put("ResourceArns", List.of(
+					CloudFormationTemplate.sub("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${"
+							+ distributionId.get("Ref") + "}"),
+					last.input(EDGE_FIRST_STACK, WEB_ACL_ARN_OUTPUT)));
+			set(last, PLAN, "AWS::PricingPlanManager::Subscription", subscription);
+			last.emulatorStandIn("AWS::PricingPlanManager::Subscription", SUBSCRIPTION_STAND_IN);
+		}
+
+		// Alarm when on pace to pass most of the month's allowance
+		set(last, ALERTS_TOPIC, "AWS::SNS::Topic", Map.of());
+		last.output(ALERTS_TOPIC_OUTPUT, CloudFormationTemplate.ref(ALERTS_TOPIC));
+		Map<String, Object> alarm = new LinkedHashMap<>();
+		alarm.put("AlarmName", CloudFormationTemplate.sub("${AWS::StackName}-" + REQUESTS_ALERT));
+		alarm.put("AlarmDescription", "[" + REQUESTS_ALERT + "] " + plan.requestsAlert);
+		alarm.put("Namespace", "AWS/CloudFront");
+		alarm.put("MetricName", "Requests");
+		alarm.put("Dimensions", List.of(Map.of("Name", "DistributionId", "Value", distributionId),
+				Map.of("Name", "Region", "Value", "Global")));
+		alarm.put("Statistic", "Sum");
+		alarm.put("Period", 86400);
+		alarm.put("EvaluationPeriods", 1);
+		alarm.put("Threshold", plan.getDailyRequestsAlarm());
+		alarm.put("ComparisonOperator", "GreaterThanThreshold");
+		alarm.put("TreatMissingData", "notBreaching");
+		alarm.put("AlarmActions", List.of(CloudFormationTemplate.ref(ALERTS_TOPIC)));
+		set(last, REQUESTS_ALARM, "AWS::CloudWatch::Alarm", alarm);
+	}
+
+	/**
+	 * Sets a resource, as completing may run more than once.
+	 *
+	 * @param template   {@link CloudFormationTemplate}.
+	 * @param logicalId  Logical id.
+	 * @param type       Resource type.
+	 * @param properties Properties.
+	 */
+	private static void set(CloudFormationTemplate template, String logicalId, String type,
+			Map<String, Object> properties) {
+		CloudFormationTemplate.Resource existing = template.getResources().get(logicalId);
 		if (existing == null) {
-			template.addResource(DISTRIBUTION, "AWS::CloudFront::Distribution", properties);
+			template.addResource(logicalId, type, properties);
 		} else {
 			existing.getProperties().clear();
 			existing.getProperties().putAll(properties);
 		}
 	}
+
+	/**
+	 * Stands in for the pricing plan in AWS Emulator, which does not have them.
+	 */
+	private static final EmulatorStandIn SUBSCRIPTION_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			String arn = "arn:aws:pricingplanmanager::000000000000:subscription:officecloud-emulator";
+			return Map.of("Ref", arn, "Arn", arn);
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
 
 }
