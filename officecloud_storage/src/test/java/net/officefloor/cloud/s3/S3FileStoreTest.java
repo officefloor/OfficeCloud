@@ -30,6 +30,7 @@ import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
 import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.ContentSecurityPolicy;
 import net.officefloor.cloud.storage.FileStore;
 import net.officefloor.cloud.storage.StoredFile;
 import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
@@ -117,6 +118,22 @@ public class S3FileStoreTest {
 				template.getStatements().get(0).getActions());
 		assertEquals(CloudFormationTemplate.sub("${BucketFiles.Arn}/*"), template.getStatements().get(0).getResource(),
 				"This bucket only");
+		// Pages reach this bucket only, at both its addresses
+		@SuppressWarnings("unchecked")
+		Map<String, List<Object>> sources = (Map<String, List<Object>>) ContentSecurityPolicy.of(template).save()
+				.get("Sources");
+		List<Object> bucketAddresses = List.of(CloudFormationTemplate.sub("https://${BucketFiles.DomainName}"),
+				CloudFormationTemplate.sub("https://${BucketFiles.RegionalDomainName}"));
+		assertEquals(Set.copyOf(S3FileStoreDeployment.CONTENT_SECURITY_POLICY_DIRECTIVES), sources.keySet());
+		for (String directive : S3FileStoreDeployment.CONTENT_SECURITY_POLICY_DIRECTIVES) {
+			assertEquals(bucketAddresses, sources.get(directive), directive);
+		}
+		@SuppressWarnings("unchecked")
+		List<Object> parts = (List<Object>) ((List<Object>) ((Map<String, Object>) ContentSecurityPolicy.of(template)
+				.getPolicy()).get("Fn::Join")).get(1);
+		int imageSources = parts.indexOf("; img-src");
+		assertEquals("'self'", parts.get(imageSources + 2), "Keeps the application's own");
+		assertEquals(bucketAddresses.get(0), parts.get(imageSources + 4), "Then the bucket");
 	}
 
 	/*

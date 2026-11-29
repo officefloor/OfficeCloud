@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -97,6 +98,31 @@ public class ApplicationAssemblyTest {
 			assertEquals(mapper.readTree(direct.getStacks().get(stack).toJson()),
 					mapper.readTree(assembly.getTemplate().getStacks().get(stack).toJson()), stack);
 		}
+	}
+
+	@Test
+	public void frontEndAllowsTheBackEndsBucket() {
+
+		// A front end, as its plugin describes it
+		CloudFormationTemplate frontEnd = new CloudFormationTemplate();
+		FrontDoor.of(frontEnd).defaultOrigin("FrontEndWeb",
+				Map.of("DomainName", "web.s3.amazonaws.com", "S3OriginConfig", Map.of("OriginAccessIdentity", "")),
+				Map.of("ViewerProtocolPolicy", "redirect-to-https", "CachePolicyId",
+						"658327ea-f89d-4fab-a63d-7e88639e58f6"));
+		ComponentDefinition web = ComponentDefinition.read(ComponentDefinition.write(frontEnd, "web"));
+
+		// The back end keeps files in a bucket the browser reaches directly
+		ApplicationAssembly assembly = new ApplicationAssembly(List.of(component("app", null), web));
+		JsonNode headers = json(assembly.getTemplate()).path("Resources").path(FrontDoor.SECURITY_HEADERS)
+				.path("Properties").path("ResponseHeadersPolicyConfig").path("SecurityHeadersConfig")
+				.path("ContentSecurityPolicy").path("ContentSecurityPolicy");
+		String policy = headers.toString();
+		for (String directive : new String[] { "connect-src", "img-src", "media-src" }) {
+			assertTrue(policy.contains("; " + directive), directive + " in " + policy);
+		}
+		assertTrue(policy.contains("https://${BucketFiles.DomainName}"), policy);
+		assertTrue(policy.contains("https://${BucketFiles.RegionalDomainName}"), policy);
+		assertTrue(policy.startsWith("{\"Fn::Join\""), "Bucket address filled in by CloudFormation: " + policy);
 	}
 
 	@Test

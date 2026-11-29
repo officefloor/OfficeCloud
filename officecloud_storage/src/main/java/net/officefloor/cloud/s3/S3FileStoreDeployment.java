@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.ContentSecurityPolicy;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -18,11 +19,26 @@ import software.amazon.awssdk.services.s3.S3Client;
  * own keys, which cost nothing. Uploads left unfinished are removed after 7
  * days, so they cost nothing. When the application's origins are given, the
  * browser may upload and download directly from them, set once the bucket
- * exists.
+ * exists. The front end's content security policy allows the bucket's own
+ * addresses, so pages can reach it.
  *
  * @author Daniel Sagenschneider
  */
 public class S3FileStoreDeployment {
+
+	/**
+	 * Directives of the content security policy that allow the bucket: uploads
+	 * and reads by script, images, and audio or video.
+	 */
+	public static final List<String> CONTENT_SECURITY_POLICY_DIRECTIVES = List.of("connect-src", "img-src",
+			"media-src");
+
+	/**
+	 * Attributes of the bucket giving its addresses. The AWS SDK signs addresses
+	 * for <code>bucket.s3.amazonaws.com</code> in <code>us-east-1</code>, and for
+	 * <code>bucket.s3.&lt;region&gt;.amazonaws.com</code> elsewhere.
+	 */
+	private static final List<String> ADDRESS_ATTRIBUTES = List.of("DomainName", "RegionalDomainName");
 
 	/**
 	 * Obtains the setting holding the bucket's name, which the stack creates.
@@ -72,6 +88,15 @@ public class S3FileStoreDeployment {
 									.allowedOrigins(allowed).allowedHeaders("Content-Type").maxAgeSeconds(3000))));
 				}
 			});
+		}
+
+		// Pages may reach this bucket, and only this bucket, at its addresses
+		ContentSecurityPolicy policy = ContentSecurityPolicy.of(template);
+		for (String attribute : ADDRESS_ATTRIBUTES) {
+			Map<String, Object> source = CloudFormationTemplate.sub("https://${" + id + "." + attribute + "}");
+			for (String directive : CONTENT_SECURITY_POLICY_DIRECTIVES) {
+				policy.allow(directive, source);
+			}
 		}
 
 		// Refuse requests without TLS
