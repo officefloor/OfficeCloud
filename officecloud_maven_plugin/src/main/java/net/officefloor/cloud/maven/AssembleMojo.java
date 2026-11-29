@@ -2,7 +2,6 @@ package net.officefloor.cloud.maven;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 
 import org.apache.maven.plugin.AbstractMojo;
@@ -11,8 +10,6 @@ import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 
-import net.officefloor.cloud.cloudformation.ApplicationAssembly;
-import net.officefloor.cloud.cloudformation.ComponentDefinition;
 
 /**
  * <p>
@@ -56,43 +53,11 @@ public class AssembleMojo extends AbstractMojo {
 
 	@Override
 	public void execute() throws MojoExecutionException, MojoFailureException {
-		if (!this.environment.matches("[a-z][a-z0-9-]{0,19}")) {
-			throw new MojoFailureException(
-					"Environment must be lower case letters, digits and hyphens, starting with a letter: " + this.environment);
-		}
+		Assembly.checkEnvironment(this.environment);
 		Path base = (this.baseDirectory != null) ? this.baseDirectory.toPath() : Path.of("").toAbsolutePath();
-
-		// Each component's definition
-		List<ComponentDefinition> definitions = new ArrayList<>();
-		for (File component : this.components) {
-			Path location = component.isAbsolute() ? component.toPath() : base.resolve(component.toPath());
-			try {
-				ComponentDefinition definition = ComponentDefinition.find(location);
-				getLog().info("Component " + definition.getComponent() + " from " + location);
-				definitions.add(definition);
-			} catch (Exception ex) {
-				throw new MojoFailureException(ex.getMessage(), ex);
-			}
-		}
-
-		// Put together, with the shared parts worked out and checked
-		ApplicationAssembly assembly;
-		try {
-			assembly = new ApplicationAssembly(definitions);
-		} catch (IllegalStateException | IllegalArgumentException ex) {
-			throw new MojoFailureException(ex.getMessage(), ex);
-		}
-
-		// Stacks and manifest for the deployer
 		Path output = (this.outputDirectory != null) ? this.outputDirectory.toPath()
-				: base.resolve("target").resolve("officecloud").resolve(this.environment);
-		try {
-			for (Path file : assembly.write(output)) {
-				getLog().info("Wrote " + file);
-			}
-		} catch (Exception ex) {
-			throw new MojoExecutionException("Failed to write the deployment to " + output, ex);
-		}
+				: Assembly.defaultDirectory(base, this.environment);
+		new Assembly(this.components, base, output, getLog());
 	}
 
 }
