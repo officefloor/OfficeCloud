@@ -207,6 +207,8 @@ export function describe(component, options) {
     Component: component,
     Resources: resources,
     Outputs: { [bucket]: { Ref: bucket } },
+    // The deployer uploads the built files to the bucket, without this definition
+    Uploads: [{ Type: 'files', Output: bucket, Exclude: ['.officecloud/'] }],
     Parts: {
       'front-door': {
         Default: {

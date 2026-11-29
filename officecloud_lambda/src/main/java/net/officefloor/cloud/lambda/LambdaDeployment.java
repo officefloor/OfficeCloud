@@ -9,6 +9,7 @@ import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.EmulatorStandIn;
+import net.officefloor.cloud.cloudformation.Upload;
 import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.cloud.cloudformation.Workloads;
 import net.officefloor.frame.api.source.SourceProperties;
@@ -282,6 +283,7 @@ public class LambdaDeployment {
 		// Where the deployer uploaded the code
 		template.parameter(CODE_BUCKET_PARAMETER, "Bucket the code is uploaded to");
 		template.parameter(codeKeyParameter(name), "Key of the uploaded code of " + name);
+		template.upload(Upload.LAMBDA_CODE, Map.of(Upload.PARAMETER, codeKeyParameter(name)));
 
 		// Logs, kept for a limited time
 		Map<String, Object> logGroup = new LinkedHashMap<>();

@@ -50,6 +50,14 @@ test('private bucket read only by the distribution', async () => {
   assert.equal(resources.FilesAccessAcmeShopFront.Properties.OriginAccessControlConfig.OriginAccessControlOriginType, 's3');
 });
 
+test('built files uploaded to the bucket, without the definition', async () => {
+  const described = definition(await buildFrontEnd());
+  assert.deepEqual(described.Uploads, [
+    { Type: 'files', Output: 'FilesBucketAcmeShopFront', Exclude: ['.officecloud/'] }
+  ]);
+  assert.deepEqual(described.Outputs.FilesBucketAcmeShopFront, { Ref: 'FilesBucketAcmeShopFront' });
+});
+
 test('default origin of the shared distribution', async () => {
   const frontDoor = definition(await buildFrontEnd()).Parts['front-door'].Default;
   assert.equal(frontDoor.Id, 'FrontEndAcmeShopFront');

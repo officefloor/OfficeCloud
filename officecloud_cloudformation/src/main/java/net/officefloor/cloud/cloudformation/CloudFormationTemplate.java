@@ -274,6 +274,8 @@ public class CloudFormationTemplate {
 
 	private final Map<String, String> parameterDefaults = new LinkedHashMap<>();
 
+	private final List<Upload> uploads = new ArrayList<>();
+
 	private final Map<String, Consumer<CloudFormationTemplate>> completions = new LinkedHashMap<>();
 
 	private final Map<Class<?>, Object> parts = new LinkedHashMap<>();
@@ -834,6 +836,38 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds what the deployer uploads from the component's built artifact. Added
+	 * once.
+	 *
+	 * @param type     Type, {@link Upload#LAMBDA_CODE} or {@link Upload#FILES}.
+	 * @param settings Settings of the type.
+	 */
+	public synchronized void upload(String type, Map<String, Object> settings) {
+		this.upload(new Upload(type, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds what the deployer uploads. Added once.
+	 *
+	 * @param upload {@link Upload}.
+	 */
+	public synchronized void upload(Upload upload) {
+		if (!this.uploads.contains(upload)) {
+			this.uploads.add(upload);
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains what the deployer uploads, in the order added.
+	 *
+	 * @return {@link Upload} instances.
+	 */
+	public synchronized List<Upload> getUploads() {
+		return List.copyOf(this.uploads);
+	}
+
+	/**
 	 * Obtains the values parameters have until the deployer gives one.
 	 *
 	 * @return Default values by parameter name.
@@ -1036,6 +1070,7 @@ public class CloudFormationTemplate {
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.parameters.putAll(this.parameters);
 		copy.parameterDefaults.putAll(this.parameterDefaults);
+		copy.uploads.addAll(this.uploads);
 		copy.completions.putAll(this.completions);
 		copy.parts.putAll(this.parts);
 		copy.inputs.addAll(this.inputs);

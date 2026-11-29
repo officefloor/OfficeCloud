@@ -162,6 +162,13 @@ public class ComponentDefinition {
 		}
 		definition.put("AfterDeployments", work);
 
+		// What the deployer uploads from the component's artifact
+		List<Object> uploads = new java.util.ArrayList<>();
+		for (Upload upload : template.getUploads()) {
+			uploads.add(upload.save(false));
+		}
+		definition.put("Uploads", uploads);
+
 		StringBuilder json = new StringBuilder();
 		Json.write(definition, json);
 		return json.toString();
@@ -319,6 +326,9 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("AfterDeployments", List.of())) {
 				template.afterDeployment(AfterDeploymentWork.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("Uploads", List.of())) {
+				template.upload(Upload.load((Map<String, Object>) saved, this.component));
 			}
 		} finally {
 			template.setComponent(previous);

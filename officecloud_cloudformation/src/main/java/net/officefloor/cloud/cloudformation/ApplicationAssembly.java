@@ -108,12 +108,27 @@ public class ApplicationAssembly {
 	 * @throws IOException If fails to write.
 	 */
 	public List<Path> write(Path directory) throws IOException {
+		return write(this.template, this.components, directory);
+	}
+
+	/**
+	 * Writes each stack's CloudFormation and the manifest of a template, such as
+	 * one put together by other means.
+	 *
+	 * @param template   Application's {@link CloudFormationTemplate}.
+	 * @param components Names of the components it is made of.
+	 * @param directory  Directory to write to.
+	 * @return Files written.
+	 * @throws IOException If fails to write.
+	 */
+	public static List<Path> write(CloudFormationTemplate template, List<String> components, Path directory)
+			throws IOException {
 		Files.createDirectories(directory);
 		List<Path> written = new ArrayList<>();
 
 		// Each stack, in deployment order
 		List<Object> stacks = new ArrayList<>();
-		for (CloudFormationTemplate stack : this.template.getDeploymentOrder()) {
+		for (CloudFormationTemplate stack : template.getDeploymentOrder()) {
 			String file = stack.getStackKey() + ".json";
 			written.add(writeFile(directory.resolve(file), stack.toJson()));
 
@@ -139,22 +154,27 @@ public class ApplicationAssembly {
 		Map<String, Object> manifest = new LinkedHashMap<>();
 		manifest.put("Format", MANIFEST_FORMAT);
 		manifest.put("Version", MANIFEST_VERSION);
-		manifest.put("Components", this.components);
+		manifest.put("Components", components);
 		manifest.put("Stacks", stacks);
-		if (this.template.getSecretsPath() != null) {
-			manifest.put("SecretsPath", this.template.getSecretsPath());
+		if (template.getSecretsPath() != null) {
+			manifest.put("SecretsPath", template.getSecretsPath());
 		}
 		List<Object> secrets = new ArrayList<>();
-		for (CloudFormationTemplate.SecretRequirement secret : this.template.getSecrets()) {
+		for (CloudFormationTemplate.SecretRequirement secret : template.getSecrets()) {
 			secrets.add(Map.of("Name", secret.getName(), "Source", secret.getSource().name(), "Description",
 					secret.getDescription()));
 		}
 		manifest.put("Secrets", secrets);
 		List<Object> work = new ArrayList<>();
-		for (AfterDeploymentWork item : this.template.getAfterDeployments().values()) {
+		for (AfterDeploymentWork item : template.getAfterDeployments().values()) {
 			work.add(item.save());
 		}
 		manifest.put("AfterDeployments", work);
+		List<Object> uploads = new ArrayList<>();
+		for (Upload upload : template.getUploads()) {
+			uploads.add(upload.save(true));
+		}
+		manifest.put("Uploads", uploads);
 		StringBuilder json = new StringBuilder();
 		Json.write(manifest, json);
 		written.add(writeFile(directory.resolve(MANIFEST_FILE), json.toString()));
