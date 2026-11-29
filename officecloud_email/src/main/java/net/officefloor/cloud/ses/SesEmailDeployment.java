@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.route53.Route53Client;
@@ -70,13 +71,9 @@ public class SesEmailDeployment {
 				.sub("arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/" + domain));
 
 		// Once the stack exists
-		template.afterDeployment("ses-suppression", (context) -> {
-			try (SesV2Client ses = sesClient(context)) {
-				ses.putAccountSuppressionAttributes((request) -> SesAccountSettings.suppression(request));
-			}
-		});
+		template.afterDeployment(Suppression.TYPE, Suppression.TYPE, Map.of());
 		if (isRoute53) {
-			template.afterDeployment("ses-dkim:" + domain, (context) -> publishDkim(context, domain));
+			template.afterDeployment(Dkim.TYPE + ":" + domain, Dkim.TYPE, Map.of(Dkim.DOMAIN, domain));
 		}
 	}
 
@@ -117,6 +114,55 @@ public class SesEmailDeployment {
 	 * All access is static.
 	 */
 	private SesEmailDeployment() {
+	}
+
+	/**
+	 * Stops sending to addresses that bounced or complained, for the account.
+	 */
+	public static class Suppression implements AfterDeploymentType {
+
+		/**
+		 * Type of the work.
+		 */
+		public static final String TYPE = "ses-suppression";
+
+		@Override
+		public String getType() {
+			return TYPE;
+		}
+
+		@Override
+		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
+			try (SesV2Client ses = sesClient(context)) {
+				ses.putAccountSuppressionAttributes((request) -> SesAccountSettings.suppression(request));
+			}
+		}
+	}
+
+	/**
+	 * Publishes the domain's DKIM records in its Route 53 hosted zone.
+	 */
+	public static class Dkim implements AfterDeploymentType {
+
+		/**
+		 * Type of the work.
+		 */
+		public static final String TYPE = "ses-dkim";
+
+		/**
+		 * Setting of the domain.
+		 */
+		public static final String DOMAIN = "Domain";
+
+		@Override
+		public String getType() {
+			return TYPE;
+		}
+
+		@Override
+		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
+			publishDkim(context, (String) settings.get(DOMAIN));
+		}
 	}
 
 }

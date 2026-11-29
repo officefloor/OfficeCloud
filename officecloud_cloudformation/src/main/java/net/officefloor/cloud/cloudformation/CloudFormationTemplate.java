@@ -198,7 +198,7 @@ public class CloudFormationTemplate {
 		PROVIDED,
 
 		/**
-		 * Written by {@link AfterDeployment} work once the stack exists, such as an
+		 * Written by {@link AfterDeploymentWork} once the stack exists, such as an
 		 * app client's secret copied from Cognito.
 		 */
 		AFTER_DEPLOYMENT
@@ -262,7 +262,7 @@ public class CloudFormationTemplate {
 	 */
 	private String component = null;
 
-	private final Map<String, AfterDeployment> afterDeployments = new LinkedHashMap<>();
+	private final Map<String, AfterDeploymentWork> afterDeployments = new LinkedHashMap<>();
 
 	private final Map<String, EmulatorStandIn> emulatorStandIns = new LinkedHashMap<>();
 
@@ -702,13 +702,25 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds work to do once the stack exists, as data run by the
+	 * {@link AfterDeploymentType} of its type. Added once for each id.
+	 *
+	 * @param id       Id, so the same work is not added twice.
+	 * @param type     Type of the work, such as <code>s3-cors</code>.
+	 * @param settings Settings of the work: text, numbers, true or false, and
+	 *                 lists and maps of these.
+	 */
+	public synchronized void afterDeployment(String id, String type, Map<String, Object> settings) {
+		this.afterDeployment(new AfterDeploymentWork(id, type, settings, this.getComponent()));
+	}
+
+	/**
 	 * Adds work to do once the stack exists. Added once for each id.
 	 *
-	 * @param id   Id, so the same work is not added twice.
-	 * @param work {@link AfterDeployment}.
+	 * @param work {@link AfterDeploymentWork}.
 	 */
-	public synchronized void afterDeployment(String id, AfterDeployment work) {
-		if (this.afterDeployments.putIfAbsent(id, work) == null) {
+	public synchronized void afterDeployment(AfterDeploymentWork work) {
+		if (this.afterDeployments.putIfAbsent(work.getId(), work) == null) {
 			this.changed();
 		}
 	}
@@ -716,9 +728,9 @@ public class CloudFormationTemplate {
 	/**
 	 * Obtains the work to do once the stack exists, in the order added.
 	 *
-	 * @return {@link AfterDeployment} by id.
+	 * @return {@link AfterDeploymentWork} by id.
 	 */
-	public synchronized Map<String, AfterDeployment> getAfterDeployments() {
+	public synchronized Map<String, AfterDeploymentWork> getAfterDeployments() {
 		return Collections.unmodifiableMap(new LinkedHashMap<>(this.afterDeployments));
 	}
 

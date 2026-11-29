@@ -26,7 +26,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
-import net.officefloor.cloud.cloudformation.AfterDeployment;
+import net.officefloor.cloud.cloudformation.AfterDeploymentWork;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
@@ -514,7 +514,7 @@ public class AbstractAwsEmulatorConnectJunit {
 		this.writeSecrets(template);
 
 		// Work the modules need done once the stack exists
-		for (AfterDeployment work : template.getAfterDeployments().values()) {
+		for (AfterDeploymentWork work : template.getAfterDeployments().values()) {
 			work.run(context);
 		}
 	}

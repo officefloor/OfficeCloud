@@ -151,13 +151,8 @@ public class ApplicationAssembly {
 		}
 		manifest.put("Secrets", secrets);
 		List<Object> work = new ArrayList<>();
-		for (Map.Entry<String, AfterDeployment> entry : this.template.getAfterDeployments().entrySet()) {
-			Map<String, Object> item = new LinkedHashMap<>();
-			item.put("Id", entry.getKey());
-			if (entry.getValue() instanceof ComponentDefinition.DeployerWork) {
-				item.put("Component", ((ComponentDefinition.DeployerWork) entry.getValue()).getComponent());
-			}
-			work.add(item);
+		for (AfterDeploymentWork item : this.template.getAfterDeployments().values()) {
+			work.add(item.save());
 		}
 		manifest.put("AfterDeployments", work);
 		StringBuilder json = new StringBuilder();

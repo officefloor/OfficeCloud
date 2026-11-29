@@ -7,6 +7,7 @@ import java.util.Set;
 
 import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.SdkProperties;
 import net.officefloor.cloud.secrets.Secret;
@@ -189,8 +190,21 @@ public class CognitoUserPoolDeployment {
 		template.requireSecret(options.clientSecretName, CloudFormationTemplate.SecretSource.AFTER_DEPLOYMENT,
 				"Secret of the " + name + " app client, copied from Cognito");
 
-		// Once the stack exists
-		template.afterDeployment("cognito-after:" + name, (context) -> afterDeployment(context, options));
+		// Once the stack exists, saved as data for the deployer
+		List<String> providers = new ArrayList<>();
+		for (SignInProvider provider : options.providers) {
+			String className = provider.getClass().getName();
+			try {
+				SignInProvider.of(className);
+			} catch (IllegalArgumentException ex) {
+				throw new IllegalArgumentException("Sign in provider " + provider.getId()
+						+ " must have a public constructor taking no arguments, so it can be deployed", ex);
+			}
+			providers.add(className);
+		}
+		template.afterDeployment(AfterUserPool.TYPE + ":" + name, AfterUserPool.TYPE,
+				Map.of(AfterUserPool.USER_POOL, options.userPool, AfterUserPool.CLIENT_SECRET_NAME,
+						options.clientSecretName, AfterUserPool.PROVIDERS, providers));
 	}
 
 	/**
@@ -234,6 +248,50 @@ public class CognitoUserPoolDeployment {
 	 * All access is static.
 	 */
 	private CognitoUserPoolDeployment() {
+	}
+
+	/**
+	 * Does what CloudFormation cannot for the user pool, once it exists.
+	 */
+	public static class AfterUserPool implements AfterDeploymentType {
+
+		/**
+		 * Type of the work.
+		 */
+		public static final String TYPE = "cognito-user-pool";
+
+		/**
+		 * Setting of the name of the user pool.
+		 */
+		public static final String USER_POOL = "UserPool";
+
+		/**
+		 * Setting of the name of the secret holding the app client's secret.
+		 */
+		public static final String CLIENT_SECRET_NAME = "ClientSecretName";
+
+		/**
+		 * Setting of the class names of the {@link SignInProvider} instances.
+		 */
+		public static final String PROVIDERS = "Providers";
+
+		@Override
+		public String getType() {
+			return TYPE;
+		}
+
+		@Override
+		@SuppressWarnings("unchecked")
+		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
+			List<SignInProvider> providers = new ArrayList<>();
+			for (Object provider : (List<Object>) settings.getOrDefault(PROVIDERS, List.of())) {
+				providers.add(SignInProvider.of((String) provider));
+			}
+			Options options = new Options((String) settings.get(USER_POOL))
+					.clientSecretName((String) settings.get(CLIENT_SECRET_NAME));
+			options.providers = List.copyOf(providers);
+			afterDeployment(context, options);
+		}
 	}
 
 }

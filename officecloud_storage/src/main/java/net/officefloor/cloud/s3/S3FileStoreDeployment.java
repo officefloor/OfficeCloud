@@ -4,6 +4,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.ContentSecurityPolicy;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -77,17 +79,8 @@ public class S3FileStoreDeployment {
 		// exists, as AWS Emulator's CloudFormation does not apply it from the
 		// template, and the S3 API works the same on AWS
 		if (!origins.isEmpty()) {
-			List<String> allowed = List.copyOf(origins);
-			template.afterDeployment("s3-cors:" + bucket, (context) -> {
-				String bucketName = context.getSetting(bucketSetting(bucket));
-				try (S3Client s3 = context.configure(S3Client.builder()
-						.httpClientBuilder(UrlConnectionHttpClient.builder())
-						.forcePathStyle(context.getEndpoint().isPresent())).build()) {
-					s3.putBucketCors((request) -> request.bucket(bucketName)
-							.corsConfiguration((cors) -> cors.corsRules((rule) -> rule.allowedMethods("GET", "PUT")
-									.allowedOrigins(allowed).allowedHeaders("Content-Type").maxAgeSeconds(3000))));
-				}
-			});
+			template.afterDeployment("s3-cors:" + bucket, Cors.TYPE,
+					Map.of(Cors.BUCKET, bucket, Cors.ORIGINS, List.copyOf(origins)));
 		}
 
 		// Pages may reach this bucket, and only this bucket, at its addresses
@@ -120,6 +113,47 @@ public class S3FileStoreDeployment {
 	 * All access is static.
 	 */
 	private S3FileStoreDeployment() {
+	}
+
+	/**
+	 * Lets the browser upload and download directly from the application's
+	 * origins, once the bucket exists. AWS Emulator's CloudFormation does not
+	 * apply CORS from the template, and the S3 API works the same on AWS.
+	 */
+	public static class Cors implements AfterDeploymentType {
+
+		/**
+		 * Type of the work.
+		 */
+		public static final String TYPE = "s3-cors";
+
+		/**
+		 * Setting of the logical name of the bucket.
+		 */
+		public static final String BUCKET = "Bucket";
+
+		/**
+		 * Setting of the origins allowed.
+		 */
+		public static final String ORIGINS = "Origins";
+
+		@Override
+		public String getType() {
+			return TYPE;
+		}
+
+		@Override
+		@SuppressWarnings("unchecked")
+		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
+			String bucketName = context.getSetting(bucketSetting((String) settings.get(BUCKET)));
+			List<String> allowed = (List<String>) settings.get(ORIGINS);
+			try (S3Client s3 = context.configure(S3Client.builder().httpClientBuilder(UrlConnectionHttpClient.builder())
+					.forcePathStyle(context.getEndpoint().isPresent())).build()) {
+				s3.putBucketCors((request) -> request.bucket(bucketName)
+						.corsConfiguration((cors) -> cors.corsRules((rule) -> rule.allowedMethods("GET", "PUT")
+								.allowedOrigins(allowed).allowedHeaders("Content-Type").maxAgeSeconds(3000))));
+			}
+		}
 	}
 
 }

@@ -147,8 +147,14 @@ public class ComponentDefinition {
 			}
 		}
 
-		// Work once deployed, by id, run by the deployer
-		definition.put("AfterDeployments", List.copyOf(template.getAfterDeployments().keySet()));
+		// Work once deployed, as data, run by the deployer
+		List<Object> work = new java.util.ArrayList<>();
+		for (AfterDeploymentWork item : template.getAfterDeployments().values()) {
+			Map<String, Object> saved = item.save();
+			saved.remove("Component"); // the definition's own
+			work.add(saved);
+		}
+		definition.put("AfterDeployments", work);
 
 		StringBuilder json = new StringBuilder();
 		Json.write(definition, json);
@@ -299,51 +305,11 @@ public class ComponentDefinition {
 				}
 				loader.accept(template, (Map<String, Object>) part.getValue());
 			}
-			for (Object id : (List<Object>) this.definition.getOrDefault("AfterDeployments", List.of())) {
-				template.afterDeployment((String) id, new DeployerWork((String) id, this.component));
+			for (Object saved : (List<Object>) this.definition.getOrDefault("AfterDeployments", List.of())) {
+				template.afterDeployment(AfterDeploymentWork.load((Map<String, Object>) saved, this.component));
 			}
 		} finally {
 			template.setComponent(previous);
-		}
-	}
-
-	/**
-	 * Work once deployed, loaded by id. The deployer runs it with the component's
-	 * own code.
-	 */
-	public static class DeployerWork implements AfterDeployment {
-
-		private final String id;
-
-		private final String component;
-
-		private DeployerWork(String id, String component) {
-			this.id = id;
-			this.component = component;
-		}
-
-		/**
-		 * Obtains the id of the work.
-		 *
-		 * @return Id.
-		 */
-		public String getId() {
-			return this.id;
-		}
-
-		/**
-		 * Obtains the component the work is for.
-		 *
-		 * @return Component.
-		 */
-		public String getComponent() {
-			return this.component;
-		}
-
-		@Override
-		public void run(AfterDeploymentContext context) {
-			throw new IllegalStateException(
-					"Work " + this.id + " of " + this.component + " is run by the deployer, with the component's code");
 		}
 	}
 
