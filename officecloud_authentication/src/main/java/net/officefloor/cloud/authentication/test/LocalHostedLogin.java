@@ -74,6 +74,8 @@ public class LocalHostedLogin implements CognitoHostedLogin {
 		return parameters;
 	}
 
+	private final String authorizeEndpoint;
+
 	private final Details details;
 
 	private final Map<String, String> providerNames;
@@ -97,10 +99,37 @@ public class LocalHostedLogin implements CognitoHostedLogin {
 	 */
 	public LocalHostedLogin(Details details, Map<String, String> providerNames, CognitoIdentityProviderClient client,
 			Function<String, String> passwords) {
+		this(AUTHORIZE_ENDPOINT, details, providerNames, client, passwords);
+	}
+
+	/**
+	 * Instantiate, with the browser sent to a stand in sign in page, such as
+	 * {@link LocalSignInPage}.
+	 *
+	 * @param authorizeEndpoint Address the browser is sent to, to sign in.
+	 * @param details           {@link CognitoHostedLogin.Details}.
+	 * @param providerNames     Names of the providers in the user pool, as keys.
+	 * @param client            {@link CognitoIdentityProviderClient} to the
+	 *                          emulator.
+	 * @param passwords         Obtains the password of a test user, to obtain its
+	 *                          tokens.
+	 */
+	public LocalHostedLogin(String authorizeEndpoint, Details details, Map<String, String> providerNames,
+			CognitoIdentityProviderClient client, Function<String, String> passwords) {
+		this.authorizeEndpoint = authorizeEndpoint;
 		this.details = details;
 		this.providerNames = providerNames;
 		this.client = client;
 		this.passwords = passwords;
+	}
+
+	/**
+	 * Obtains the address the browser is sent to, to sign in.
+	 *
+	 * @return Address.
+	 */
+	public String getAuthorizeEndpoint() {
+		return this.authorizeEndpoint;
 	}
 
 	/**
@@ -111,7 +140,7 @@ public class LocalHostedLogin implements CognitoHostedLogin {
 	 * @return Address Cognito returns the browser to, with the code and state.
 	 */
 	public String signInAt(String authorizeUrl, String username) {
-		if (!authorizeUrl.startsWith(AUTHORIZE_ENDPOINT + "?")) {
+		if (!authorizeUrl.startsWith(this.authorizeEndpoint + "?")) {
 			throw new IllegalArgumentException("Not the stand in sign in address: " + authorizeUrl);
 		}
 		Map<String, String> parameters = queryParameters(authorizeUrl);
@@ -146,7 +175,7 @@ public class LocalHostedLogin implements CognitoHostedLogin {
 
 	@Override
 	public String authorizeUrl(String providerName, String state, String codeChallenge) {
-		return CognitoHostedLogin.authorizeUrl(AUTHORIZE_ENDPOINT, this.details, providerName, state, codeChallenge);
+		return CognitoHostedLogin.authorizeUrl(this.authorizeEndpoint, this.details, providerName, state, codeChallenge);
 	}
 
 	@Override

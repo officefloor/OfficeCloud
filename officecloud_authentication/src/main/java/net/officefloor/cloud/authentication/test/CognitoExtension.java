@@ -98,6 +98,8 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 
 	private volatile LocalHostedLogin hostedLogin;
 
+	private String authorizeEndpoint = LocalHostedLogin.AUTHORIZE_ENDPOINT;
+
 	private boolean isSignUp = false;
 
 	private boolean isEmailCodes = false;
@@ -197,6 +199,39 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 	 */
 	public String getCallbackUrl() {
 		return this.callbackUrl;
+	}
+
+	/**
+	 * Obtains the domain of the user pool, for its hosted sign in.
+	 *
+	 * @return Domain.
+	 */
+	public String getDomain() {
+		return this.domain;
+	}
+
+	/**
+	 * Sends the browser to a {@link LocalSignInPage} to sign in through a third
+	 * party provider, so a person or Playwright can sign in locally in a
+	 * browser. Serve {@link #getSignInPage()} at the address.
+	 *
+	 * @param authorizeEndpoint Address of the page, such as
+	 *                          <code>https://localhost:8443/.local/signin/oauth2/authorize</code>.
+	 * @return <code>this</code>.
+	 */
+	public CognitoExtension signInPage(String authorizeEndpoint) {
+		this.authorizeEndpoint = authorizeEndpoint;
+		return this;
+	}
+
+	/**
+	 * Obtains the {@link LocalSignInPage}, offering every test user.
+	 *
+	 * @return {@link LocalSignInPage}.
+	 */
+	public LocalSignInPage getSignInPage() {
+		return new LocalSignInPage(this, this.authorizeEndpoint,
+				this.users.stream().map((user) -> user.username).toList());
 	}
 
 	/**
@@ -368,8 +403,8 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 		CognitoIdentityProviderClient standInClient = this.client;
 		CognitoConnect.setConnection(new CognitoConnect.Connection(
 				() -> this.emulator.client(CognitoIdentityProviderClient.builder()), ssl,
-				(details) -> this.hostedLogin = new LocalHostedLogin(details, providerNames, standInClient,
-						passwords::get)));
+				(details) -> this.hostedLogin = new LocalHostedLogin(this.authorizeEndpoint, details, providerNames,
+						standInClient, passwords::get)));
 	}
 
 	/**

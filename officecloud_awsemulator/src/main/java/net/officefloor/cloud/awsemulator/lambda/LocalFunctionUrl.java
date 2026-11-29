@@ -35,6 +35,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 
@@ -93,6 +94,12 @@ public class LocalFunctionUrl implements AutoCloseable {
 
 		private int port = 0;
 
+		private final Map<String, HttpHandler> routes = new java.util.LinkedHashMap<>();
+
+		private URI storageEndpoint = null;
+
+		private TrustManager[] storageTrust = null;
+
 		/**
 		 * Instantiate.
 		 *
@@ -134,6 +141,46 @@ public class LocalFunctionUrl implements AutoCloseable {
 		}
 
 		/**
+		 * Serves a path from a local stand in, such as the page of a sign in
+		 * provider, on the same origin, so one certificate covers it.
+		 *
+		 * @param path    Path prefix, such as <code>/.local/signin/</code>.
+		 * @param handler {@link HttpHandler} for requests under the path.
+		 * @return <code>this</code>.
+		 */
+		public Configuration route(String path, HttpHandler handler) {
+			if ((path == null) || !path.startsWith("/") || !path.endsWith("/") || path.equals("/")) {
+				throw new IllegalArgumentException("Route must be a path below the root, ending with /: " + path);
+			}
+			this.routes.put(path, handler);
+			return this;
+		}
+
+		/**
+		 * <p>
+		 * Serves AWS Emulator's S3 on this origin, under {@link #STORAGE_PATH}, and
+		 * points the addresses the function gives out for it there.
+		 * <p>
+		 * AWS Emulator refuses a browser's request to S3 from another site, which
+		 * S3 allows through a bucket's CORS rules. Serving it on the same origin lets
+		 * a browser upload and download files directly, as it does in AWS. Only the
+		 * request's method, path, query, body and S3 headers are passed on, never
+		 * the browser's cookies. It also saves trusting the emulator's certificate
+		 * in the browser.
+		 *
+		 * @param endpoint      Endpoint of AWS Emulator, such as
+		 *                      <code>https://127.0.0.1:9297</code>.
+		 * @param trustManagers {@link TrustManager} instances trusting the
+		 *                      emulator.
+		 * @return <code>this</code>.
+		 */
+		public Configuration storage(URI endpoint, TrustManager[] trustManagers) {
+			this.storageEndpoint = endpoint;
+			this.storageTrust = trustManagers;
+			return this;
+		}
+
+		/**
 		 * Specifies the port to listen on, on loopback only, such as for a person
 		 * to keep a bookmark. By default any free port.
 		 *
@@ -150,9 +197,33 @@ public class LocalFunctionUrl implements AutoCloseable {
 	}
 
 	/**
+	 * Path AWS Emulator's S3 is served under, when
+	 * {@link Configuration#storage} is given.
+	 */
+	public static final String STORAGE_PATH = "/.local/s3/";
+
+	/**
+	 * Request headers passed on to S3: only those S3 uses, never cookies or the
+	 * browser's site headers.
+	 */
+	private static final java.util.Set<String> STORAGE_REQUEST_HEADERS = java.util.Set.of("content-type",
+			"content-md5", "range", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since");
+
+	/**
+	 * Response headers not passed back, as the server sets them.
+	 */
+	private static final java.util.Set<String> STORAGE_RESPONSE_SKIP = java.util.Set.of("connection", "content-length",
+			"transfer-encoding", "keep-alive", "date");
+
+	/**
 	 * {@link Configuration}.
 	 */
 	private final Configuration configuration;
+
+	/**
+	 * Client to AWS Emulator's S3, when served on this origin.
+	 */
+	private final java.net.http.HttpClient storageClient;
 
 	/**
 	 * {@link HttpsServer}.
@@ -199,6 +270,18 @@ public class LocalFunctionUrl implements AutoCloseable {
 		this.executor = Executors.newFixedThreadPool(4);
 		this.server.setExecutor(this.executor);
 		this.server.createContext("/", this::handle);
+		for (Map.Entry<String, HttpHandler> route : configuration.routes.entrySet()) {
+			this.server.createContext(route.getKey(), route.getValue());
+		}
+		if (configuration.storageEndpoint != null) {
+			SSLContext storageSsl = SSLContext.getInstance("TLS");
+			storageSsl.init(null, configuration.storageTrust, null);
+			this.storageClient = java.net.http.HttpClient.newBuilder().sslContext(storageSsl)
+					.followRedirects(java.net.http.HttpClient.Redirect.NEVER).build();
+			this.server.createContext(STORAGE_PATH, this::serveStorage);
+		} else {
+			this.storageClient = null;
+		}
 		this.server.start();
 	}
 
@@ -419,10 +502,82 @@ public class LocalFunctionUrl implements AutoCloseable {
 		byte[] body = (bodyText == null) ? new byte[0]
 				: response.path("isBase64Encoded").asBoolean(false) ? Base64.getDecoder().decode(bodyText)
 						: bodyText.getBytes(StandardCharsets.UTF_8);
+		if ((body.length > 0) && (this.configuration.storageEndpoint != null)
+				&& isText(exchange.getResponseHeaders().getFirst("Content-Type"))) {
+			// Addresses of S3 given out by the function, served on this origin
+			body = new String(body, StandardCharsets.UTF_8)
+					.replace(storageBase(this.configuration.storageEndpoint), this.getUrl().toString() + STORAGE_PATH)
+					.getBytes(StandardCharsets.UTF_8);
+		}
 		int status = response.path("statusCode").asInt(200);
 		exchange.sendResponseHeaders(status, (body.length == 0) ? -1 : body.length);
 		if (body.length > 0) {
 			exchange.getResponseBody().write(body);
+		}
+	}
+
+	/**
+	 * Obtains the base of the addresses of AWS Emulator's S3.
+	 *
+	 * @param endpoint Endpoint of AWS Emulator.
+	 * @return Base, ending with <code>/</code>.
+	 */
+	private static String storageBase(URI endpoint) {
+		String base = endpoint.toString();
+		return base.endsWith("/") ? base : base + "/";
+	}
+
+	/**
+	 * Passes a browser's request on to AWS Emulator's S3, as on the same site.
+	 *
+	 * @param exchange {@link HttpExchange}.
+	 * @throws IOException If fails to pass on.
+	 */
+	private void serveStorage(HttpExchange exchange) throws IOException {
+		try {
+			URI requested = exchange.getRequestURI();
+			String rawPath = requested.getRawPath().substring(STORAGE_PATH.length() - 1);
+			String rawQuery = requested.getRawQuery();
+			URI target = URI.create(storageBase(this.configuration.storageEndpoint) + rawPath.substring(1)
+					+ ((rawQuery == null) ? "" : "?" + rawQuery));
+
+			// Only the method, body and headers S3 uses
+			byte[] body = exchange.getRequestBody().readAllBytes();
+			java.net.http.HttpRequest.Builder request = java.net.http.HttpRequest.newBuilder(target)
+					.method(exchange.getRequestMethod(), (body.length == 0) ? java.net.http.HttpRequest.BodyPublishers.noBody()
+							: java.net.http.HttpRequest.BodyPublishers.ofByteArray(body));
+			for (Map.Entry<String, List<String>> header : exchange.getRequestHeaders().entrySet()) {
+				String name = header.getKey().toLowerCase(Locale.ROOT);
+				if (STORAGE_REQUEST_HEADERS.contains(name) || name.startsWith("x-amz-")) {
+					for (String value : header.getValue()) {
+						request.header(header.getKey(), value);
+					}
+				}
+			}
+			java.net.http.HttpResponse<byte[]> response = this.storageClient.send(request.build(),
+					java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+
+			// Back to the browser
+			for (Map.Entry<String, List<String>> header : response.headers().map().entrySet()) {
+				if (!STORAGE_RESPONSE_SKIP.contains(header.getKey().toLowerCase(Locale.ROOT))) {
+					for (String value : header.getValue()) {
+						exchange.getResponseHeaders().add(header.getKey(), value);
+					}
+				}
+			}
+			byte[] content = "HEAD".equals(exchange.getRequestMethod()) ? new byte[0] : response.body();
+			exchange.sendResponseHeaders(response.statusCode(), (content.length == 0) ? -1 : content.length);
+			if (content.length > 0) {
+				exchange.getResponseBody().write(content);
+			}
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			exchange.sendResponseHeaders(502, -1);
+		} catch (IOException | RuntimeException ex) {
+			LOGGER.log(Level.WARNING, "Failed to pass request on to S3", ex);
+			exchange.sendResponseHeaders(502, -1);
+		} finally {
+			exchange.close();
 		}
 	}
 
