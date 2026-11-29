@@ -60,7 +60,7 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | Database | Standard JDBC `DataSource`, used through JPA | Aurora DSQL | JDBC, PostgreSQL driver, HikariCP, Hibernate, IAM token from the AWS SDK | PostgreSQL 16 in Docker, reached the same way, until AWS Emulator's DSQL runs JPA |
 | Sign in | Current user | Cognito, Essentials tier | AWS SDK sign in, with tokens held in sessions on the server | AWS Emulator |
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
-| Email | Email sender | SES | AWS SDK for Java 2.x | AWS Emulator |
+| Email | Email sender, and later an email inbox the application answers customers from (open question 41) | SES | AWS SDK for Java 2.x | AWS Emulator |
 | Hosting | None. The application is unchanged | Lambda, with a function URL reached only through CloudFront, with WAF rules, from `officecloud_lambda`. A front end adds its files to the same CloudFront distribution. ECS may come later for steady heavy traffic, as `officecloud_ecs`, with its own networking (open question 36) | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
 | Deployment | CloudFormation model, filled in while compiling | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | The same model, created in AWS Emulator by `AwsEmulatorExtension` |
 

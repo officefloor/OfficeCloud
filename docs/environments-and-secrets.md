@@ -32,6 +32,7 @@ OfficeBuilder creates an AWS Organization with three accounts:
 | UAT | The test environment, using vendor test accounts |
 
 Accounts created inside an organisation need no extra sign up or card. One bill.
+Production is never on AWS's Free plan, which closes the account after 6 months. It is a Paid plan account, so its resources are kept.
 OfficeCloud does not create accounts. It deploys into whichever account it is given.
 
 ## Where secrets live

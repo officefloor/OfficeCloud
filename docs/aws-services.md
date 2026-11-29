@@ -7,6 +7,7 @@ All figures here must be checked against current AWS terms before release. They 
 
 * New AWS accounts choose a Free plan or a Paid plan.
 * The Free plan closes the account after 6 months or when its credits run out. It cannot host a lasting application.
+* Production is never on the Free plan. See the Decided table in [decisions](decisions.md).
 * Joining an AWS Organization upgrades an account to the Paid plan, permanently. The design uses an organisation, so accounts are on the Paid plan.
 * Always Free allowances still apply on the Paid plan. Zero cost rests on these alone.
 * The Paid plan can bill. Budget alerts and warnings before an allowance is passed are required. A surprise bill would break the core promise.
@@ -29,6 +30,41 @@ All figures here must be checked against current AWS terms before release. They 
 | Deployment | CloudFormation | Free for AWS resource types | |
 
 Whether Lambda, DSQL and other Always Free allowances are counted per account or shared across an organisation is still to be checked. Cognito's is shared across the organisation.
+
+## Example monthly costs
+
+An example of how little an application costs in a Paid plan account, much less than a typical SaaS stack. These are estimates from public prices in US East, checked in November 2026, not measurements.
+
+**Assumed.** Each active user makes about 1,000 API requests a month. Each request runs about 100 ms on Lambda at 512 MB on `arm64`, and makes about 2 DynamoDB reads and sometimes a write. Front end files add about half again to CloudFront's requests. Cold starts and DSQL are left out.
+
+| | Hobby | Small business | Growing | Busy |
+| --- | --- | --- | --- | --- |
+| Users signing in a month | 100 | 1,000 | 10,000 | 100,000 |
+| API requests a month | 100 thousand | 1 million | 10 million | 100 million |
+| CloudFront requests a month | 200 thousand | 2 million | 15 million | 150 million |
+| Lambda | $0 | $0 | about $3 | about $80 |
+| CloudFront with WAF | $0, Free plan | $9 to $15 | about $17 | about $200 |
+| Cognito Essentials | $0 | $0 | $0 | about $1,350 |
+| DynamoDB | $0 | $0 | $0 to $4 | $5 to $40 |
+| Lambda logs | $0 | $0 | $0 | about $10 |
+| S3 files and SES email | under $1 | under $1 | $1 to $3 | $5 to $10 |
+| **Total** | **about $0, or $2 with a domain** | **about $10 to $15** | **about $20 to $25** | **about $1,650** |
+| Per active user | about 2 cents with a domain | about 1.5 cents | about 0.25 cents | about 1.7 cents |
+
+A custom domain adds $0.50 a month for a Route 53 hosted zone, plus about $15 a year for a `.com`.
+
+**Where the money goes.**
+
+* **Cognito.** The first 10,000 users signing in each month are free. Then Essentials is $0.015 a user, more than everything else together at 100,000 users. Lite is $0.0055 a user, but has fewer features.
+* **CloudFront.** Flat rate plans never charge overage: Free is $0 for 1 million requests and 100 GB, Pro is $15 for 10 million and 50 TB, Business is $200 for 125 million. Each includes WAF. On pay as you go, CloudFront is free up to 10 million requests and 1 TB, then about $0.01 per 10,000 requests, and WAF costs $5 a month, $1 a rule and $0.60 per million requests. Pay as you go is cheaper between about 1 and 15 million requests. The flat plans cannot surprise anyone with a bill.
+* **Lambda.** Free up to about 8 million requests a month at these settings, then about $8 per extra million.
+* **DynamoDB.** Free on provisioned capacity until reads stay above about 25 a second.
+* **Logs.** OfficeCloud logs nothing per request, but Lambda writes its own lines for each call. A system log level of `WARN` removes most of them.
+* **DSQL.** 100,000 DPUs and 1 GB free, then about $8 per million DPUs and $0.33 per GB. Use per request depends on the queries, so it must be measured in UAT.
+
+**Against revenue.** Users who do not sign in that month cost almost nothing, only their stored data. Above 10,000 active users, each costs about 1.8 cents a month: 1.5 cents for Cognito Essentials and 0.35 cents for their requests. At $5 a month per active user, AWS is about 0.05% to 0.4% of revenue. Card fees cost far more: Stripe's standard US fee of 2.9% plus 30 cents is about 9% of a $5 monthly payment. Users who never pay are the one way AWS cost could matter: 100,000 of them cost about $1,650 a month, or about $800 on Cognito Lite.
+
+Sources: [CloudFront flat rate pricing plans](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html), [Amazon CloudFront pricing](https://aws.amazon.com/cloudfront/pricing/), [AWS Lambda pricing](https://aws.amazon.com/lambda/pricing/), [Amazon Cognito pricing](https://aws.amazon.com/cognito/pricing/), [Amazon DynamoDB on demand pricing](https://aws.amazon.com/dynamodb/pricing/on-demand), [AWS WAF pricing](https://aws.amazon.com/waf/pricing), [Aurora DSQL pricing](https://aws.amazon.com/rds/aurora/dsql/pricing/), [Stripe pricing](https://stripe.com/pricing).
 
 ## Aurora DSQL
 
