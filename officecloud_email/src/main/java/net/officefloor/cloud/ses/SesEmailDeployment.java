@@ -26,6 +26,24 @@ import software.amazon.awssdk.services.sesv2.SesV2Client;
 public class SesEmailDeployment {
 
 	/**
+	 * Obtains the address alone, without a display name, with its domain in lower
+	 * case.
+	 *
+	 * @param from Address, such as <code>Example &lt;No-Reply@Example.org&gt;</code>.
+	 * @return Address, such as <code>No-Reply@example.org</code>.
+	 */
+	public static String addressOf(String from) {
+		int start = from.lastIndexOf('<');
+		String address = (start >= 0) ? from.substring(start + 1, from.indexOf('>', start)) : from;
+		address = address.trim();
+		if ((address.indexOf('@') <= 0) || address.endsWith("@")) {
+			throw new IllegalArgumentException("Not an email address");
+		}
+		int at = address.lastIndexOf('@');
+		return address.substring(0, at) + "@" + address.substring(at + 1).toLowerCase(java.util.Locale.ROOT);
+	}
+
+	/**
 	 * Obtains the domain of an address, such as <code>example.com</code> from
 	 * <code>Example &lt;no-reply@example.com&gt;</code>.
 	 *
@@ -75,6 +93,22 @@ public class SesEmailDeployment {
 		if (isRoute53) {
 			template.afterDeployment(Dkim.TYPE + ":" + domain, Dkim.TYPE, Map.of(Dkim.DOMAIN, domain));
 		}
+	}
+
+	/**
+	 * Describes sending from one verified address, rather than a domain. The
+	 * address is verified outside the stacks, so it is kept when the application
+	 * is removed.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @param address  Address emails are sent from.
+	 */
+	public static void describeAddress(CloudFormationTemplate template, String address) {
+		template.allow(List.of("ses:SendEmail"), CloudFormationTemplate
+				.sub("arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/" + address));
+		template.afterDeployment(Suppression.TYPE, Suppression.TYPE, Map.of());
+		template.afterDeployment(AddressIdentity.TYPE + ":" + address, AddressIdentity.TYPE,
+				Map.of(AddressIdentity.ADDRESS, address));
 	}
 
 	/**
@@ -162,6 +196,40 @@ public class SesEmailDeployment {
 		@Override
 		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
 			publishDkim(context, (String) settings.get(DOMAIN));
+		}
+	}
+
+	/**
+	 * Asks SES to verify an address, unless it already has. SES emails the
+	 * address a link to follow. Never removed, so it is followed only once.
+	 */
+	public static class AddressIdentity implements AfterDeploymentType {
+
+		/**
+		 * Type of the work.
+		 */
+		public static final String TYPE = "ses-address";
+
+		/**
+		 * Setting of the address.
+		 */
+		public static final String ADDRESS = "Address";
+
+		@Override
+		public String getType() {
+			return TYPE;
+		}
+
+		@Override
+		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
+			String address = (String) settings.get(ADDRESS);
+			try (SesV2Client ses = sesClient(context)) {
+				try {
+					ses.getEmailIdentity((request) -> request.emailIdentity(address));
+				} catch (software.amazon.awssdk.services.sesv2.model.NotFoundException ex) {
+					ses.createEmailIdentity((request) -> request.emailIdentity(address));
+				}
+			}
 		}
 	}
 

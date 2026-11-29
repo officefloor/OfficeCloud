@@ -75,6 +75,35 @@ public class OfficeFloorDescriber {
 		}
 	}
 
+	/**
+	 * <p>
+	 * Describes the application in a JVM of its own, run with the application's
+	 * class path, as when OfficeFloor starts. OfficeFloor compiles generated code
+	 * while compiling, which needs the JVM's class path to be the
+	 * application's.
+	 * <p>
+	 * Arguments: the component's name, the file to write the definition to, then
+	 * OfficeFloor properties as <code>name=value</code>.
+	 *
+	 * @param arguments Arguments.
+	 */
+	public static void main(String... arguments) {
+		try {
+			Map<String, String> properties = new java.util.LinkedHashMap<>();
+			for (int i = 2; i < arguments.length; i++) {
+				int equals = arguments[i].indexOf('=');
+				properties.put(arguments[i].substring(0, equals), arguments[i].substring(equals + 1));
+			}
+			String definition = describe(ClassLoader.getSystemClassLoader(), arguments[0], properties);
+			java.nio.file.Files.writeString(java.nio.file.Path.of(arguments[1]), definition,
+					java.nio.charset.StandardCharsets.UTF_8);
+		} catch (Throwable ex) {
+			System.err.println(ex.getMessage());
+			System.exit(1);
+		}
+		System.exit(0);
+	}
+
 	private static Class<?> load(ClassLoader loader, String className) throws ClassNotFoundException {
 		try {
 			return loader.loadClass(className);

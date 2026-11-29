@@ -1,8 +1,6 @@
 package net.officefloor.cloud.maven;
 
 import java.io.File;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -93,23 +91,16 @@ public class DescribeMojo extends AbstractMojo {
 		}
 		properties.putIfAbsent(AwsDeployment.PROPERTY_COMPONENT, name); // modules name what they create after it
 
-		// The application, with its own versions of OfficeFloor and OfficeCloud
-		List<URL> urls = new ArrayList<>();
-		try {
-			for (String element : this.classpathElements) {
-				urls.add(new File(element).toURI().toURL());
-			}
-		} catch (Exception ex) {
-			throw new MojoExecutionException("Invalid class path of the application", ex);
-		}
-
-		// Compile, as OfficeFloor would on starting
+		// Compile, as OfficeFloor would on starting, in a JVM of its own with the
+		// application's class path and its own versions of OfficeFloor and
+		// OfficeCloud
 		String definition;
-		try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new),
-				ClassLoader.getPlatformClassLoader())) {
-			definition = OfficeFloorDescriber.describe(loader, name, properties);
+		try {
+			definition = this.describeInOwnJvm(name, properties);
+		} catch (MojoFailureException ex) {
+			throw ex;
 		} catch (Exception ex) {
-			throw new MojoFailureException("Failed to describe " + name + ": " + ex.getMessage(), ex);
+			throw new MojoExecutionException("Failed to describe " + name + ": " + ex.getMessage(), ex);
 		}
 
 		// Into the built classes, so the jar carries it, written whole
@@ -123,6 +114,43 @@ public class DescribeMojo extends AbstractMojo {
 			throw new MojoExecutionException("Failed to write " + file, ex);
 		}
 		getLog().info("Described component " + name + " in " + file);
+	}
+
+	/**
+	 * Describes the application in a JVM of its own.
+	 */
+	private String describeInOwnJvm(String name, Map<String, String> properties) throws Exception {
+		List<String> classPath = new ArrayList<>(this.classpathElements);
+		classPath.add(Path.of(OfficeFloorDescriber.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+				.toString());
+		List<String> command = new ArrayList<>();
+		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+		for (String property : System.getProperties().stringPropertyNames()) {
+			if (property.startsWith("officecloud.")) {
+				command.add("-D" + property + "=" + System.getProperty(property)); // settings given to the build
+			}
+		}
+		command.add("-cp");
+		command.add(String.join(File.pathSeparator, classPath));
+		command.add(OfficeFloorDescriber.class.getName());
+		command.add(name);
+		Path definitionFile = Files.createTempFile("officecloud-definition-", ".json");
+		Path log = Files.createTempFile("officecloud-describe-", ".log");
+		try {
+			command.add(definitionFile.toString());
+			for (Map.Entry<String, String> property : properties.entrySet()) {
+				command.add(property.getKey() + "=" + property.getValue());
+			}
+			int exit = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+					.waitFor();
+			if (exit != 0) {
+				throw new MojoFailureException("Failed to describe " + name + ": " + Files.readString(log).trim());
+			}
+			return Files.readString(definitionFile, StandardCharsets.UTF_8);
+		} finally {
+			Files.deleteIfExists(definitionFile);
+			Files.deleteIfExists(log);
+		}
 	}
 
 }

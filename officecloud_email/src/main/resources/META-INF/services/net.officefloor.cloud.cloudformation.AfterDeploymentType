@@ -1,2 +1,3 @@
 net.officefloor.cloud.ses.SesEmailDeployment$Suppression
 net.officefloor.cloud.ses.SesEmailDeployment$Dkim
+net.officefloor.cloud.ses.SesEmailDeployment$AddressIdentity

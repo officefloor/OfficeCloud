@@ -1,6 +1,7 @@
 package net.officefloor.cloud.ses;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -101,6 +102,34 @@ public class EmailSenderManagedObjectSourceTest {
 				"arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/example.org"),
 				template.getStatements().get(0).getResource(), "From this identity only");
 		assertEquals(Set.of("ses-suppression", "ses-dkim:example.org"), template.getAfterDeployments().keySet());
+	}
+
+	@Test
+	public void describesVerifiedAddressWhileCompiling() throws Exception {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
+		AwsDeployment.setCurrent(collect);
+		try {
+			CompileOfficeFloor compiler = new CompileOfficeFloor();
+			compiler.office((context) -> {
+				OfficeManagedObjectSource mos = context.getOfficeArchitect()
+						.addOfficeManagedObjectSource("EMAIL", EmailSenderManagedObjectSource.class.getName());
+				mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, "Check <Me@Example.ORG>");
+				mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_VERIFY, "address");
+				mos.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
+				context.addSection("SECTION", SendSection.class);
+			});
+			compiler.compileOfficeFloor();
+		} finally {
+			AwsDeployment.setCurrent(previous);
+		}
+		CloudFormationTemplate template = collect.getTemplate();
+		assertTrue(template.getResources().isEmpty(), "Address verified outside the stacks, so kept when removed");
+		assertEquals(CloudFormationTemplate.sub(
+				"arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/Me@example.org"),
+				template.getStatements().get(0).getResource(), "From this address only");
+		assertEquals(Set.of("ses-suppression", "ses-address:Me@example.org"), template.getAfterDeployments().keySet());
+		assertEquals("Me@example.org", SesEmailDeployment.addressOf("Me@Example.ORG"));
 	}
 
 	public static class SendSection {

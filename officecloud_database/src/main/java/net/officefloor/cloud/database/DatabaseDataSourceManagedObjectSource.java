@@ -160,10 +160,12 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 		this.sslMode = mosContext.getProperty(PROPERTY_SSL_MODE, DEFAULT_SSL_MODE);
 		this.poolSize = Integer.parseInt(mosContext.getProperty(PROPERTY_POOL_SIZE, String.valueOf(DEFAULT_POOL_SIZE)));
 
-		// Capture the connection details (start may be on another thread)
-		this.aws = DatabaseConnect.getAwsDetails(this.region);
-		this.target = DatabaseConnect.getTarget();
+		// Capture the connection details (start may be on another thread), but
+		// never while only describing, which must not need AWS
 		this.deployment = AwsDeployment.getCurrent().orElse(null);
+		boolean isOnlyDescribing = (this.deployment != null) && this.deployment.isOnlyCollecting();
+		this.aws = isOnlyDescribing ? null : DatabaseConnect.getAwsDetails(this.region);
+		this.target = DatabaseConnect.getTarget();
 
 		// Managed cluster, described for the deployment (no side effects)
 		if (this.endpoint == null) {

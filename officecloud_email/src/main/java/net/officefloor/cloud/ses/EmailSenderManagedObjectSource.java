@@ -41,6 +41,18 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 	 */
 	public static final String PROPERTY_ROUTE53 = "route53";
 
+	/**
+	 * <p>
+	 * Property for what SES verifies: <code>domain</code>, the default, the whole
+	 * domain of the address emails are sent from; or <code>address</code>, only
+	 * that address, such as a person's own for a check, where they cannot change
+	 * the domain's DNS.
+	 * <p>
+	 * An address is verified by SES emailing it a link to follow. It is kept when
+	 * the application is removed, so the link is followed only once.
+	 */
+	public static final String PROPERTY_VERIFY = "verify";
+
 	private AwsDeployment deployment;
 
 	private String from;
@@ -76,8 +88,18 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 		// Describe SES for the deployment (no side effects)
 		this.deployment = AwsDeployment.getCurrent().orElse(null);
 		if (this.deployment != null) {
-			SesEmailDeployment.describe(this.deployment.getTemplate(), SesEmailDeployment.domainOf(this.from),
-					Boolean.parseBoolean(mosContext.getProperty(PROPERTY_ROUTE53, "false")));
+			String verify = mosContext.getProperty(PROPERTY_VERIFY, "domain");
+			switch (verify) {
+			case "domain":
+				SesEmailDeployment.describe(this.deployment.getTemplate(), SesEmailDeployment.domainOf(this.from),
+						Boolean.parseBoolean(mosContext.getProperty(PROPERTY_ROUTE53, "false")));
+				break;
+			case "address":
+				SesEmailDeployment.describeAddress(this.deployment.getTemplate(), SesEmailDeployment.addressOf(this.from));
+				break;
+			default:
+				throw new IllegalArgumentException(PROPERTY_VERIFY + " must be domain or address, not " + verify);
+			}
 		}
 	}
 
