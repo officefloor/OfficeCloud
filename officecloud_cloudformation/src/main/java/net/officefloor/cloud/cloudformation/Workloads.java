@@ -121,6 +121,11 @@ public class Workloads implements ModelPart {
 				for (Map.Entry<String, Object> setting : template.getSettings(lambda.component).entrySet()) {
 					variables.put(AwsDeployment.environmentVariable(setting.getKey()), setting.getValue());
 				}
+				if (template.getParameters().containsKey(FrontDoor.ORIGIN_PARAMETER)) {
+					// Every function, whichever component it is for
+					variables.put(AwsDeployment.environmentVariable(FrontDoor.ORIGIN_SETTING),
+							CloudFormationTemplate.ref(FrontDoor.ORIGIN_PARAMETER));
+				}
 				variables.putAll(lambda.variables);
 				function.getProperties().put("Environment", Map.of("Variables", variables));
 			}

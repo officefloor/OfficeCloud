@@ -9,6 +9,7 @@ import net.officefloor.cloud.authentication.provider.SignInProvider;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.cloud.cloudformation.SdkProperties;
 import net.officefloor.cloud.secrets.Secret;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -171,6 +172,10 @@ public class CognitoUserPoolDeployment {
 				CognitoUserPoolSettings.appClient(CreateUserPoolClientRequest.builder().clientName(name),
 						options.callbackUrl, options.providers).build(),
 				Map.of(), Set.of("UserPoolId")));
+		if ((options.callbackUrl != null) && options.callbackUrl.startsWith("/") && !options.providers.isEmpty()) {
+			// On the application's address, which the deployer gives
+			client.put("CallbackURLs", List.of(FrontDoor.origin(options.callbackUrl)));
+		}
 		CloudFormationTemplate.Resource clientResource = template.addResource(clientId,
 				"AWS::Cognito::UserPoolClient", client);
 		for (String providerId : providerIds) {

@@ -46,6 +46,54 @@ public class FrontDoor implements ModelPart {
 	public static final String ADDRESS_OUTPUT = "Address";
 
 	/**
+	 * <p>
+	 * Parameter giving the application's address, its origin, such as
+	 * <code>https://d111111abcdef8.cloudfront.net</code>.
+	 * <p>
+	 * CloudFront gives the address only once the distribution exists, and the
+	 * function cannot take it from the distribution, which depends on the
+	 * function. So the deployer gives it, from {@link #ADDRESS_OUTPUT}, updating
+	 * the stack once after it is first created.
+	 */
+	public static final String ORIGIN_PARAMETER = "ApplicationOrigin";
+
+	/**
+	 * Address used until the deployer gives the application's own.
+	 */
+	public static final String UNKNOWN_ORIGIN = "https://localhost";
+
+	/**
+	 * Setting of the application's address, given to every function as an
+	 * environment variable.
+	 */
+	public static final String ORIGIN_SETTING = "officecloud.origin";
+
+	/**
+	 * Obtains the application's address, from within the template, followed by a
+	 * path.
+	 *
+	 * @param path Path, such as <code>/auth/callback</code>. Empty for the origin.
+	 * @return <code>Fn::Sub</code> giving the address.
+	 */
+	public static Map<String, Object> origin(String path) {
+		return CloudFormationTemplate.sub("${" + ORIGIN_PARAMETER + "}" + path);
+	}
+
+	/**
+	 * Obtains the running application's address, once the deployer has given
+	 * it.
+	 *
+	 * @return Address, or empty if not yet known, such as when not on AWS.
+	 */
+	public static java.util.Optional<String> runningOrigin() {
+		String origin = System.getenv(AwsDeployment.environmentVariable(ORIGIN_SETTING));
+		if ((origin == null) || origin.isBlank() || UNKNOWN_ORIGIN.equals(origin)) {
+			return java.util.Optional.empty();
+		}
+		return java.util.Optional.of(origin);
+	}
+
+	/**
 	 * AWS managed cache policy <code>CachingDisabled</code>.
 	 */
 	public static final String CACHING_DISABLED = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
@@ -228,6 +276,8 @@ public class FrontDoor implements ModelPart {
 		frontDoor.setComponent(template.getComponent());
 		template.beforeWrite("front-door", (complete) -> complete.part(FrontDoor.class, FrontDoor::new).write(complete));
 		template.output(ADDRESS_OUTPUT, CloudFormationTemplate.sub("https://${" + DISTRIBUTION + ".DomainName}"));
+		template.parameter(ORIGIN_PARAMETER, "Address of the application, given once CloudFront has given it",
+				UNKNOWN_ORIGIN);
 		return frontDoor;
 	}
 

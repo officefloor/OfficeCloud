@@ -272,6 +272,8 @@ public class CloudFormationTemplate {
 
 	private final Map<String, String> parameters = new LinkedHashMap<>();
 
+	private final Map<String, String> parameterDefaults = new LinkedHashMap<>();
+
 	private final Map<String, Consumer<CloudFormationTemplate>> completions = new LinkedHashMap<>();
 
 	private final Map<Class<?>, Object> parts = new LinkedHashMap<>();
@@ -811,6 +813,36 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds a parameter the deployer may give, used as given until then, such as
+	 * a value only known once the stack exists.
+	 *
+	 * @param name         Name.
+	 * @param description  Description.
+	 * @param defaultValue Value until the deployer gives one.
+	 * @throws IllegalStateException If given a different default.
+	 */
+	public synchronized void parameter(String name, String description, String defaultValue)
+			throws IllegalStateException {
+		this.parameter(name, description);
+		String existing = this.parameterDefaults.putIfAbsent(name, defaultValue);
+		if ((existing != null) && !existing.equals(defaultValue)) {
+			throw new IllegalStateException("Parameter " + name + " is given different defaults");
+		}
+		if (existing == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains the values parameters have until the deployer gives one.
+	 *
+	 * @return Default values by parameter name.
+	 */
+	public synchronized Map<String, String> getParameterDefaults() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.parameterDefaults));
+	}
+
+	/**
 	 * Obtains the parameters the deployer must give.
 	 *
 	 * @return Descriptions by parameter name.
@@ -1003,6 +1035,7 @@ public class CloudFormationTemplate {
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.parameters.putAll(this.parameters);
+		copy.parameterDefaults.putAll(this.parameterDefaults);
 		copy.completions.putAll(this.completions);
 		copy.parts.putAll(this.parts);
 		copy.inputs.addAll(this.inputs);
@@ -1073,6 +1106,10 @@ public class CloudFormationTemplate {
 				Map<String, Object> parameter = new LinkedHashMap<>();
 				parameter.put("Type", "String");
 				parameter.put("Description", entry.getValue());
+				String defaultValue = this.parameterDefaults.get(entry.getKey());
+				if (defaultValue != null) {
+					parameter.put("Default", defaultValue);
+				}
 				parameters.put(entry.getKey(), parameter);
 			}
 			template.put("Parameters", parameters);

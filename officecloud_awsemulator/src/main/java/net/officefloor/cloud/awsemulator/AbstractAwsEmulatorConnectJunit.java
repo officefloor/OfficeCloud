@@ -720,6 +720,9 @@ public class AbstractAwsEmulatorConnectJunit {
 		}
 		List<software.amazon.awssdk.services.cloudformation.model.Parameter> parameters = new java.util.ArrayList<>();
 		for (String name : template.getParameters().keySet()) {
+			if (!inputs.containsKey(name) && template.getParameterDefaults().containsKey(name)) {
+				continue; // its default, as before the deployer gives it
+			}
 			parameters.add(software.amazon.awssdk.services.cloudformation.model.Parameter.builder().parameterKey(name)
 					.parameterValue(inputs.getOrDefault(name, "officecloud-emulator")).build());
 		}

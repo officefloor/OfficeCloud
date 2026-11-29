@@ -16,6 +16,7 @@ import net.officefloor.cloud.authentication.provider.AppleSignIn;
 import net.officefloor.cloud.authentication.provider.GoogleSignIn;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate.SecretSource;
 import net.officefloor.cloud.cloudformation.WebAcl;
 import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
@@ -33,8 +34,10 @@ import net.officefloor.web.security.build.HttpSecurityArchitectEmployer;
  */
 public class CognitoTemplateTest {
 
-	@Test
-	public void describesSignInWhileCompiling() throws Exception {
+	/**
+	 * Compiles a sign in application with providers, describing it.
+	 */
+	private static CloudFormationTemplate describe(String callbackUrl) throws Exception {
 		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
 		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
 		AwsDeployment.setCurrent(collect);
@@ -55,7 +58,7 @@ public class CognitoTemplateTest {
 							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_DOMAIN, "example-app");
 							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_PROVIDERS, "google,apple");
 							login.addProperty(CognitoLoginManagedObjectSource.PROPERTY_CALLBACK_URL,
-									"https://app.example.com/auth/callback");
+									callbackUrl);
 						});
 				CognitoHttpSecurity.addLoginEndpoints("/auth", context.getWebArchitect(), office);
 				security.informWebArchitect();
@@ -64,7 +67,22 @@ public class CognitoTemplateTest {
 		} finally {
 			AwsDeployment.setCurrent(previous);
 		}
-		CloudFormationTemplate template = collect.getTemplate();
+		return collect.getTemplate();
+	}
+
+	@Test
+	public void callbackOnApplicationAddress() throws Exception {
+		CloudFormationTemplate template = describe("/auth/callback");
+		assertEquals(List.of(FrontDoor.origin("/auth/callback")),
+				template.getResources().get("UserPoolClientOfficecloud").getProperties().get("CallbackURLs"),
+				"On the address the deployer gives, never from the distribution");
+		assertEquals(Map.of("Fn::Sub", "${" + FrontDoor.ORIGIN_PARAMETER + "}/auth/callback"),
+				FrontDoor.origin("/auth/callback"));
+	}
+
+	@Test
+	public void describesSignInWhileCompiling() throws Exception {
+		CloudFormationTemplate template = describe("https://app.example.com/auth/callback");
 
 		// The sessions table
 		assertTrue(template.getResources().containsKey("TableAppSessions"), "Sessions table");

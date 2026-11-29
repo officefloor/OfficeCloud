@@ -110,7 +110,13 @@ public class ComponentDefinition {
 
 		// Settings, parameters and outputs
 		definition.put("Settings", template.getSettings());
-		definition.put("Parameters", template.getParameters());
+		Map<String, Object> parameters = new LinkedHashMap<>();
+		for (Map.Entry<String, String> parameter : template.getParameters().entrySet()) {
+			String defaultValue = template.getParameterDefaults().get(parameter.getKey());
+			parameters.put(parameter.getKey(), (defaultValue == null) ? parameter.getValue()
+					: Map.of("Description", parameter.getValue(), "Default", defaultValue));
+		}
+		definition.put("Parameters", parameters);
 		definition.put("Outputs", template.getOutputs());
 
 		// Secrets needed, never their values
@@ -280,7 +286,13 @@ public class ComponentDefinition {
 			}
 			for (Map.Entry<String, Object> parameter : ((Map<String, Object>) this.definition
 					.getOrDefault("Parameters", Map.of())).entrySet()) {
-				template.parameter(parameter.getKey(), (String) parameter.getValue());
+				if (parameter.getValue() instanceof Map) {
+					Map<String, Object> described = (Map<String, Object>) parameter.getValue();
+					template.parameter(parameter.getKey(), (String) described.get("Description"),
+							(String) described.get("Default"));
+				} else {
+					template.parameter(parameter.getKey(), (String) parameter.getValue());
+				}
 			}
 			for (Map.Entry<String, Object> output : ((Map<String, Object>) this.definition.getOrDefault("Outputs",
 					Map.of())).entrySet()) {

@@ -79,8 +79,24 @@ public class LambdaDeploymentTest {
 	@Test
 	public void codeLocationGivenByDeployer() {
 		JsonNode parameters = json(compile()).path("Parameters");
-		assertEquals(Set.of("CodeBucket", "CodeKeyApp", "InputEdgeFirstWebAclArn"),
+		assertEquals(Set.of("CodeBucket", "CodeKeyApp", "InputEdgeFirstWebAclArn", FrontDoor.ORIGIN_PARAMETER),
 				Set.copyOf(parameters.propertyNames()));
+	}
+
+	@Test
+	public void applicationAddressGivenByDeployer() {
+		JsonNode template = json(compile());
+
+		// Until CloudFront gives it, a placeholder, so the stack can be created
+		JsonNode origin = template.path("Parameters").path(FrontDoor.ORIGIN_PARAMETER);
+		assertEquals(FrontDoor.UNKNOWN_ORIGIN, origin.path("Default").asString());
+
+		// Every function has it, from the parameter, never from the distribution
+		JsonNode variables = template.path("Resources").path("FunctionApp").path("Properties").path("Environment")
+				.path("Variables");
+		assertEquals(FrontDoor.ORIGIN_PARAMETER,
+				variables.path(AwsDeployment.environmentVariable(FrontDoor.ORIGIN_SETTING)).path("Ref").asString());
+		assertEquals("OFFICECLOUD_ORIGIN", AwsDeployment.environmentVariable(FrontDoor.ORIGIN_SETTING));
 	}
 
 	@Test

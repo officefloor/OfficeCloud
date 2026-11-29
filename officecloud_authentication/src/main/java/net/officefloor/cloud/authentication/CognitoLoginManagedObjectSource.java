@@ -17,6 +17,7 @@ import net.officefloor.frame.api.managedobject.source.ManagedObjectSourceContext
 import net.officefloor.frame.api.managedobject.source.impl.AbstractManagedObjectSource;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 
 /**
@@ -95,7 +96,8 @@ public class CognitoLoginManagedObjectSource
 	/**
 	 * Property for the address Cognito returns the browser to after signing in
 	 * through a provider, such as <code>https://app.example.com/auth/callback</code>.
-	 * Required with providers.
+	 * Required with providers. A path, such as <code>/auth/callback</code>, is on
+	 * the application's address the deployer gives behind CloudFront.
 	 */
 	public static final String PROPERTY_CALLBACK_URL = "callback.url";
 
@@ -266,8 +268,11 @@ public class CognitoLoginManagedObjectSource
 		this.hostedLogin = null;
 		if (this.providers.size() > 0) {
 			String domain = this.domainUrl.replace("${region}", CognitoLogin.getRegion(poolId));
-			this.hostedLogin = this.connection.getHostedLoginFactory().create(new CognitoHostedLogin.Details(domain,
-					appClientId, this.callbackUrl, this.connection.getSslContext()));
+			String callback = this.callbackUrl.startsWith("/")
+					? FrontDoor.runningOrigin().orElse(FrontDoor.UNKNOWN_ORIGIN) + this.callbackUrl
+					: this.callbackUrl;
+			this.hostedLogin = this.connection.getHostedLoginFactory().create(
+					new CognitoHostedLogin.Details(domain, appClientId, callback, this.connection.getSslContext()));
 		}
 
 		// Create the shared Cognito details

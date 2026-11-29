@@ -8,6 +8,7 @@ import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.ContentSecurityPolicy;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -19,10 +20,10 @@ import software.amazon.awssdk.services.s3.S3Client;
  * The bucket is private: all public access is blocked, objects belong to the
  * bucket, and requests without TLS are refused. Objects are encrypted with S3's
  * own keys, which cost nothing. Uploads left unfinished are removed after 7
- * days, so they cost nothing. When the application's origins are given, the
- * browser may upload and download directly from them, set once the bucket
- * exists. The front end's content security policy allows the bucket's own
- * addresses, so pages can reach it.
+ * days, so they cost nothing. The browser may upload and download directly
+ * from the application's origins, set once the bucket exists. The front end's
+ * content security policy allows the bucket's own addresses, so pages can
+ * reach it.
  *
  * @author Daniel Sagenschneider
  */
@@ -78,10 +79,8 @@ public class S3FileStoreDeployment {
 		// Browser access from the application's origins, applied once the bucket
 		// exists, as AWS Emulator's CloudFormation does not apply it from the
 		// template, and the S3 API works the same on AWS
-		if (!origins.isEmpty()) {
-			template.afterDeployment("s3-cors:" + bucket, Cors.TYPE,
-					Map.of(Cors.BUCKET, bucket, Cors.ORIGINS, List.copyOf(origins)));
-		}
+		template.afterDeployment("s3-cors:" + bucket, Cors.TYPE,
+				Map.of(Cors.BUCKET, bucket, Cors.ORIGINS, List.copyOf(origins)));
 
 		// Pages may reach this bucket, and only this bucket, at its addresses
 		ContentSecurityPolicy policy = ContentSecurityPolicy.of(template);
@@ -117,8 +116,10 @@ public class S3FileStoreDeployment {
 
 	/**
 	 * Lets the browser upload and download directly from the application's
-	 * origins, once the bucket exists. AWS Emulator's CloudFormation does not
-	 * apply CORS from the template, and the S3 API works the same on AWS.
+	 * origins, once the bucket exists: those given, and the application's
+	 * address behind CloudFront once the deployer gives it. AWS Emulator's
+	 * CloudFormation does not apply CORS from the template, and the S3 API works
+	 * the same on AWS.
 	 */
 	public static class Cors implements AfterDeploymentType {
 
@@ -146,7 +147,19 @@ public class S3FileStoreDeployment {
 		@SuppressWarnings("unchecked")
 		public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
 			String bucketName = context.getSetting(bucketSetting((String) settings.get(BUCKET)));
-			List<String> allowed = (List<String>) settings.get(ORIGINS);
+			List<String> allowed = new java.util.ArrayList<>((List<String>) settings.get(ORIGINS));
+			String origin;
+			try {
+				origin = context.getSetting(FrontDoor.ORIGIN_SETTING);
+			} catch (RuntimeException ex) {
+				origin = null; // not behind CloudFront
+			}
+			if ((origin != null) && !FrontDoor.UNKNOWN_ORIGIN.equals(origin) && !allowed.contains(origin)) {
+				allowed.add(origin);
+			}
+			if (allowed.isEmpty()) {
+				return; // no browser access
+			}
 			try (S3Client s3 = context.configure(S3Client.builder().httpClientBuilder(UrlConnectionHttpClient.builder())
 					.forcePathStyle(context.getEndpoint().isPresent())).build()) {
 				s3.putBucketCors((request) -> request.bucket(bucketName)

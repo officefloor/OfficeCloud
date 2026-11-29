@@ -200,9 +200,10 @@ public class ApplicationAssemblyTest {
 		assertEquals("us-east-1", stacks.path(0).path("Region").asString());
 		assertTrue(stacks.path(1).path("Region").isMissingNode(), "Application's own Region");
 		assertEquals("InputEdgeFirstWebAclArn", stacks.path(1).path("Inputs").path(0).path("Parameter").asString());
-		assertEquals(Set.of("CodeBucket", "CodeKeyApp"), Set.of(stacks.path(1).path("Parameters").path(0).asString(),
-				stacks.path(1).path("Parameters").path(1).asString()));
-		assertEquals(2, stacks.path(1).path("Parameters").size(), "Inputs are given by the stacks before");
+		Set<String> parameters = new java.util.HashSet<>();
+		stacks.path(1).path("Parameters").forEach((parameter) -> parameters.add(parameter.asString()));
+		assertEquals(Set.of("CodeBucket", "CodeKeyApp", FrontDoor.ORIGIN_PARAMETER), parameters,
+				"Inputs are given by the stacks before");
 	}
 
 }
