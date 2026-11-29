@@ -49,7 +49,8 @@ public class LambdaDeployment {
 
 	/**
 	 * Property naming the application, for its resources. Several applications
-	 * deployed together each need their own.
+	 * deployed together each need their own. Defaults to the component's name,
+	 * cut to fit, or <code>app</code>.
 	 */
 	public static final String PROPERTY_NAME = "officecloud.lambda.name";
 
@@ -145,7 +146,8 @@ public class LambdaDeployment {
 
 		Configuration(SourceProperties properties) {
 			this.plan = FrontDoor.Plan.parse(properties.getProperty(FrontDoor.PROPERTY_PLAN, "free"));
-			this.name = properties.getProperty(PROPERTY_NAME, DEFAULT_NAME).trim();
+			this.name = properties.getProperty(PROPERTY_NAME,
+					defaultName(properties.getProperty(AwsDeployment.PROPERTY_COMPONENT, null))).trim();
 			if (!this.name.matches("[a-z][a-z0-9-]{0,19}")) {
 				throw new IllegalArgumentException("Property " + PROPERTY_NAME
 						+ " must be lower case letters, digits and hyphens, starting with a letter, at most 20");
@@ -192,6 +194,24 @@ public class LambdaDeployment {
 			}
 			return number;
 		}
+	}
+
+	/**
+	 * Obtains the default application name from the component's name, cut to the
+	 * 20 characters allowed.
+	 *
+	 * @param component Component's name, or <code>null</code>.
+	 * @return Application name.
+	 */
+	static String defaultName(String component) {
+		if ((component == null) || component.isBlank()) {
+			return DEFAULT_NAME;
+		}
+		String name = component.trim();
+		if (name.length() > 20) {
+			name = name.substring(0, 20);
+		}
+		return name.replaceAll("-+$", "");
 	}
 
 	/**

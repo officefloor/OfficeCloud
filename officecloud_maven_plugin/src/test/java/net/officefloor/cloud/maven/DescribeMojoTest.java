@@ -61,6 +61,13 @@ public class DescribeMojoTest {
 	}
 
 	@Test
+	public void functionNamedAfterComponent(@TempDir Path output) throws Exception {
+		mojo(output, null).execute();
+		String json = Files.readString(output.resolve(ComponentDefinition.JAR_ENTRY));
+		assertTrue(json.contains("\"FunctionOrdersService\""), "Two components never both default to app");
+	}
+
+	@Test
 	public void compileProblemReported(@TempDir Path output) {
 		MojoFailureException failure = assertThrows(MojoFailureException.class,
 				() -> mojo(output, Map.of("officecloud.lambda.name", "Has Spaces")).execute());

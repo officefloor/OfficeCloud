@@ -1,5 +1,6 @@
 package net.officefloor.cloud.lambda;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.compile.spi.officefloor.ExternalServiceInput;
 import net.officefloor.frame.api.source.ServiceContext;
 import net.officefloor.server.http.HttpServer;
@@ -89,8 +90,15 @@ public class LambdaHttpServerImplementation implements HttpServerImplementation,
 		// Describe the hosting, when compiling for a deployment
 		LambdaDeployment.describe(context.getOfficeFloorSourceContext());
 
-		// Not on Lambda, so run OfficeFloor's own HTTP server
+		// Only describing, so nothing runs: take requests as on Lambda, without
+		// setting up a server
 		Capture details = capture.get();
+		if ((details == null) && AwsDeployment.getCurrent().map(AwsDeployment::isOnlyCollecting).orElse(false)) {
+			context.getExternalServiceInput(ProcessAwareServerHttpConnectionManagedObject.class);
+			return;
+		}
+
+		// Not on Lambda, so run OfficeFloor's own HTTP server
 		if (details == null) {
 			Class<?> serverClass;
 			try {

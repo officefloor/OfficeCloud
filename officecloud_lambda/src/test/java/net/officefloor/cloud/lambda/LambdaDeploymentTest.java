@@ -305,6 +305,15 @@ public class LambdaDeploymentTest {
 	}
 
 	@Test
+	public void namedAfterComponent() {
+		assertTrue(json(compile(net.officefloor.cloud.cloudformation.AwsDeployment.PROPERTY_COMPONENT, "orders"))
+				.path("Resources").has("FunctionOrders"));
+		assertEquals("a-very-long-componen", LambdaDeployment.defaultName("a-very-long-component-name"));
+		assertEquals("abc", LambdaDeployment.defaultName("abc-------------------x"));
+		assertEquals(LambdaDeployment.DEFAULT_NAME, LambdaDeployment.defaultName(null));
+	}
+
+	@Test
 	public void apiPathsCannotOverlap() {
 		CloudFormationTemplate template = new CloudFormationTemplate();
 		FrontDoor.of(template).addApi("One", Map.of("DomainName", "one.example.com"), List.of("/api/*"));

@@ -57,6 +57,12 @@ public class AwsDeployment {
 	}
 
 	/**
+	 * OfficeFloor property naming the component being compiled, given by the
+	 * build describing it, so modules can name what they create after it.
+	 */
+	public static final String PROPERTY_COMPONENT = "officecloud.component";
+
+	/**
 	 * Deployment for the current thread.
 	 */
 	private static final ThreadLocal<AwsDeployment> current = new ThreadLocal<>();
@@ -152,6 +158,16 @@ public class AwsDeployment {
 		this.clientConfigurer = clientConfigurer;
 		this.deployer = deployer;
 		this.endpoint = endpoint;
+	}
+
+	/**
+	 * Indicates whether only collecting what the modules describe, such as for a
+	 * component's definition, so nothing will run.
+	 *
+	 * @return <code>true</code> if only collecting.
+	 */
+	public boolean isOnlyCollecting() {
+		return this.deployer == null;
 	}
 
 	/**

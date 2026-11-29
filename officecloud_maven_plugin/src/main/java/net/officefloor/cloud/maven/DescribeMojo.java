@@ -21,6 +21,7 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.ComponentDefinition;
 
 /**
@@ -86,8 +87,11 @@ public class DescribeMojo extends AbstractMojo {
 	@Override
 	public void execute() throws MojoExecutionException, MojoFailureException {
 		String name = (this.component != null) ? this.component : defaultComponent(this.artifactId);
-		Map<String, String> properties = (this.properties != null) ? new LinkedHashMap<>(this.properties)
-				: Map.of();
+		Map<String, String> properties = new LinkedHashMap<>();
+		if (this.properties != null) {
+			properties.putAll(this.properties);
+		}
+		properties.putIfAbsent(AwsDeployment.PROPERTY_COMPONENT, name); // modules name what they create after it
 
 		// The application, with its own versions of OfficeFloor and OfficeCloud
 		List<URL> urls = new ArrayList<>();
