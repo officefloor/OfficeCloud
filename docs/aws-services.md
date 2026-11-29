@@ -60,7 +60,7 @@ A custom domain adds $0.50 a month for a Route 53 hosted zone, plus about $15 a 
 * **Lambda.** Free up to about 8 million requests a month at these settings, then about $8 per extra million.
 * **DynamoDB.** Free on provisioned capacity until reads stay above about 25 a second.
 * **Logs.** OfficeCloud logs nothing per request, but Lambda writes its own lines for each call. A system log level of `WARN` removes most of them.
-* **DSQL.** 100,000 DPUs and 1 GB free, then about $8 per million DPUs and $0.33 per GB. Use per request depends on the queries, so it must be measured in UAT.
+* **DSQL.** 100,000 DPUs and 1 GB free, then about $8 per million DPUs and $0.33 per GB. Use per request depends on the queries, so it must be measured on AWS.
 
 **Against revenue.** Users who do not sign in that month cost almost nothing, only their stored data. Above 10,000 active users, each costs about 1.8 cents a month: 1.5 cents for Cognito Essentials and 0.35 cents for their requests. At $5 a month per active user, AWS is about 0.05% to 0.4% of revenue. Card fees cost far more: Stripe's standard US fee of 2.9% plus 30 cents is about 9% of a $5 monthly payment. Users who never pay are the one way AWS cost could matter: 100,000 of them cost about $1,650 a month, or about $800 on Cognito Lite.
 
@@ -100,7 +100,7 @@ The allowance does not expire. Machine to machine tokens are not covered.
 * **Never use Plus.** Set the tier to Essentials explicitly in the template.
 * **Recover accounts by email only.** Text messages cost money through SNS. See open question 28 in [decisions](decisions.md).
 * **Prefer direct sign in and social sign in.** Google, Facebook, Apple and Amazon count in the 10,000 free users. Other providers, such as LinkedIn, are OpenID Connect federation, free for only 50 users. See open question 29 in [decisions](decisions.md).
-* **One allowance per organisation.** UAT and production share the 10,000. Report the combined count.
+* **One allowance per organisation.** Once UAT is added, it shares the 10,000 with production. Report the combined count.
 * **Wrap behind a generic "current user" interface**, using OpenID Connect and a maintained OIDC library such as Nimbus. Application code never calls Cognito directly.
 * **Users cannot move between identity services** without a password reset. This matters for any later move to Azure.
 

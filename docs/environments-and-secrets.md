@@ -1,12 +1,12 @@
 # Environments and secrets
 
-## Three environments
+## Environments
 
-Every application has three environments. The same build moves from one to the next. Only configuration changes.
+An application starts with two environments: local and production. Most people starting out build alone, and test their changes locally against AWS Emulator. UAT comes later, for teams who need to test their changes together before production. It is not built for the first release. The same build moves from one environment to the next. Only configuration changes.
 
-| | Local | UAT | Production |
+| | Local | UAT, later | Production |
 | --- | --- | --- | --- |
-| Purpose | Build and try | Test with real services before launch | Live |
+| Purpose | Build and try | Test changes from several people together before launch | Live |
 | Where | Developer's laptop | An AWS account | A separate AWS account |
 | Cloud services | AWS Emulator | Real AWS | Real AWS |
 | Vendor services | Emulators | Test accounts and sandboxes | Live accounts |
@@ -15,21 +15,21 @@ Every application has three environments. The same build moves from one to the n
 
 **Moving between environments.**
 
-1. Local to UAT: the developer chooses to try it for real. Source is pushed to their AWS account first.
-2. UAT to production: the developer signs off UAT. Live keys are supplied, and the same build is deployed.
+1. Local to production: the developer chooses to go live. Live keys are supplied, and the same build is deployed.
+2. Later, with UAT: local to UAT, then UAT to production once UAT is signed off.
 
 ## AWS accounts
 
 AWS best practice is a separate account per environment. The account is AWS's strongest isolation boundary.
 A mistake, leaked key or runaway cost in UAT cannot touch production.
 
-OfficeBuilder creates an AWS Organization with three accounts:
+OfficeBuilder creates an AWS Organization with a management account and a production account. A UAT account is added later, when a team needs one:
 
 | Account | Holds |
 | --- | --- |
 | Management | Billing only. No workloads, as AWS advises |
 | Production | The live application, its data and its source code |
-| UAT | The test environment, using vendor test accounts |
+| UAT, later | The test environment, using vendor test accounts. In the organisation, so a Paid plan account with its own CloudFront Free plan and WAF, matching production |
 
 Accounts created inside an organisation need no extra sign up or card. One bill.
 Production is never on AWS's Free plan, which closes the account after 6 months. It is a Paid plan account, so its resources are kept.

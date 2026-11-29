@@ -14,7 +14,7 @@ Public repository: https://github.com/officefloor/OfficeCloud. Licence: Apache 2
 | [docs/milestone-1-emulator-spike.md](docs/milestone-1-emulator-spike.md) | The next piece of work, step by step |
 | [docs/aws-emulator.md](docs/aws-emulator.md) | AWS Emulator facts, limits and how Java must be set up for it |
 | [docs/aws-services.md](docs/aws-services.md) | The AWS services used, their free allowances and design rules |
-| [docs/environments-and-secrets.md](docs/environments-and-secrets.md) | Local, UAT and production, AWS accounts, and where secrets live |
+| [docs/environments-and-secrets.md](docs/environments-and-secrets.md) | Local and production, UAT later, AWS accounts, and where secrets live |
 | [docs/module-contract.md](docs/module-contract.md) | What every OfficeCloud module must provide |
 | [docs/build-and-release.md](docs/build-and-release.md) | Build conventions, CI, Maven Central limits and the website |
 

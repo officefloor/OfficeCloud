@@ -37,6 +37,7 @@ The capability must run fully on a laptop, with no internet and no account.
 * Compiling must have no side effects. `loadMetaData` never calls AWS, reads a secret or starts anything, so a deployment and a test can compile the application safely.
 * The module names logical resources in its configuration, and reads their physical ids as settings when running.
 * What CloudFormation cannot create is listed in the model as steps, such as writing a secure string.
+* The module describes CloudWatch alarms on its own resources, for anything the owner should know about, such as a free allowance being neared. Each alarm has an id that `officecloud_watch` explains to the owner in plain words. See open question 42 in [decisions](decisions.md).
 * The same model creates the resources in AWS Emulator for tests, so the infrastructure is tested with the code. Test only additions are marked as such. A resource type the emulator's CloudFormation does not yet support gets an emulator stand in that creates it through the API, leaving the template itself unchanged.
 * See [design](design.md#deployment-with-cloudformation).
 
@@ -45,9 +46,9 @@ The capability must run fully on a laptop, with no internet and no account.
 * The module declares the IAM permissions it needs, as policy statements in its part of the CloudFormation model.
 * It must not ask for more than it uses. Wildcard actions and resources need a written reason.
 
-## 7. Three environments
+## 7. Every environment
 
-The module works in local, UAT and production without code changes. Only configuration differs.
+The module works in local and production, and UAT when added later, without code changes. Only configuration differs.
 See [environments and secrets](environments-and-secrets.md).
 
 ## 8. Cost declaration

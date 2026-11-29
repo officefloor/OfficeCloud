@@ -29,14 +29,14 @@ OfficeBuilder will later generate applications on it, but OfficeCloud does not d
 | [Milestone 1: emulator spike](milestone-1-emulator-spike.md) | The next piece of work |
 | [AWS Emulator](aws-emulator.md) | Emulator facts, limits and Java set up |
 | [AWS services](aws-services.md) | Services, free allowances and design rules |
-| [Environments and secrets](environments-and-secrets.md) | Local, UAT, production, accounts and secrets |
+| [Environments and secrets](environments-and-secrets.md) | Local and production, UAT later, accounts and secrets |
 | [Module contract](module-contract.md) | What every module must provide |
 | [Build and release](build-and-release.md) | Build conventions, CI, Maven Central and the website |
 
 ## Goals
 
 1. **One interface per capability.** Application code asks for "the current user" or "a file store". It never calls an AWS SDK directly.
-2. **The same build in every environment.** Local, UAT and production differ only in configuration.
+2. **The same build in every environment.** Local and production, and UAT later for teams, differ only in configuration.
 3. **Runs fully on a laptop.** No internet and no AWS account needed, using AWS Emulator.
 4. **Zero cost while small.** Every default fits inside AWS Always Free allowances.
 5. **Thin wrappers over maintained libraries.** Standards and vendor SDKs do the work. OfficeCloud adds OfficeFloor integration and the generic interface.
@@ -158,7 +158,7 @@ The running application reads the ids as settings: environment variables on AWS,
 
 * **Secrets are not in the template.** CloudFormation cannot create Parameter Store secure strings. Secrets are written through the API at deployment, from the developer's local secrets file. The template only grants read access to them.
 * **Code upload.** The application's jar must be in S3 before the stack can use it. A small bootstrap stack creates a deployment bucket once per account. The jar is uploaded there, then the application stack refers to it.
-* **Environments.** UAT and production are separate stacks, in separate accounts. Suggested: the same application and build, compiled per environment into its own concrete template, with per environment values as OfficeFloor override properties. See open question 37 in [decisions](decisions.md).
+* **Environments.** Production, and UAT when added later, are separate stacks, in separate accounts. Suggested: the same application and build, compiled per environment into its own concrete template, with per environment values as OfficeFloor override properties. See open question 37 in [decisions](decisions.md).
 * **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default. All user pool and app client settings come from `CognitoUserPoolSettings`, shared by the emulator set up and the template. See open question 28 in [decisions](decisions.md).
 
 **How it is run.**
@@ -173,7 +173,7 @@ OfficeBuilder calls the same Java API rather than the plugin.
 
 ## Environments
 
-| | Local | UAT | Production |
+| | Local | UAT, later | Production |
 | --- | --- | --- | --- |
 | Where | Developer's laptop | An AWS account | A separate AWS account |
 | Cloud services | AWS Emulator | Real AWS | Real AWS |
@@ -272,6 +272,7 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_cloudformation` | The CloudFormation model each module fills in while compiling, and writing it as a template |
 | `officecloud_lambda` | The Lambda HTTP server, `OfficeCloudLambda`, with handler `net.officefloor.cloud.lambda.OfficeCloudLambda::handleRequest`. It takes function URL events, payload version 2.0, with no `aws-lambda-java-core` needed, sends each cookie separately, never sends stack traces, logs nothing about requests, and refuses response bodies over 4 MB, as Lambda allows 6 MB once base64 encoded. Off Lambda it hands over to OfficeFloor's own HTTP server. Tested in the JVM, and end to end in AWS's Lambda Java image. `LambdaDeployment` describes its hosting while compiling for a deployment, see open question 39 in [decisions](decisions.md): the function, role, log group, function URL, its origin on the shared CloudFront distribution, `FrontDoor`. Still to build: the WAF rules and the CloudFront Free plan |
 | `officecloud_ecs` | Later, if needed. The choice to `officecloud_lambda`: container hosting with its load balancer, networking, task role and the same WAF rules |
+| `officecloud_watch` | Later. Gathers what each component's CloudWatch alarms report and turns it into alerts the owner can act on, in plain words, with what to consider and a way to get help. See open question 42 in [decisions](decisions.md) |
 | `officecloud_aws` | The other AWS implementations, the deploy tool, emulator support and trust store handling |
 | `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
 | `officecloud_maven_plugin` | The `template` and `deploy` goals |
