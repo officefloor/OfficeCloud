@@ -86,6 +86,9 @@ public class LambdaHttpServerImplementation implements HttpServerImplementation,
 	@Override
 	public void configureHttpServer(HttpServerImplementationContext context) throws Exception {
 
+		// Describe the hosting, when compiling for a deployment
+		LambdaDeployment.describe(context.getOfficeFloorSourceContext());
+
 		// Not on Lambda, so run OfficeFloor's own HTTP server
 		Capture details = capture.get();
 		if (details == null) {

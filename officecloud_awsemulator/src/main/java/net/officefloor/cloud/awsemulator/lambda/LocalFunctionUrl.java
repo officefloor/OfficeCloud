@@ -89,6 +89,8 @@ public class LocalFunctionUrl implements AutoCloseable {
 
 		private final List<String> functionPaths = new ArrayList<>();
 
+		private boolean isContentHashRequired = true;
+
 		/**
 		 * Instantiate.
 		 *
@@ -111,6 +113,21 @@ public class LocalFunctionUrl implements AutoCloseable {
 		public Configuration frontEnd(Path directory, String... functionPaths) {
 			this.frontEnd = directory;
 			this.functionPaths.addAll(List.of(functionPaths));
+			return this;
+		}
+
+		/**
+		 * Specifies whether <code>POST</code> and <code>PUT</code> requests must
+		 * carry the SHA 256 of their body in the <code>x-amz-content-sha256</code>
+		 * header. CloudFront signs requests to a function URL through origin access
+		 * control, and Lambda refuses unsigned bodies, so on AWS they must. On by
+		 * default, so tests find a front end that forgets it.
+		 *
+		 * @param isContentHashRequired Whether required.
+		 * @return <code>this</code>.
+		 */
+		public Configuration contentHashRequired(boolean isContentHashRequired) {
+			this.isContentHashRequired = isContentHashRequired;
 			return this;
 		}
 	}
@@ -249,10 +266,23 @@ public class LocalFunctionUrl implements AutoCloseable {
 				return;
 			}
 
+			// Bodies of POST and PUT must be signed, as through CloudFront
+			byte[] body = exchange.getRequestBody().readAllBytes();
+			String method = exchange.getRequestMethod();
+			if (this.configuration.isContentHashRequired && ("POST".equals(method) || "PUT".equals(method))) {
+				String hash = exchange.getRequestHeaders().getFirst("x-amz-content-sha256");
+				if ((hash == null) || !hash.equalsIgnoreCase(sha256(body))) {
+					LOGGER.warning(method + " without the SHA 256 of its body in x-amz-content-sha256, which "
+							+ "CloudFront needs to sign the request to the function URL");
+					exchange.sendResponseHeaders(403, -1);
+					return;
+				}
+			}
+
 			// Function
 			JsonNode response;
 			try {
-				response = mapper.readTree(this.configuration.function.invoke(this.event(exchange).toString()));
+				response = mapper.readTree(this.configuration.function.invoke(this.event(exchange, body).toString()));
 			} catch (Exception ex) {
 				LOGGER.log(Level.WARNING, "Failed to invoke function", ex);
 				exchange.sendResponseHeaders(502, -1);
@@ -269,7 +299,7 @@ public class LocalFunctionUrl implements AutoCloseable {
 	 * @return Event.
 	 * @throws IOException If fails to read the request.
 	 */
-	private ObjectNode event(HttpExchange exchange) throws IOException {
+	private ObjectNode event(HttpExchange exchange, byte[] body) throws IOException {
 		URI uri = exchange.getRequestURI();
 		String host = exchange.getRequestHeaders().getFirst("Host");
 		Instant now = Instant.now();
@@ -323,7 +353,6 @@ public class LocalFunctionUrl implements AutoCloseable {
 		context.put("timeEpoch", now.toEpochMilli());
 
 		// Body, as text when it is text, otherwise base64
-		byte[] body = exchange.getRequestBody().readAllBytes();
 		if (body.length > 0) {
 			String text = isText(exchange.getRequestHeaders().getFirst("Content-Type")) ? utf8(body) : null;
 			if (text != null) {
@@ -405,6 +434,20 @@ public class LocalFunctionUrl implements AutoCloseable {
 		exchange.sendResponseHeaders(200, (content.length == 0) ? -1 : content.length);
 		if (content.length > 0) {
 			exchange.getResponseBody().write(content);
+		}
+	}
+
+	/**
+	 * Calculates the SHA 256 of a body, as hexadecimal.
+	 *
+	 * @param body Body.
+	 * @return SHA 256 as hexadecimal.
+	 */
+	public static String sha256(byte[] body) {
+		try {
+			return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(body));
+		} catch (java.security.NoSuchAlgorithmException ex) {
+			throw new IllegalStateException("SHA-256 not available", ex);
 		}
 	}
 

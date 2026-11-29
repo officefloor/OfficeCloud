@@ -464,6 +464,7 @@ public class AbstractAwsEmulatorConnectJunit {
 
 		// Adjust a copy, so what the modules described is unchanged
 		CloudFormationTemplate template = described.copy();
+		template.complete();
 		for (Map.Entry<String, Consumer<Map<String, Object>>> adjustment : this.adjustments) {
 			template.adjust(adjustment.getKey(), adjustment.getValue());
 		}
@@ -693,15 +694,21 @@ public class AbstractAwsEmulatorConnectJunit {
 	 */
 	private void deployStack(CloudFormationTemplate template) throws Exception {
 		String body = template.toJson();
+		// Parameters, such as where code is uploaded, are not used by the emulator
+		List<software.amazon.awssdk.services.cloudformation.model.Parameter> parameters = new java.util.ArrayList<>();
+		for (String name : template.getParameters().keySet()) {
+			parameters.add(software.amazon.awssdk.services.cloudformation.model.Parameter.builder().parameterKey(name)
+					.parameterValue("officecloud-emulator").build());
+		}
 		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
 			if (this.stackName == null) {
 				String name = "officecloud-test-" + Long.toHexString(System.nanoTime());
-				cloudFormation.createStack((request) -> request.stackName(name).templateBody(body)
+				cloudFormation.createStack((request) -> request.stackName(name).templateBody(body).parameters(parameters)
 						.capabilities(Capability.CAPABILITY_IAM, Capability.CAPABILITY_NAMED_IAM));
 				this.stackName = name;
 			} else {
 				try {
-					cloudFormation.updateStack((request) -> request.stackName(this.stackName).templateBody(body)
+					cloudFormation.updateStack((request) -> request.stackName(this.stackName).templateBody(body).parameters(parameters)
 							.capabilities(Capability.CAPABILITY_IAM, Capability.CAPABILITY_NAMED_IAM));
 				} catch (CloudFormationException ex) {
 					if (String.valueOf(ex.getMessage()).contains("No updates")) {

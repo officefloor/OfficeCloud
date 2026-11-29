@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * <p>
@@ -226,7 +227,15 @@ public class CloudFormationTemplate {
 
 	private final Map<String, Object> outputs = new LinkedHashMap<>();
 
+	private final Map<String, String> parameters = new LinkedHashMap<>();
+
+	private final Map<String, Consumer<CloudFormationTemplate>> completions = new LinkedHashMap<>();
+
+	private final Map<Class<?>, Object> parts = new LinkedHashMap<>();
+
 	private int version = 0;
+
+	private int completedVersion = -1;
 
 	/**
 	 * Adds a resource.
@@ -451,6 +460,81 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds a parameter the deployer gives when deploying, such as where the
+	 * uploaded code is.
+	 *
+	 * @param name        Name.
+	 * @param description Description.
+	 */
+	public synchronized void parameter(String name, String description) {
+		if (this.parameters.putIfAbsent(name, description) == null) {
+			this.version++;
+		}
+	}
+
+	/**
+	 * Obtains the parameters the deployer must give.
+	 *
+	 * @return Descriptions by parameter name.
+	 */
+	public synchronized Map<String, String> getParameters() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.parameters));
+	}
+
+	/**
+	 * <p>
+	 * Adds a step that completes the template before it is written or deployed,
+	 * for what depends on everything the modules add, such as the running
+	 * application's role holding every module's statements. Added once for each
+	 * id.
+	 * <p>
+	 * A step may run more than once, so it sets values rather than adding to
+	 * them.
+	 *
+	 * @param id         Id, so the same step is not added twice.
+	 * @param completion Completes the template.
+	 */
+	public synchronized void beforeWrite(String id, Consumer<CloudFormationTemplate> completion) {
+		if (this.completions.putIfAbsent(id, completion) == null) {
+			this.version++;
+		}
+	}
+
+	/**
+	 * Runs the steps completing the template, if anything has been added since
+	 * they last ran. Done by {@link #toJson()}, and before deploying. Changes made
+	 * after completing, such as by {@link #replaceResource(String, Map)}, are kept.
+	 */
+	public synchronized void complete() {
+		if (this.completedVersion == this.version) {
+			return; // already complete
+		}
+		for (Consumer<CloudFormationTemplate> completion : new ArrayList<>(this.completions.values())) {
+			completion.accept(this);
+		}
+		this.completedVersion = this.version;
+	}
+
+	/**
+	 * Obtains a part of the template that several modules add to, such as the
+	 * CloudFront distribution, creating it on first use.
+	 *
+	 * @param <T>    Type of the part.
+	 * @param type   Type of the part.
+	 * @param create Creates the part.
+	 * @return The part.
+	 */
+	public synchronized <T> T part(Class<T> type, Supplier<T> create) {
+		Object part = this.parts.get(type);
+		if (part == null) {
+			part = create.get();
+			this.parts.put(type, part);
+			this.version++;
+		}
+		return type.cast(part);
+	}
+
+	/**
 	 * Adds an output.
 	 *
 	 * @param name  Name.
@@ -504,6 +588,9 @@ public class CloudFormationTemplate {
 		copy.settings.putAll(this.settings);
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
+		copy.parameters.putAll(this.parameters);
+		copy.completions.putAll(this.completions);
+		copy.parts.putAll(this.parts);
 		copy.version = this.version;
 		return copy;
 	}
@@ -548,8 +635,19 @@ public class CloudFormationTemplate {
 	 * @return Template as JSON.
 	 */
 	public synchronized String toJson() {
+		this.complete();
 		Map<String, Object> template = new LinkedHashMap<>();
 		template.put("AWSTemplateFormatVersion", "2010-09-09");
+		if (!this.parameters.isEmpty()) {
+			Map<String, Object> parameters = new LinkedHashMap<>();
+			for (Map.Entry<String, String> entry : this.parameters.entrySet()) {
+				Map<String, Object> parameter = new LinkedHashMap<>();
+				parameter.put("Type", "String");
+				parameter.put("Description", entry.getValue());
+				parameters.put(entry.getKey(), parameter);
+			}
+			template.put("Parameters", parameters);
+		}
 		Map<String, Object> resources = new LinkedHashMap<>();
 		for (Map.Entry<String, Resource> entry : this.resources.entrySet()) {
 			Map<String, Object> resource = new LinkedHashMap<>();

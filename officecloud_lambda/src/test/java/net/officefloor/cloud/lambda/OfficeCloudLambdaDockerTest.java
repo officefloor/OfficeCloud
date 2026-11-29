@@ -10,7 +10,9 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import javax.net.ssl.SSLContext;
 
@@ -26,7 +28,10 @@ import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
 import net.officefloor.cloud.awsemulator.lambda.JavaLambdaContainer;
 import net.officefloor.cloud.awsemulator.lambda.LocalFunctionUrl;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.compile.OfficeFloorCompiler;
+import software.amazon.awssdk.services.cloudformation.CloudFormationClient;
+import software.amazon.awssdk.services.cloudformation.model.StackSummary;
 
 /**
  * End to end: the application runs in AWS's Lambda Java image, is reached over
@@ -89,8 +94,7 @@ public class OfficeCloudLambdaDockerTest {
 		URI item = functionUrl.getUrl().resolve("/api/items/first");
 
 		// Store, through the function, into DynamoDB
-		HttpResponse<String> put = client.send(HttpRequest.newBuilder(item).header("Content-Type", "text/plain")
-				.PUT(HttpRequest.BodyPublishers.ofString("First item")).build(), BodyHandlers.ofString());
+		HttpResponse<String> put = client.send(signed(HttpRequest.newBuilder(item).header("Content-Type", "text/plain"), "First item").build(), BodyHandlers.ofString());
 		assertEquals(204, put.statusCode(), put.body());
 		List<String> cookies = put.headers().allValues("Set-Cookie");
 		assertEquals(1, cookies.size(), cookies.toString());
@@ -115,8 +119,7 @@ public class OfficeCloudLambdaDockerTest {
 		URI file = functionUrl.getUrl().resolve("/api/files/note.txt");
 
 		// Store, through the function, into the bucket named by the stack's setting
-		HttpResponse<String> put = client.send(HttpRequest.newBuilder(file).header("Content-Type", "text/plain")
-				.PUT(HttpRequest.BodyPublishers.ofString("A note")).build(), BodyHandlers.ofString());
+		HttpResponse<String> put = client.send(signed(HttpRequest.newBuilder(file).header("Content-Type", "text/plain"), "A note").build(), BodyHandlers.ofString());
 		assertEquals(204, put.statusCode(), put.body());
 		HttpResponse<String> get = client.send(HttpRequest.newBuilder(file).GET().build(), BodyHandlers.ofString());
 		assertEquals(200, get.statusCode(), get.body());
@@ -134,6 +137,45 @@ public class OfficeCloudLambdaDockerTest {
 				.send(HttpRequest.newBuilder(download).GET().build(), BodyHandlers.ofString());
 		assertEquals(200, downloaded.statusCode(), downloaded.body());
 		assertEquals("A note", downloaded.body());
+	}
+
+	@UsesAwsEmulatorTest
+	public void bodyMustBeSignedAsThroughCloudFront() throws Exception {
+		HttpResponse<String> unsigned = client.send(
+				HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/items/unsigned"))
+						.header("Content-Type", "text/plain").PUT(HttpRequest.BodyPublishers.ofString("Unsigned"))
+						.build(),
+				BodyHandlers.ofString());
+		assertEquals(403, unsigned.statusCode());
+	}
+
+	/**
+	 * PUT with the SHA 256 of the body, as a front end must send through
+	 * CloudFront.
+	 */
+	private static HttpRequest.Builder signed(HttpRequest.Builder request, String body) {
+		byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		return request.header("x-amz-content-sha256", LocalFunctionUrl.sha256(bytes))
+				.PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
+	}
+
+	@UsesAwsEmulatorTest
+	public void hostingDeployedFromTemplate() {
+		try (CloudFormationClient cloudFormation = emulator.client(CloudFormationClient.builder())) {
+			Set<String> deployed = new HashSet<>();
+			for (StackSummary stack : cloudFormation.listStacks().stackSummaries()) {
+				if (stack.stackName().startsWith("officecloud-test-")
+						&& stack.stackStatusAsString().endsWith("_COMPLETE")
+						&& !stack.stackStatusAsString().startsWith("DELETE")) {
+					cloudFormation.describeStackResources((request) -> request.stackName(stack.stackName()))
+							.stackResources().forEach((resource) -> deployed.add(resource.logicalResourceId()));
+				}
+			}
+			for (String resource : new String[] { LambdaDeployment.roleId("app"), LambdaDeployment.logGroupId("app"),
+					"OriginAccessApp", FrontDoor.DISTRIBUTION }) {
+				assertTrue(deployed.contains(resource), resource + " in " + deployed);
+			}
+		}
 	}
 
 	@UsesAwsEmulatorTest

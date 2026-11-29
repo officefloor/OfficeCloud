@@ -1,0 +1,216 @@
+package net.officefloor.cloud.lambda;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.s3.S3FileStoreDeployment;
+import net.officefloor.compile.OfficeFloorCompiler;
+import net.officefloor.frame.api.source.SourceProperties;
+import net.officefloor.frame.impl.construct.source.SourcePropertiesImpl;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Tests the hosting {@link LambdaDeployment} describes while compiling, without
+ * AWS.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class LambdaDeploymentTest {
+
+	private static final ObjectMapper mapper = new ObjectMapper();
+
+	/**
+	 * Compiles the test application for a deployment, as the deploy tool does.
+	 */
+	private static CloudFormationTemplate compile(String... properties) {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null);
+		AwsDeployment.setCurrent(collect);
+		DockerTestApplication.describing = true;
+		try {
+			OfficeFloorCompiler compiler = OfficeFloorCompiler.newOfficeFloorCompiler(null);
+			for (int i = 0; i < properties.length; i += 2) {
+				compiler.addProperty(properties[i], properties[i + 1]);
+			}
+			if (compiler.compile("OfficeFloor") == null) {
+				throw new IllegalStateException("Failed to compile");
+			}
+		} finally {
+			DockerTestApplication.describing = false;
+			AwsDeployment.setCurrent(previous);
+		}
+		return collect.getTemplate();
+	}
+
+	private static JsonNode json(CloudFormationTemplate template) {
+		return mapper.readTree(template.toJson());
+	}
+
+	@Test
+	public void function() {
+		JsonNode function = json(compile()).path("Resources").path("FunctionApp");
+		assertEquals("AWS::Lambda::Function", function.path("Type").asString());
+		JsonNode properties = function.path("Properties");
+		assertEquals("java21", properties.path("Runtime").asString());
+		assertEquals("net.officefloor.cloud.lambda.OfficeCloudLambda::handleRequest",
+				properties.path("Handler").asString());
+		assertEquals("arm64", properties.path("Architectures").path(0).asString());
+		assertEquals(512, properties.path("MemorySize").asInt());
+		assertEquals(30, properties.path("Timeout").asInt());
+		assertEquals("CodeBucket", properties.path("Code").path("S3Bucket").path("Ref").asString());
+		assertEquals("CodeKeyApp", properties.path("Code").path("S3Key").path("Ref").asString());
+		assertEquals("LogGroupApp", properties.path("LoggingConfig").path("LogGroup").path("Ref").asString());
+		assertTrue(properties.path("ReservedConcurrentExecutions").isMissingNode(), "No limit by default");
+	}
+
+	@Test
+	public void codeLocationGivenByDeployer() {
+		JsonNode parameters = json(compile()).path("Parameters");
+		assertEquals(Set.of("CodeBucket", "CodeKeyApp"), Set.copyOf(parameters.propertyNames()));
+	}
+
+	@Test
+	public void settingsAsEnvironmentVariables() {
+		JsonNode variables = json(compile()).path("Resources").path("FunctionApp").path("Properties")
+				.path("Environment").path("Variables");
+		String bucket = AwsDeployment.environmentVariable(S3FileStoreDeployment.bucketSetting("files"));
+		assertEquals("BucketFiles", variables.path(bucket).path("Ref").asString(), "Stack setting");
+		assertEquals(LambdaDeployment.JAVA_TOOL_OPTIONS, variables.path("JAVA_TOOL_OPTIONS").asString());
+	}
+
+	@Test
+	public void roleHoldsOnlyWhatModulesDeclared() {
+		JsonNode role = json(compile()).path("Resources").path("RoleApp");
+		assertEquals("lambda.amazonaws.com", role.path("Properties").path("AssumeRolePolicyDocument")
+				.path("Statement").path(0).path("Principal").path("Service").asString());
+		JsonNode policies = role.path("Properties").path("Policies");
+		assertEquals(2, policies.size());
+
+		// Own logs only
+		JsonNode logs = policies.path(0).path("PolicyDocument").path("Statement").path(0);
+		assertEquals("LogGroupApp", logs.path("Resource").path("Fn::GetAtt").path(0).asString());
+
+		// The modules' statements: the table and the bucket
+		String application = policies.path(1).path("PolicyDocument").toString();
+		assertTrue(application.contains("dynamodb:GetItem"), application);
+		assertTrue(application.contains("TableLambdaItems"), application);
+		assertTrue(application.contains("s3:PutObject"), application);
+		assertTrue(application.contains("BucketFiles"), application);
+	}
+
+	@Test
+	public void logsKeptForLimitedTime() {
+		JsonNode logGroup = json(compile()).path("Resources").path("LogGroupApp").path("Properties");
+		assertEquals(30, logGroup.path("RetentionInDays").asInt());
+		assertEquals("/aws/lambda/${AWS::StackName}-app", logGroup.path("LogGroupName").path("Fn::Sub").asString());
+	}
+
+	@Test
+	public void onlyCloudFrontMayCall() {
+		JsonNode resources = json(compile()).path("Resources");
+		assertEquals("AWS_IAM", resources.path("UrlApp").path("Properties").path("AuthType").asString());
+		for (String permission : new String[] { "PermissionUrlApp", "PermissionInvokeApp" }) {
+			JsonNode properties = resources.path(permission).path("Properties");
+			assertEquals("cloudfront.amazonaws.com", properties.path("Principal").asString(), permission);
+			assertEquals("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}",
+					properties.path("SourceArn").path("Fn::Sub").asString(), permission);
+		}
+		assertEquals("lambda:InvokeFunctionUrl",
+				resources.path("PermissionUrlApp").path("Properties").path("Action").asString());
+		assertEquals("lambda:InvokeFunction",
+				resources.path("PermissionInvokeApp").path("Properties").path("Action").asString());
+		JsonNode access = resources.path("OriginAccessApp").path("Properties").path("OriginAccessControlConfig");
+		assertEquals("lambda", access.path("OriginAccessControlOriginType").asString());
+		assertEquals("always", access.path("SigningBehavior").asString());
+	}
+
+	@Test
+	public void withoutFrontEndServesEveryPath() {
+		JsonNode template = json(compile());
+		JsonNode config = template.path("Resources").path("Distribution").path("Properties")
+				.path("DistributionConfig");
+		JsonNode behaviour = config.path("DefaultCacheBehavior");
+		assertEquals("LambdaApp", behaviour.path("TargetOriginId").asString());
+		assertEquals(FrontDoor.CACHING_DISABLED, behaviour.path("CachePolicyId").asString());
+		assertEquals(FrontDoor.ALL_VIEWER_EXCEPT_HOST_HEADER, behaviour.path("OriginRequestPolicyId").asString());
+		assertTrue(config.path("CacheBehaviors").isMissingNode());
+		JsonNode origin = config.path("Origins").path(0);
+		assertEquals("OriginAccessApp", origin.path("OriginAccessControlId").path("Fn::GetAtt").path(0).asString());
+		assertEquals("https-only", origin.path("CustomOriginConfig").path("OriginProtocolPolicy").asString());
+		assertEquals("https://${Distribution.DomainName}",
+				template.path("Outputs").path(FrontDoor.ADDRESS_OUTPUT).path("Value").path("Fn::Sub").asString());
+	}
+
+	@Test
+	public void frontEndTakesOtherPaths() {
+		CloudFormationTemplate template = compile();
+		FrontDoor.of(template).defaultOrigin("FrontEnd", Map.of("DomainName", "files.example.com"),
+				Map.of("ViewerProtocolPolicy", "redirect-to-https"));
+		JsonNode config = json(template).path("Resources").path("Distribution").path("Properties")
+				.path("DistributionConfig");
+		assertEquals("FrontEnd", config.path("DefaultCacheBehavior").path("TargetOriginId").asString());
+		JsonNode behaviours = config.path("CacheBehaviors");
+		assertEquals(2, behaviours.size());
+		assertEquals("/auth/*", behaviours.path(0).path("PathPattern").asString());
+		assertEquals("/api/*", behaviours.path(1).path("PathPattern").asString());
+		assertEquals("LambdaApp", behaviours.path(1).path("TargetOriginId").asString());
+	}
+
+	@Test
+	public void configured() {
+		JsonNode resources = json(compile(LambdaDeployment.PROPERTY_NAME, "orders", LambdaDeployment.PROPERTY_MEMORY,
+				"1024", LambdaDeployment.PROPERTY_TIMEOUT, "10", LambdaDeployment.PROPERTY_ARCHITECTURE, "x86_64",
+				LambdaDeployment.PROPERTY_LOG_RETENTION_DAYS, "7", LambdaDeployment.PROPERTY_CONCURRENCY, "5"))
+				.path("Resources");
+		JsonNode function = resources.path("FunctionOrders").path("Properties");
+		assertEquals(1024, function.path("MemorySize").asInt());
+		assertEquals(10, function.path("Timeout").asInt());
+		assertEquals("x86_64", function.path("Architectures").path(0).asString());
+		assertEquals(5, function.path("ReservedConcurrentExecutions").asInt());
+		assertEquals(7, resources.path("LogGroupOrders").path("Properties").path("RetentionInDays").asInt());
+	}
+
+	@Test
+	public void badConfiguration() {
+		for (String[] bad : new String[][] { { LambdaDeployment.PROPERTY_NAME, "Has Spaces" },
+				{ LambdaDeployment.PROPERTY_MEMORY, "64" }, { LambdaDeployment.PROPERTY_TIMEOUT, "901" },
+				{ LambdaDeployment.PROPERTY_ARCHITECTURE, "sparc" }, { LambdaDeployment.PROPERTY_CONCURRENCY, "0" },
+				{ LambdaDeployment.PROPERTY_PATHS, "api/*" } }) {
+			SourceProperties source = new SourcePropertiesImpl(bad[0], bad[1]);
+			assertThrows(IllegalArgumentException.class, () -> new LambdaDeployment.Configuration(source), bad[0]);
+		}
+	}
+
+	@Test
+	public void notDescribedWithoutDeployment() {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment.setCurrent(null);
+		try {
+			LambdaDeployment.describe(new SourcePropertiesImpl());
+			assertNull(AwsDeployment.getCurrent().orElse(null));
+		} finally {
+			AwsDeployment.setCurrent(previous);
+		}
+	}
+
+	@Test
+	public void apiPathsCannotOverlap() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		FrontDoor.of(template).addApi("One", Map.of("DomainName", "one.example.com"), List.of("/api/*"));
+		assertThrows(IllegalStateException.class, () -> FrontDoor.of(template).addApi("Two",
+				Map.of("DomainName", "two.example.com"), List.of("/api/*")));
+	}
+
+}

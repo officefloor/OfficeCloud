@@ -1,0 +1,442 @@
+package net.officefloor.cloud.lambda;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.EmulatorStandIn;
+import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.frame.api.source.SourceProperties;
+
+/**
+ * <p>
+ * Describes the application's hosting on Lambda: the function, its role, its
+ * log group and its function URL, reached only through the shared CloudFront
+ * distribution.
+ * <p>
+ * The role holds every statement the application's modules declare, and the
+ * function receives every setting as an environment variable. Both are filled
+ * in when the template is completed, as other modules add to them while
+ * compiling.
+ * <p>
+ * The function URL uses IAM authentication, and only CloudFront may call it,
+ * through origin access control, so nothing can skip CloudFront.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class LambdaDeployment {
+
+	/**
+	 * Handler of the function.
+	 */
+	public static final String HANDLER = OfficeCloudLambda.class.getName() + "::handleRequest";
+
+	/**
+	 * Runtime of the function.
+	 */
+	public static final String RUNTIME = "java21";
+
+	/**
+	 * Parameter naming the bucket the code is uploaded to.
+	 */
+	public static final String CODE_BUCKET_PARAMETER = "CodeBucket";
+
+	/**
+	 * Property naming the application, for its resources. Several applications
+	 * deployed together each need their own.
+	 */
+	public static final String PROPERTY_NAME = "officecloud.lambda.name";
+
+	/**
+	 * Default application name.
+	 */
+	public static final String DEFAULT_NAME = "app";
+
+	/**
+	 * Property for the memory of the function, in MB.
+	 */
+	public static final String PROPERTY_MEMORY = "officecloud.lambda.memory";
+
+	/**
+	 * Default memory. The free allowance is 400,000 GB seconds a month, so 800,000
+	 * seconds of running at this size.
+	 */
+	public static final int DEFAULT_MEMORY = 512;
+
+	/**
+	 * Property for the longest time a request may take, in seconds.
+	 */
+	public static final String PROPERTY_TIMEOUT = "officecloud.lambda.timeout";
+
+	/**
+	 * Default timeout, matching how long CloudFront waits for its origin.
+	 */
+	public static final int DEFAULT_TIMEOUT = 30;
+
+	/**
+	 * Property for the architecture, <code>arm64</code> or <code>x86_64</code>.
+	 */
+	public static final String PROPERTY_ARCHITECTURE = "officecloud.lambda.architecture";
+
+	/**
+	 * Default architecture. It costs less than <code>x86_64</code> once beyond
+	 * the free allowance.
+	 */
+	public static final String DEFAULT_ARCHITECTURE = "arm64";
+
+	/**
+	 * Property for the days logs are kept.
+	 */
+	public static final String PROPERTY_LOG_RETENTION_DAYS = "officecloud.lambda.log.retention.days";
+
+	/**
+	 * Default days logs are kept.
+	 */
+	public static final int DEFAULT_LOG_RETENTION_DAYS = 30;
+
+	/**
+	 * Property for the most requests run at once. Empty for no limit of its own.
+	 * New accounts may have too little concurrency to set this.
+	 */
+	public static final String PROPERTY_CONCURRENCY = "officecloud.lambda.concurrency";
+
+	/**
+	 * Property for the paths the application serves behind a front end, comma
+	 * separated. Without a front end, it serves every path.
+	 */
+	public static final String PROPERTY_PATHS = "officecloud.lambda.paths";
+
+	/**
+	 * Default paths served behind a front end.
+	 */
+	public static final String DEFAULT_PATHS = "/auth/*,/api/*";
+
+	/**
+	 * Options for the JVM, to start faster, as AWS suggests for Lambda.
+	 */
+	public static final String JAVA_TOOL_OPTIONS = "-XX:+TieredCompilation -XX:TieredStopAtLevel=1";
+
+	/**
+	 * Configuration read from properties.
+	 */
+	static class Configuration {
+
+		final String name;
+
+		final int memory;
+
+		final int timeout;
+
+		final String architecture;
+
+		final int logRetentionDays;
+
+		final Integer concurrency;
+
+		final List<String> paths;
+
+		Configuration(SourceProperties properties) {
+			this.name = properties.getProperty(PROPERTY_NAME, DEFAULT_NAME).trim();
+			if (!this.name.matches("[a-z][a-z0-9-]{0,19}")) {
+				throw new IllegalArgumentException("Property " + PROPERTY_NAME
+						+ " must be lower case letters, digits and hyphens, starting with a letter, at most 20");
+			}
+			this.memory = number(properties, PROPERTY_MEMORY, DEFAULT_MEMORY, 128, 10240);
+			this.timeout = number(properties, PROPERTY_TIMEOUT, DEFAULT_TIMEOUT, 1, 900);
+			this.architecture = properties.getProperty(PROPERTY_ARCHITECTURE, DEFAULT_ARCHITECTURE).trim();
+			if (!List.of("arm64", "x86_64").contains(this.architecture)) {
+				throw new IllegalArgumentException("Property " + PROPERTY_ARCHITECTURE + " must be arm64 or x86_64");
+			}
+			this.logRetentionDays = number(properties, PROPERTY_LOG_RETENTION_DAYS, DEFAULT_LOG_RETENTION_DAYS, 1,
+					3653);
+			String concurrency = properties.getProperty(PROPERTY_CONCURRENCY, "").trim();
+			this.concurrency = concurrency.isEmpty() ? null
+					: number(properties, PROPERTY_CONCURRENCY, 0, 1, Integer.MAX_VALUE);
+			List<String> paths = new ArrayList<>();
+			for (String path : properties.getProperty(PROPERTY_PATHS, DEFAULT_PATHS).split(",")) {
+				path = path.trim();
+				if (path.isEmpty()) {
+					continue;
+				}
+				if (!path.startsWith("/")) {
+					throw new IllegalArgumentException("Property " + PROPERTY_PATHS + " paths must start with /");
+				}
+				paths.add(path);
+			}
+			if (paths.isEmpty()) {
+				throw new IllegalArgumentException("Property " + PROPERTY_PATHS + " must give at least one path");
+			}
+			this.paths = List.copyOf(paths);
+		}
+
+		private static int number(SourceProperties properties, String name, int defaultValue, int min, int max) {
+			String value = properties.getProperty(name, String.valueOf(defaultValue)).trim();
+			int number;
+			try {
+				number = Integer.parseInt(value);
+			} catch (NumberFormatException ex) {
+				number = min - 1;
+			}
+			if ((number < min) || (number > max)) {
+				throw new IllegalArgumentException(
+						"Property " + name + " must be a whole number from " + min + " to " + max);
+			}
+			return number;
+		}
+	}
+
+	/**
+	 * Obtains the parameter naming the uploaded code of an application.
+	 *
+	 * @param name Application name.
+	 * @return Parameter name.
+	 */
+	public static String codeKeyParameter(String name) {
+		return CloudFormationTemplate.logicalId("CodeKey", name);
+	}
+
+	/**
+	 * Obtains the logical id of the function.
+	 *
+	 * @param name Application name.
+	 * @return Logical id.
+	 */
+	public static String functionId(String name) {
+		return CloudFormationTemplate.logicalId("Function", name);
+	}
+
+	/**
+	 * Obtains the logical id of the function's role.
+	 *
+	 * @param name Application name.
+	 * @return Logical id.
+	 */
+	public static String roleId(String name) {
+		return CloudFormationTemplate.logicalId("Role", name);
+	}
+
+	/**
+	 * Obtains the logical id of the function's log group.
+	 *
+	 * @param name Application name.
+	 * @return Logical id.
+	 */
+	public static String logGroupId(String name) {
+		return CloudFormationTemplate.logicalId("LogGroup", name);
+	}
+
+	/**
+	 * Describes the hosting of the application, if compiling for a deployment.
+	 *
+	 * @param properties {@link SourceProperties} of the OfficeFloor.
+	 */
+	static void describe(SourceProperties properties) {
+		AwsDeployment.getCurrent().ifPresent((deployment) -> describe(deployment.getTemplate(),
+				new Configuration(properties)));
+	}
+
+	/**
+	 * Describes the hosting of the application.
+	 *
+	 * @param template      {@link CloudFormationTemplate}.
+	 * @param configuration {@link Configuration}.
+	 */
+	static void describe(CloudFormationTemplate template, Configuration configuration) {
+		String name = configuration.name;
+		String functionId = functionId(name);
+		String roleId = roleId(name);
+		String logGroupId = logGroupId(name);
+		String urlId = CloudFormationTemplate.logicalId("Url", name);
+		String accessId = CloudFormationTemplate.logicalId("OriginAccess", name);
+		String resourceName = "${AWS::StackName}-" + name;
+
+		// Where the deployer uploaded the code
+		template.parameter(CODE_BUCKET_PARAMETER, "Bucket the code is uploaded to");
+		template.parameter(codeKeyParameter(name), "Key of the uploaded code of " + name);
+
+		// Logs, kept for a limited time
+		Map<String, Object> logGroup = new LinkedHashMap<>();
+		logGroup.put("LogGroupName", CloudFormationTemplate.sub("/aws/lambda/" + resourceName));
+		logGroup.put("RetentionInDays", configuration.logRetentionDays);
+		template.addResource(logGroupId, "AWS::Logs::LogGroup", logGroup);
+
+		// Role, writing only to its own logs, with the modules' statements added
+		// when completed
+		Map<String, Object> role = new LinkedHashMap<>();
+		role.put("AssumeRolePolicyDocument", Map.of("Version", "2012-10-17", "Statement",
+				List.of(Map.of("Effect", "Allow", "Principal", Map.of("Service", "lambda.amazonaws.com"), "Action",
+						"sts:AssumeRole"))));
+		role.put("Policies", List.of(logsPolicy(logGroupId)));
+		template.addResource(roleId, "AWS::IAM::Role", role);
+
+		// Function, with the settings added when completed
+		Map<String, Object> function = new LinkedHashMap<>();
+		function.put("FunctionName", CloudFormationTemplate.sub(resourceName));
+		function.put("Runtime", RUNTIME);
+		function.put("Handler", HANDLER);
+		function.put("Architectures", List.of(configuration.architecture));
+		function.put("MemorySize", configuration.memory);
+		function.put("Timeout", configuration.timeout);
+		function.put("Role", CloudFormationTemplate.getAtt(roleId, "Arn"));
+		function.put("Code", Map.of("S3Bucket", CloudFormationTemplate.ref(CODE_BUCKET_PARAMETER), "S3Key",
+				CloudFormationTemplate.ref(codeKeyParameter(name))));
+		function.put("LoggingConfig", Map.of("LogGroup", CloudFormationTemplate.ref(logGroupId)));
+		function.put("Environment", Map.of("Variables", Map.of("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS)));
+		if (configuration.concurrency != null) {
+			function.put("ReservedConcurrentExecutions", configuration.concurrency);
+		}
+		template.addResource(functionId, "AWS::Lambda::Function", function).dependsOn(logGroupId);
+
+		// Function URL, only for CloudFront
+		Map<String, Object> url = new LinkedHashMap<>();
+		url.put("TargetFunctionArn", CloudFormationTemplate.getAtt(functionId, "Arn"));
+		url.put("AuthType", "AWS_IAM");
+		url.put("InvokeMode", "BUFFERED");
+		template.addResource(urlId, "AWS::Lambda::Url", url);
+		Object distributionArn = CloudFormationTemplate.sub(
+				"arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${" + FrontDoor.DISTRIBUTION + "}");
+		for (String action : new String[] { "lambda:InvokeFunctionUrl", "lambda:InvokeFunction" }) {
+			Map<String, Object> permission = new LinkedHashMap<>();
+			permission.put("FunctionName", CloudFormationTemplate.ref(functionId));
+			permission.put("Action", action);
+			permission.put("Principal", "cloudfront.amazonaws.com");
+			permission.put("SourceArn", distributionArn);
+			if (action.equals("lambda:InvokeFunctionUrl")) {
+				permission.put("FunctionUrlAuthType", "AWS_IAM");
+			}
+			template.addResource(CloudFormationTemplate.logicalId(
+					action.endsWith("Url") ? "PermissionUrl" : "PermissionInvoke", name), "AWS::Lambda::Permission",
+					permission);
+		}
+
+		// CloudFront signs its requests to the function URL
+		Map<String, Object> access = new LinkedHashMap<>();
+		access.put("OriginAccessControlConfig",
+				Map.of("Name", CloudFormationTemplate.sub(resourceName), "OriginAccessControlOriginType", "lambda",
+						"SigningBehavior", "always", "SigningProtocol", "sigv4"));
+		template.addResource(accessId, "AWS::CloudFront::OriginAccessControl", access);
+
+		// Origin on the shared distribution
+		Map<String, Object> origin = new LinkedHashMap<>();
+		origin.put("DomainName", Map.of("Fn::Select",
+				List.of(2, Map.of("Fn::Split", List.of("/", CloudFormationTemplate.getAtt(urlId, "FunctionUrl"))))));
+		origin.put("OriginAccessControlId", CloudFormationTemplate.getAtt(accessId, "Id"));
+		origin.put("CustomOriginConfig", Map.of("OriginProtocolPolicy", "https-only", "OriginSSLProtocols",
+				List.of("TLSv1.2"), "OriginReadTimeout", Math.min(configuration.timeout, 60)));
+		FrontDoor.of(template).addApi(CloudFormationTemplate.logicalId("Lambda", name), origin, configuration.paths);
+
+		// Complete the role and settings once every module has described itself
+		template.beforeWrite("lambda:" + name, (complete) -> complete(complete, name));
+
+		// AWS Emulator does not run Java functions, so they run in Docker instead
+		template.emulatorStandIn("AWS::Lambda::Function", FUNCTION_STAND_IN);
+		template.emulatorStandIn("AWS::Lambda::Url", URL_STAND_IN);
+		template.emulatorStandIn("AWS::Lambda::Permission", PERMISSION_STAND_IN);
+	}
+
+	/**
+	 * Policy writing only to the function's own logs.
+	 *
+	 * @param logGroupId Logical id of the log group.
+	 * @return Policy.
+	 */
+	private static Map<String, Object> logsPolicy(String logGroupId) {
+		return Map.of("PolicyName", "logs", "PolicyDocument",
+				Map.of("Version", "2012-10-17", "Statement",
+						List.of(Map.of("Effect", "Allow", "Action", List.of("logs:CreateLogStream", "logs:PutLogEvents"),
+								"Resource", CloudFormationTemplate.getAtt(logGroupId, "Arn")))));
+	}
+
+	/**
+	 * Completes the role and settings of the function.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @param name     Application name.
+	 */
+	private static void complete(CloudFormationTemplate template, String name) {
+		Map<String, CloudFormationTemplate.Resource> resources = template.getResources();
+
+		// Role: its own logs, and what the modules declared
+		CloudFormationTemplate.Resource role = resources.get(roleId(name));
+		if (role != null) {
+			List<Object> policies = new ArrayList<>();
+			policies.add(logsPolicy(logGroupId(name)));
+			if (!template.getStatements().isEmpty()) {
+				policies.add(Map.of("PolicyName", "application", "PolicyDocument", template.policyDocument()));
+			}
+			role.getProperties().put("Policies", policies);
+		}
+
+		// Function: every setting as an environment variable
+		CloudFormationTemplate.Resource function = resources.get(functionId(name));
+		if (function != null) {
+			Map<String, Object> variables = new TreeMap<>();
+			for (Map.Entry<String, Object> setting : template.getSettings().entrySet()) {
+				variables.put(AwsDeployment.environmentVariable(setting.getKey()), setting.getValue());
+			}
+			variables.put("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS);
+			function.getProperties().put("Environment", Map.of("Variables", variables));
+		}
+	}
+
+	/**
+	 * Stands in for a function in AWS Emulator, where it is run in Docker by the
+	 * tests instead.
+	 */
+	private static final EmulatorStandIn FUNCTION_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			String name = "officecloud-emulator-function";
+			return Map.of("Ref", name, "Arn", "arn:aws:lambda:us-east-1:000000000000:function:" + name);
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
+
+	/**
+	 * Stands in for a function URL in AWS Emulator, which does not create them.
+	 */
+	private static final EmulatorStandIn URL_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			return Map.of("Ref", "arn:aws:lambda:us-east-1:000000000000:function:officecloud-emulator-function",
+					"FunctionArn", "arn:aws:lambda:us-east-1:000000000000:function:officecloud-emulator-function",
+					"FunctionUrl", "https://officecloud-emulator.lambda-url.us-east-1.on.aws/");
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
+
+	/**
+	 * Stands in for a permission on a function in AWS Emulator.
+	 */
+	private static final EmulatorStandIn PERMISSION_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			return Map.of("Ref", "officecloud-emulator-permission");
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
+
+	private LambdaDeployment() {
+	}
+
+}
