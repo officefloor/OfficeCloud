@@ -23,7 +23,7 @@ An application starts with two environments: local and production. Most people s
 AWS best practice is a separate account per environment. The account is AWS's strongest isolation boundary.
 A mistake, leaked key or runaway cost in UAT cannot touch production.
 
-OfficeBuilder creates an AWS Organization with a management account and a production account. A UAT account is added later, when a team needs one:
+OfficeCloud creates an AWS Organization with a management account and a production account, from the person's own first sign in to AWS. A UAT account is added later, when a team needs one:
 
 | Account | Holds |
 | --- | --- |
@@ -33,7 +33,7 @@ OfficeBuilder creates an AWS Organization with a management account and a produc
 
 Accounts created inside an organisation need no extra sign up or card. One bill.
 Production is never on AWS's Free plan, which closes the account after 6 months. It is a Paid plan account, so its resources are kept.
-OfficeCloud does not create accounts. It deploys into whichever account it is given.
+OfficeCloud's setup step creates the accounts, so this never depends on OfficeBuilder. It can also deploy into an account it is given. How the setup step works is open question 45 in [decisions](decisions.md).
 
 ## Where secrets live
 
