@@ -1,1 +1,2 @@
 net.officefloor.cloud.authentication.CognitoUserPoolDeployment$AfterUserPool
+net.officefloor.cloud.authentication.CognitoUsersDeployment

@@ -97,6 +97,7 @@ public class DeployMojoTest {
 		mojo.classpathElements = List.of(base.resolve("target/classes").toString(), library.toString());
 		mojo.access = emulatorAccess();
 		mojo.environmentVariables = (name) -> null;
+		mojo.interactive = false;
 		return mojo;
 	}
 
@@ -180,7 +181,7 @@ public class DeployMojoTest {
 				.anyMatch((type) -> type.type().equals(ApplicationOnlyType.class)));
 
 		// Found with the application's modules
-		try (URLClassLoader modules = mojo.applicationClassLoader()) {
+		try (URLClassLoader modules = DeployMojo.applicationClassLoader(mojo.classpathElements)) {
 			assertTrue(ServiceLoader.load(AfterDeploymentType.class, modules).stream()
 					.anyMatch((type) -> type.get().getType().equals("application-only")));
 		}

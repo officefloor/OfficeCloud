@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
 import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AfterDeploymentAsk;
 import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.ApplicationAssembly;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
@@ -54,6 +55,8 @@ public class DeployerTest {
 
 	private static final String ADDRESS = "https://check.example.test";
 
+	private static final String ANSWER = "a-long-enough-answer";
+
 	@RegisterExtension
 	@Order(1)
 	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension();
@@ -74,7 +77,22 @@ public class DeployerTest {
 		}
 
 		@Override
+		public List<AfterDeploymentAsk> getAsks(Map<String, Object> settings, AfterDeploymentContext deployed) {
+			if ("again".equals(settings.get("Mode"))) {
+				return List.of(new AfterDeploymentAsk("test.again", "Again", false, null, null));
+			}
+			return (deployed != null) ? List.of()
+					: List.of(new AfterDeploymentAsk("test.password", "Test password", true, null,
+							(answer) -> (answer.length() < 12) ? "Use at least 12 characters" : null));
+		}
+
+		@Override
 		public void run(Map<String, Object> settings, AfterDeploymentContext context) {
+			if ("again".equals(settings.get("Mode"))) {
+				seen.put("again", context.getAnswer("test.again").orElse("none"));
+				return;
+			}
+			seen.put("answer", context.getAnswer("test.password").orElse("none"));
 			seen.put("bucket", context.getSetting((String) settings.get("Setting")));
 			seen.put("origin", context.getSetting(FrontDoor.ORIGIN_SETTING));
 			seen.put("provided", context.readSecret("provided"));
@@ -141,7 +159,11 @@ public class DeployerTest {
 		return new Deployer.Configuration(deployment(directory), APPLICATION, Region.US_EAST_1, emulatorAccess())
 				.artifact("app", code).artifact("web", web)
 				.providedSecrets((name) -> "provided".equals(name) ? Optional.of("provided-value") : Optional.empty())
-				.progress(progress::add).timing(Duration.ofMillis(100), Duration.ofMinutes(2));
+				.answers((ask) -> switch (ask.getName()) {
+				case "test.password" -> Optional.of(ANSWER);
+				case "test.again" -> Optional.of("again-answer");
+				default -> Optional.empty();
+				}).progress(progress::add).timing(Duration.ofMillis(100), Duration.ofMinutes(2));
 	}
 
 	private static AwsAccess emulatorAccess() {
@@ -194,6 +216,14 @@ public class DeployerTest {
 			assertEquals("provided-value", seen.get("provided"));
 			assertTrue(seen.get("bucket").contains("files"), seen.get("bucket"));
 
+			// Asked before deploying, answered in memory only
+			assertEquals(ANSWER, seen.get("answer"));
+			assertFalse(String.join("\n", progress).contains(ANSWER), "Never logged");
+
+			// Run again on the deployed application, such as adding a user
+			deployer.run("deployer-test", Map.of("Mode", "again"));
+			assertEquals("again-answer", seen.get("again"));
+
 			// Front end files, without the definition, cached by name
 			try (S3Client s3 = emulator.client(S3Client.builder().forcePathStyle(true))) {
 				String bucket = outputs.get("WebBucket");
@@ -212,6 +242,7 @@ public class DeployerTest {
 			deployer.deploy();
 			assertTrue(progress.contains("deployer-test is unchanged"), progress.toString());
 			assertTrue(progress.contains("Code of app already uploaded"), progress.toString());
+			assertEquals("none", seen.get("answer"), "Already deployed, so not asked");
 
 		} finally {
 			deployer.destroy();
@@ -248,6 +279,25 @@ public class DeployerTest {
 					.filter((summary) -> !summary.stackStatusAsString().equals("DELETE_COMPLETE"))
 					.noneMatch((summary) -> summary.stackName().startsWith(APPLICATION)), "Nothing created");
 		}
+	}
+
+	@UsesAwsEmulatorTest
+	public void poorAnswerChangesNothing(@TempDir Path directory) throws Exception {
+		Deployer.Configuration configuration = configuration(directory, new ArrayList<>())
+				.answers((ask) -> Optional.of("too-short"));
+		IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+				() -> new Deployer(configuration).deploy());
+		assertEquals("Test password: Use at least 12 characters", failure.getMessage());
+		try (CloudFormationClient cloudFormation = emulator.client(CloudFormationClient.builder())) {
+			assertTrue(cloudFormation.listStacks().stackSummaries().stream()
+					.filter((summary) -> !summary.stackStatusAsString().equals("DELETE_COMPLETE"))
+					.noneMatch((summary) -> summary.stackName().startsWith(APPLICATION)), "Nothing created");
+		}
+
+		// Nor can work run again on what is not deployed
+		IllegalStateException notDeployed = assertThrows(IllegalStateException.class,
+				() -> new Deployer(configuration).run("deployer-test", Map.of("Mode", "again")));
+		assertTrue(notDeployed.getMessage().contains("not deployed"), notDeployed.getMessage());
 	}
 
 	@Test

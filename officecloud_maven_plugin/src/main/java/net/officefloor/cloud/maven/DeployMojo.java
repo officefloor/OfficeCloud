@@ -101,6 +101,13 @@ public class DeployMojo extends AbstractMojo {
 	List<String> classpathElements;
 
 	/**
+	 * Whether a person may be asked, such as for the first administrator's
+	 * password. Not in Maven's batch mode.
+	 */
+	@Parameter(defaultValue = "${settings.interactiveMode}", readonly = true)
+	boolean interactive = true;
+
+	/**
 	 * Reaches AWS. Given in tests, otherwise from {@link #profile}.
 	 */
 	AwsAccess access;
@@ -133,13 +140,14 @@ public class DeployMojo extends AbstractMojo {
 		}
 		configuration.providedSecrets(
 				(name) -> Optional.ofNullable(this.environmentVariables.apply(secretVariable(name))));
+		configuration.answers(new Answers(this.environmentVariables, this.interactive, getLog()));
 		configuration.progress(getLog()::info);
 
 		// Deploy, finding the work after deployment in the modules the application uses
 		Deployer.Result result;
 		Thread thread = Thread.currentThread();
 		ClassLoader previous = thread.getContextClassLoader();
-		try (URLClassLoader modules = this.applicationClassLoader()) {
+		try (URLClassLoader modules = applicationClassLoader(this.classpathElements)) {
 			thread.setContextClassLoader(modules);
 			result = new Deployer(configuration).deploy();
 		} catch (IllegalStateException | IllegalArgumentException ex) {
@@ -169,9 +177,9 @@ public class DeployMojo extends AbstractMojo {
 	 * and sign in, which provide the work they described to run after deployment.
 	 * The plugin's own classes come first, so both share the deployer's types.
 	 */
-	URLClassLoader applicationClassLoader() throws MojoExecutionException {
+	static URLClassLoader applicationClassLoader(List<String> classpathElements) throws MojoExecutionException {
 		List<URL> urls = new ArrayList<>();
-		for (String element : this.classpathElements) {
+		for (String element : classpathElements) {
 			try {
 				urls.add(Path.of(element).toUri().toURL());
 			} catch (Exception ex) {

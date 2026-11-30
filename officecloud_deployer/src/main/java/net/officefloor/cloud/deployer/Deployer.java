@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import net.officefloor.cloud.cloudformation.AfterDeploymentAsk;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AfterDeploymentWork;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
@@ -90,6 +91,8 @@ public class Deployer {
 
 		private Function<String, Optional<String>> providedSecrets = (name) -> Optional.empty();
 
+		private Function<AfterDeploymentAsk, Optional<String>> answers = (ask) -> Optional.empty();
+
 		private Consumer<String> progress = (message) -> {
 		};
 
@@ -140,6 +143,20 @@ public class Deployer {
 		 */
 		public Configuration providedSecrets(Function<String, Optional<String>> providedSecrets) {
 			this.providedSecrets = providedSecrets;
+			return this;
+		}
+
+		/**
+		 * Gives the person's answers to what the work after deployment asks, such
+		 * as the first administrator's password. Held in memory only, never saved
+		 * or logged.
+		 *
+		 * @param answers Obtains the answer to an {@link AfterDeploymentAsk}, or
+		 *                empty when the person gives none.
+		 * @return <code>this</code>.
+		 */
+		public Configuration answers(Function<AfterDeploymentAsk, Optional<String>> answers) {
+			this.answers = answers;
 			return this;
 		}
 
@@ -262,6 +279,7 @@ public class Deployer {
 		Manifest manifest = Manifest.read(this.configuration.deployment);
 		this.checkArtifacts(manifest);
 		this.checkProvidedSecrets(manifest);
+		Map<String, String> answers = this.ask(manifest.afterDeployments, this.deployedContext(manifest));
 
 		// Code first, as the stacks are given where it is
 		Map<String, String> parameters = new HashMap<>();
@@ -327,7 +345,7 @@ public class Deployer {
 		// Secrets, then the work CloudFormation cannot do
 		this.writeSecrets(manifest);
 		AfterDeploymentContext context = this.context(manifest, outputs.getOrDefault(CloudFormationTemplate.MAIN_STACK,
-				Map.of()), address);
+				Map.of()), address, answers);
 		for (AfterDeploymentWork work : manifest.afterDeployments) {
 			this.configuration.progress.accept("Running " + work.getId());
 			work.run(context);
@@ -350,6 +368,88 @@ public class Deployer {
 				(address != null) ? "Deployed " + this.configuration.application + " at " + address
 						: "Deployed " + this.configuration.application);
 		return new Result(address, stackNames, outputs);
+	}
+
+	/**
+	 * Runs one type of work after deployment again on the deployed application,
+	 * with further settings, asking what it needs. Such as adding a user.
+	 *
+	 * @param type    Type of the work, such as <code>cognito-users</code>.
+	 * @param further Further settings for the work, such as what to do.
+	 * @throws Exception If fails, or the application is not deployed or has no
+	 *                   such work.
+	 */
+	public void run(String type, Map<String, Object> further) throws Exception {
+		Manifest manifest = Manifest.read(this.configuration.deployment);
+		AfterDeploymentWork work = manifest.afterDeployments.stream().filter((candidate) -> type.equals(candidate.getType()))
+				.findFirst().orElseThrow(() -> new IllegalStateException(
+						this.configuration.application + " has no work of type " + type));
+		AfterDeploymentContext deployed = this.deployedContext(manifest);
+		if (deployed == null) {
+			throw new IllegalStateException(this.configuration.application + " is not deployed. Deploy it first");
+		}
+		AfterDeploymentWork again = work.with(further);
+		Map<String, String> answers = this.ask(List.of(again), deployed);
+		this.configuration.progress.accept("Running " + work.getId());
+		again.run(this.context(manifest, this.mainOutputs(manifest), this.address(manifest), answers));
+	}
+
+	/**
+	 * Asks the person what the work after deployment needs, checking each
+	 * answer before anything is changed. Answers are never logged.
+	 */
+	private Map<String, String> ask(List<AfterDeploymentWork> works, AfterDeploymentContext deployed)
+			throws Exception {
+		Map<String, String> answers = new HashMap<>();
+		for (AfterDeploymentWork work : works) {
+			for (AfterDeploymentAsk ask : work.getAsks(deployed)) {
+				if (answers.containsKey(ask.getName())) {
+					continue; // asked once only
+				}
+				String answer = this.configuration.answers.apply(ask).filter((value) -> !value.isEmpty())
+						.orElse(ask.getDefaultAnswer());
+				if (answer == null) {
+					continue;
+				}
+				String problem = ask.check(answer);
+				if (problem != null) {
+					throw new IllegalArgumentException(ask.getQuestion() + ": " + problem);
+				}
+				answers.put(ask.getName(), answer);
+			}
+		}
+		return answers;
+	}
+
+	/**
+	 * Obtains the outputs of the application's main stack, as deployed.
+	 */
+	private Map<String, String> mainOutputs(Manifest manifest) {
+		for (Manifest.Stack stack : manifest.stacks) {
+			if (CloudFormationTemplate.MAIN_STACK.equals(stack.key)) {
+				return this.existingOutputs(this.region(stack), stackName(this.configuration.application, stack.key));
+			}
+		}
+		return Map.of();
+	}
+
+	/**
+	 * Obtains the application's address, as deployed.
+	 */
+	private String address(Manifest manifest) {
+		return this.mainOutputs(manifest).get(FrontDoor.ADDRESS_OUTPUT);
+	}
+
+	/**
+	 * Creates the {@link AfterDeploymentContext} of what is already deployed.
+	 *
+	 * @return {@link AfterDeploymentContext}, or <code>null</code> if the
+	 *         application is not yet deployed.
+	 */
+	private AfterDeploymentContext deployedContext(Manifest manifest) {
+		Map<String, String> outputs = this.mainOutputs(manifest);
+		return outputs.isEmpty() ? null
+				: this.context(manifest, outputs, outputs.get(FrontDoor.ADDRESS_OUTPUT), Map.of());
 	}
 
 	private Region region(Manifest.Stack stack) {
@@ -686,7 +786,8 @@ public class Deployer {
 	/**
 	 * Creates the {@link AfterDeploymentContext} for the work after deployment.
 	 */
-	private AfterDeploymentContext context(Manifest manifest, Map<String, String> mainOutputs, String address) {
+	private AfterDeploymentContext context(Manifest manifest, Map<String, String> mainOutputs, String address,
+			Map<String, String> answers) {
 		Deployer deployer = this;
 		return new AfterDeploymentContext() {
 
@@ -729,6 +830,16 @@ public class Deployer {
 					ssm.putParameter((request) -> request.name(manifest.parameterName(name))
 							.type(ParameterType.SECURE_STRING).value(value).overwrite(true));
 				}
+			}
+
+			@Override
+			public Optional<String> getAnswer(String name) {
+				return Optional.ofNullable(answers.get(name));
+			}
+
+			@Override
+			public void progress(String message) {
+				deployer.configuration.progress.accept(message);
 			}
 		};
 	}

@@ -113,7 +113,13 @@ public class CognitoTemplateTest {
 		// Ids the running application reads
 		assertEquals(Set.of(CognitoUserPoolDeployment.userPoolIdSetting("officecloud"),
 				CognitoUserPoolDeployment.clientIdSetting("officecloud")), template.getSettings().keySet());
-		assertEquals(1, template.getAfterDeployments().size(), "MFA, client secret and provider details after");
+		assertEquals(Set.of(CognitoUserPoolDeployment.AfterUserPool.TYPE, CognitoUsersDeployment.TYPE),
+				Set.copyOf(template.getAfterDeployments().values().stream().map((work) -> work.getType()).toList()),
+				"MFA, client secret and provider details after, then the users");
+		assertEquals(Map.of(CognitoUsersDeployment.USER_POOL, "officecloud", CognitoUsersDeployment.ADMIN_ROLE, "admin",
+				CognitoUsersDeployment.MINIMUM_PASSWORD_LENGTH, CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH),
+				template.getAfterDeployments().get(CognitoUsersDeployment.TYPE + ":officecloud").getSettings(),
+				"Never a user name or password");
 
 		// Least access: the table, the secrets path, and inviting users
 		assertEquals(Set.of(CloudFormationTemplate.getAtt("TableAppSessions", "Arn"),

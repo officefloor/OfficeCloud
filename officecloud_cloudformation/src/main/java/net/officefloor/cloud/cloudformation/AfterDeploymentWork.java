@@ -162,6 +162,31 @@ public final class AfterDeploymentWork {
 	}
 
 	/**
+	 * Obtains what the work asks of the person deploying.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is already
+	 *                 deployed, or <code>null</code> if not yet deployed.
+	 * @return {@link AfterDeploymentAsk} instances.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public List<AfterDeploymentAsk> getAsks(AfterDeploymentContext deployed) throws Exception {
+		return find(this.type, this.id).getAsks(this.settings, deployed);
+	}
+
+	/**
+	 * Creates this work with further settings, such as to run it again for
+	 * another purpose.
+	 *
+	 * @param further Settings added, replacing any of the same name.
+	 * @return {@link AfterDeploymentWork} with the further settings.
+	 */
+	public AfterDeploymentWork with(Map<String, Object> further) {
+		Map<String, Object> settings = new LinkedHashMap<>(this.settings);
+		settings.putAll(further);
+		return new AfterDeploymentWork(this.id, this.type, settings, this.component);
+	}
+
+	/**
 	 * Finds the {@link AfterDeploymentType} of a type, from the modules on the
 	 * class path.
 	 */

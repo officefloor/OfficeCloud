@@ -1,6 +1,7 @@
 package net.officefloor.cloud.cloudformation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,6 +41,13 @@ public class AfterDeploymentWorkTest {
 		@Override
 		public String getType() {
 			return "recorded";
+		}
+
+		@Override
+		public List<AfterDeploymentAsk> getAsks(Map<String, Object> settings, AfterDeploymentContext deployed) {
+			return (deployed != null) ? List.of()
+					: List.of(new AfterDeploymentAsk("owner.password", "Owner's password", true, null,
+							(answer) -> (answer.length() < 12) ? "Use at least 12 characters" : null));
 		}
 
 		@Override
@@ -106,6 +114,34 @@ public class AfterDeploymentWorkTest {
 		assertEquals(1, runs.size());
 		assertEquals("files", runs.get(0).get("Bucket"));
 		assertEquals(List.of("https://app.example.com"), runs.get(0).get("Origins"));
+	}
+
+	@Test
+	public void asksOnlyWhenNeeded() throws Exception {
+		AfterDeploymentWork work = new AfterDeploymentWork("recorded:ask", "recorded", Map.of(), "app");
+
+		// Not yet deployed, so asks
+		List<AfterDeploymentAsk> asks = work.getAsks(null);
+		assertEquals(1, asks.size());
+		AfterDeploymentAsk ask = asks.get(0);
+		assertTrue(ask.isSecret());
+		assertEquals("OFFICECLOUD_OWNER_PASSWORD", ask.getVariable());
+		assertEquals("Use at least 12 characters", ask.check("short"));
+		assertEquals(null, ask.check("long enough password"));
+		assertFalse(ask.toString().contains("short"), "Never shows an answer");
+
+		// Already deployed, so nothing asked
+		assertEquals(List.of(), work.getAsks(CONTEXT));
+	}
+
+	@Test
+	public void runAgainWithFurtherSettings() throws Exception {
+		AfterDeploymentWork work = new AfterDeploymentWork("recorded:again", "recorded", Map.of("Bucket", "files"),
+				"app");
+		runs.clear();
+		work.with(Map.of("Mode", "user")).run(CONTEXT);
+		assertEquals(Map.of("Bucket", "files", "Mode", "user"), runs.get(0));
+		assertEquals(Map.of("Bucket", "files"), work.getSettings(), "Described work unchanged");
 	}
 
 	@Test

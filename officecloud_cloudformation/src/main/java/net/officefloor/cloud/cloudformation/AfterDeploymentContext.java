@@ -52,4 +52,23 @@ public interface AfterDeploymentContext {
 	 */
 	void writeSecret(String name, String value);
 
+	/**
+	 * Obtains the person's answer to an {@link AfterDeploymentAsk}. Held in
+	 * memory only, never saved.
+	 *
+	 * @param name Name of the {@link AfterDeploymentAsk}.
+	 * @return Answer, or empty if not answered.
+	 */
+	default java.util.Optional<String> getAnswer(String name) {
+		return java.util.Optional.empty();
+	}
+
+	/**
+	 * Tells the person what the work did, in plain words. Never give a secret.
+	 *
+	 * @param message Message.
+	 */
+	default void progress(String message) {
+	}
+
 }

@@ -1,5 +1,6 @@
 package net.officefloor.cloud.cloudformation;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -25,6 +26,24 @@ public interface AfterDeploymentType {
 	 * @return Type.
 	 */
 	String getType();
+
+	/**
+	 * Obtains what to ask the person deploying, before anything is deployed, so
+	 * a poor answer fails in seconds rather than after the stacks. Nothing is
+	 * asked by default.
+	 *
+	 * @param settings Settings of the work, as described.
+	 * @param deployed {@link AfterDeploymentContext} of what is already
+	 *                 deployed, so the work asks only when it needs to, or
+	 *                 <code>null</code> when the application is not yet
+	 *                 deployed.
+	 * @return {@link AfterDeploymentAsk} instances.
+	 * @throws Exception If fails to find what is needed.
+	 */
+	default List<AfterDeploymentAsk> getAsks(Map<String, Object> settings, AfterDeploymentContext deployed)
+			throws Exception {
+		return List.of();
+	}
 
 	/**
 	 * Does the work.

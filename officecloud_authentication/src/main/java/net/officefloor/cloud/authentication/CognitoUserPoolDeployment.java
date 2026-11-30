@@ -210,6 +210,9 @@ public class CognitoUserPoolDeployment {
 		template.afterDeployment(AfterUserPool.TYPE + ":" + name, AfterUserPool.TYPE,
 				Map.of(AfterUserPool.USER_POOL, options.userPool, AfterUserPool.CLIENT_SECRET_NAME,
 						options.clientSecretName, AfterUserPool.PROVIDERS, providers));
+
+		// Its users, starting with the first administrator, made once it exists
+		CognitoUsersDeployment.describe(template, name, options.adminRole);
 	}
 
 	/**
