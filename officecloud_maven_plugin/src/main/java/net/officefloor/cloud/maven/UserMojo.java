@@ -45,6 +45,13 @@ public class UserMojo extends AbstractMojo {
 	static final Map<String, Object> ADD_USER = Map.of("Mode", "user");
 
 	/**
+	 * The components: folders, relative to the project, or built jars. The key
+	 * command runs first, so the user is added with what was just built.
+	 */
+	@Parameter(property = "officecloud.components", required = true)
+	List<File> components;
+
+	/**
 	 * Environment the user is added to.
 	 */
 	@Parameter(property = "officecloud.environment", defaultValue = "production")
@@ -106,9 +113,12 @@ public class UserMojo extends AbstractMojo {
 	@Override
 	public void execute() throws MojoExecutionException, MojoFailureException {
 		Assembly.checkEnvironment(this.environment);
-		Path base = (this.baseDirectory != null) ? this.baseDirectory.toPath() : Path.of("").toAbsolutePath();
+		Path base = this.baseDirectory.toPath().toAbsolutePath().normalize();
 		Path deployment = (this.outputDirectory != null) ? this.outputDirectory.toPath()
 				: Assembly.defaultDirectory(base, this.environment);
+
+		// The key command first, so it works from what was just built
+		new Assembly(this.components, base, deployment, getLog());
 		Thread thread = Thread.currentThread();
 		ClassLoader previous = thread.getContextClassLoader();
 		try (URLClassLoader modules = DeployMojo.applicationClassLoader(this.classpathElements)) {
