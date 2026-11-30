@@ -33,7 +33,7 @@ OfficeCloud creates an AWS Organization with a management account and a producti
 
 Accounts created inside an organisation need no extra sign up or card. One bill.
 Production is never on AWS's Free plan, which closes the account after 6 months. It is a Paid plan account, so its resources are kept.
-OfficeCloud's setup step creates the accounts, so this never depends on OfficeBuilder. It can also deploy into an account it is given. How the setup step works is open question 45 in [decisions](decisions.md).
+OfficeCloud's setup step creates the accounts, so this never depends on OfficeAssistant. It can also deploy into an account it is given. How the setup step works is open question 45 in [decisions](decisions.md).
 
 ## Where secrets live
 

@@ -67,7 +67,7 @@ See [environments and secrets](environments-and-secrets.md).
 
 ## 10. Description for AI
 
-OfficeBuilder's AI coding model wires modules in. Each module provides:
+OfficeAssistant's AI coding model wires modules in. Each module provides:
 
 * What it does, in plain words.
 * How to configure it and connect to it.
@@ -88,7 +88,7 @@ OfficeBuilder's AI coding model wires modules in. Each module provides:
 
 ## 13. Rules for generated applications
 
-OfficeBuilder's generator follows these in every application it writes. Reviews and tests of generated code check them.
+OfficeAssistant's generator follows these in every application it writes. Reviews and tests of generated code check them.
 
 * **GET only reads.** Anything that creates, changes or deletes data uses POST, PUT, PATCH or DELETE. OfficeCloud's cross site check lets GET through unchecked, as the web's rules say GET only reads. A GET that changes data can be set off by an image or link on the same site, by a browser loading links ahead, by a link preview, by going back or refreshing, or by a cache.
 * **Never log request bodies, headers, cookies or tokens.** They can hold passwords, codes and session cookies.
