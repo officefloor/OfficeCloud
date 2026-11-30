@@ -24,7 +24,7 @@ OfficeCloud is the first of three projects built on OfficeFloor, in this order:
 
 1. **OfficeCloud.** This repository. The current focus.
 2. **OfficePayment.** Stripe, then PayPal, then Square. Builds on OfficeCloud for configuration and secrets.
-3. **OfficeAssistant.** An assistant that runs on a person's laptop, driven by voice or typing, coordinating MCP servers: OfficeCloud's, each front end and mobile technology's, and Playwright's. Its AI agent writes OfficeFloor applications on OfficeCloud and OfficePayment, with access to each component's code, tests them locally against AWS Emulator, and deploys them into the person's own AWS account. It asks the person, never the AI, for passwords, approvals of terms and costs, and signing in.
+3. **OfficeAssistant.** An assistant that runs on a person's laptop, driven by voice or typing. Its AI agent works through OfficeCloud's MCP server, which coordinates every other MCP server, each front end and mobile technology's and Playwright's, in fixed steps. Its AI agent writes OfficeFloor applications on OfficeCloud and OfficePayment, with access to each component's code, tests them locally against AWS Emulator, and deploys them into the person's own AWS account. It asks the person, never the AI, for passwords, approvals of terms and costs, and signing in.
 
 OfficeCloud must stay general purpose. Any OfficeFloor developer can use it on its own. It must not depend on OfficePayment or OfficeAssistant.
 
