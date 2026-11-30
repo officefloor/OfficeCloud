@@ -1,6 +1,8 @@
 package net.officefloor.cloud.maven;
 
 import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -133,14 +135,19 @@ public class DeployMojo extends AbstractMojo {
 				(name) -> Optional.ofNullable(this.environmentVariables.apply(secretVariable(name))));
 		configuration.progress(getLog()::info);
 
-		// Deploy
+		// Deploy, finding the work after deployment in the modules the application uses
 		Deployer.Result result;
-		try {
+		Thread thread = Thread.currentThread();
+		ClassLoader previous = thread.getContextClassLoader();
+		try (URLClassLoader modules = this.applicationClassLoader()) {
+			thread.setContextClassLoader(modules);
 			result = new Deployer(configuration).deploy();
 		} catch (IllegalStateException | IllegalArgumentException ex) {
 			throw new MojoFailureException(ex.getMessage(), ex);
 		} catch (Exception ex) {
 			throw new MojoExecutionException("Failed to deploy " + this.application + ": " + ex.getMessage(), ex);
+		} finally {
+			thread.setContextClassLoader(previous);
 		}
 
 		// Where it is, for the person and for checks run after
@@ -155,6 +162,23 @@ public class DeployMojo extends AbstractMojo {
 			throw new MojoExecutionException("Failed to write " + DEPLOYED_FILE, ex);
 		}
 		result.getAddress().ifPresent((address) -> getLog().info("Application is at " + address));
+	}
+
+	/**
+	 * Creates the {@link ClassLoader} of the application's modules, such as email
+	 * and sign in, which provide the work they described to run after deployment.
+	 * The plugin's own classes come first, so both share the deployer's types.
+	 */
+	URLClassLoader applicationClassLoader() throws MojoExecutionException {
+		List<URL> urls = new ArrayList<>();
+		for (String element : this.classpathElements) {
+			try {
+				urls.add(Path.of(element).toUri().toURL());
+			} catch (Exception ex) {
+				throw new MojoExecutionException("Invalid class path entry " + element, ex);
+			}
+		}
+		return new URLClassLoader(urls.toArray(URL[]::new), DeployMojo.class.getClassLoader());
 	}
 
 	/**

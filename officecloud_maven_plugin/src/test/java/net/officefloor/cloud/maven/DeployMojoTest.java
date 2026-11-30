@@ -7,12 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.net.URI;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceLoader;
 import java.util.zip.ZipFile;
 
 import org.apache.maven.plugin.MojoFailureException;
@@ -24,6 +26,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
 import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AfterDeploymentType;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.ComponentDefinition;
 import net.officefloor.cloud.cloudformation.Upload;
@@ -144,6 +148,42 @@ public class DeployMojoTest {
 		MojoFailureException failure = assertThrows(MojoFailureException.class,
 				() -> mojo.artifacts(assembled, other.toAbsolutePath(), other.resolve("out")));
 		assertTrue(failure.getMessage().contains("its own project"), failure.getMessage());
+	}
+
+	/**
+	 * Work after deployment, provided only by a module of the application.
+	 */
+	public static class ApplicationOnlyType implements AfterDeploymentType {
+
+		@Override
+		public String getType() {
+			return "application-only";
+		}
+
+		@Override
+		public void run(Map<String, Object> settings, AfterDeploymentContext context) {
+		}
+	}
+
+	@Test
+	public void findsWorkAfterDeploymentInApplicationsModules(@TempDir Path base) throws Exception {
+		Path library = project(base, false);
+		DeployMojo mojo = mojo(base, library);
+
+		// Registered only in the application's classes, as a module's jar does
+		Path services = base.resolve("target/classes/META-INF/services/" + AfterDeploymentType.class.getName());
+		Files.createDirectories(services.getParent());
+		Files.writeString(services, ApplicationOnlyType.class.getName());
+
+		// Not found by the plugin alone
+		assertFalse(ServiceLoader.load(AfterDeploymentType.class, DeployMojo.class.getClassLoader()).stream()
+				.anyMatch((type) -> type.type().equals(ApplicationOnlyType.class)));
+
+		// Found with the application's modules
+		try (URLClassLoader modules = mojo.applicationClassLoader()) {
+			assertTrue(ServiceLoader.load(AfterDeploymentType.class, modules).stream()
+					.anyMatch((type) -> type.get().getType().equals("application-only")));
+		}
 	}
 
 	@Test

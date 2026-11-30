@@ -514,7 +514,7 @@ public class FrontDoor implements ModelPart {
 		config.put("WebACLId", template.input(EDGE_FIRST_STACK, WEB_ACL_ARN_OUTPUT));
 		config.put("HttpVersion", "http2and3");
 		config.put("IPV6Enabled", true);
-		config.put("PriceClass", "PriceClass_100");
+		config.put("PriceClass", "PriceClass_All"); // every edge, so users anywhere are served nearby
 		config.put("Origins", origins);
 		config.put("DefaultCacheBehavior", defaultBehaviour);
 		if (!behaviours.isEmpty()) {
