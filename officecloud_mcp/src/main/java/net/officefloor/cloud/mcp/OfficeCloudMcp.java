@@ -3,6 +3,7 @@ package net.officefloor.cloud.mcp;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +53,26 @@ public class OfficeCloudMcp {
 	public static void main(String... args) throws Exception {
 		Path folder = Path.of((args.length > 0) ? args[0] : "").toAbsolutePath();
 		PasswordPage passwords = new PasswordPage();
-		start(new OfficeCloudTools(folder, Maven.installed(), passwords), System.in, System.out);
+
+		// The MCP servers of the application's components, coordinated
+		McpJsonMapper json = jsonMapper();
+		List<ComponentServer> components = new ArrayList<>();
+		List<String> problems = new ArrayList<>();
+		try {
+			for (Components.Component component : Components.read(folder)) {
+				try {
+					components.add(ChildServer.start(component, json));
+				} catch (Exception ex) {
+					problems.add("The MCP server of " + component.getName() + " could not be started, with "
+							+ component.getCommand() + ": " + ex.getMessage());
+				}
+			}
+		} catch (Exception ex) {
+			problems.add("Reading " + Components.SETTINGS_FILE + " failed: " + ex.getMessage());
+		}
+		Runtime.getRuntime().addShutdownHook(new Thread(() -> components.forEach(ComponentServer::close)));
+		start(new OfficeCloudTools(folder, Maven.installed(), passwords, components, problems), components, System.in,
+				System.out);
 	}
 
 	/**
@@ -63,12 +83,55 @@ public class OfficeCloudMcp {
 	 * @param output Answers to the agent.
 	 * @return {@link McpSyncServer}.
 	 */
-	static McpSyncServer start(OfficeCloudTools tools, InputStream input, OutputStream output) {
-		McpJsonMapper json = new JacksonMcpJsonMapper(JsonMapper.builder().build());
+	static McpSyncServer start(OfficeCloudTools tools, List<ComponentServer> components, InputStream input,
+			OutputStream output) {
+		McpJsonMapper json = jsonMapper();
+		List<SyncToolSpecification> specifications = new ArrayList<>(specifications(tools, json));
+		specifications.add(tool(json, "check", "Check the application",
+				"Builds every component and runs every test locally, against AWS Emulator, in a fixed order, stopping at"
+						+ " the first failure. Use after each change, before trying or deploying it.",
+				"{\"type\":\"object\",\"properties\":{\"properties\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"},"
+						+ "\"description\":\"Build properties the application reads, given to Maven as -D\"}}}",
+				(arguments, asker, progress, exchange) -> tools.check(strings(arguments.get("properties")), exchange,
+						progress)));
+		for (ComponentServer component : components) {
+			specifications.addAll(passThrough(component));
+		}
 		return McpServer.sync(new StdioServerTransportProvider(json, input, output))
 				.serverInfo("officecloud", version()).instructions(INSTRUCTIONS)
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(false).logging().build())
-				.tools(specifications(tools, json)).build();
+				.tools(specifications).build();
+	}
+
+	/**
+	 * Passes a component's tools through to the agent, named by the component,
+	 * leaving out the tools of the agreement, which only the fixed steps use.
+	 */
+	static List<SyncToolSpecification> passThrough(ComponentServer component) {
+		List<SyncToolSpecification> specifications = new ArrayList<>();
+		for (McpSchema.Tool tool : component.getTools()) {
+			if (tool.name().startsWith("officecloud_")) {
+				continue;
+			}
+			McpSchema.Tool named = McpSchema.Tool.builder().name(component.getComponent() + "." + tool.name())
+					.title(tool.title()).description("For " + component.getComponent() + ": "
+							+ ((tool.description() != null) ? tool.description() : tool.name()))
+					.inputSchema(tool.inputSchema()).build();
+			specifications.add(SyncToolSpecification.builder().tool(named).callHandler((exchange, request) -> {
+				try {
+					return component.call(tool.name(), (request.arguments() != null) ? request.arguments() : Map.of(),
+							exchange, progress(exchange, request));
+				} catch (Exception ex) {
+					return CallToolResult.builder().addTextContent(component.getComponent() + " failed: " + ex.getMessage())
+							.isError(true).build();
+				}
+			}).build());
+		}
+		return specifications;
+	}
+
+	private static McpJsonMapper jsonMapper() {
+		return new JacksonMcpJsonMapper(JsonMapper.builder().build());
 	}
 
 	private static String version() {
@@ -87,7 +150,7 @@ public class OfficeCloudMcp {
 						"Builds the application, as Maven install. Tests run only when asked, as they can take minutes.",
 						"{\"type\":\"object\",\"properties\":{\"tests\":{\"type\":\"boolean\",\"description\":\"Whether to run the tests\"},"
 								+ properties + "}}",
-						(arguments, asker, progress) -> tools.build(Boolean.TRUE.equals(arguments.get("tests")),
+						(arguments, asker, progress, exchange) -> tools.build(Boolean.TRUE.equals(arguments.get("tests")),
 								strings(arguments.get("properties")), progress)),
 				tool(json, "deploy", "Deploy to AWS",
 						"Deploys the application to AWS, building it first, and gives its address. With an administrator, also"
@@ -96,21 +159,21 @@ public class OfficeCloudMcp {
 						"{\"type\":\"object\",\"properties\":{" + profile
 								+ ",\"administrator\":{\"type\":\"string\",\"description\":\"User name of the first administrator to make, such as admin\"},"
 								+ properties + "}}",
-						(arguments, asker, progress) -> tools.deploy(string(arguments.get("profile")),
+						(arguments, asker, progress, exchange) -> tools.deploy(string(arguments.get("profile")),
 								string(arguments.get("administrator")), strings(arguments.get("properties")), asker,
 								progress)),
 				tool(json, "destroy", "Remove from AWS",
 						"Removes the application from AWS: its stacks, data, files, users and secrets. Cannot be undone, so"
 								+ " confirm with the person first.",
 						"{\"type\":\"object\",\"properties\":{" + profile + "}}",
-						(arguments, asker, progress) -> tools.destroy(string(arguments.get("profile")), progress)),
+						(arguments, asker, progress, exchange) -> tools.destroy(string(arguments.get("profile")), progress)),
 				tool(json, "add_user", "Add a user",
 						"Adds a user to the deployed application, or sets a new password for one, with no email. The person"
 								+ " types the password on a page of this server, never to you.",
 						"{\"type\":\"object\",\"required\":[\"username\"],\"properties\":{\"username\":{\"type\":\"string\"},"
 								+ "\"administrator\":{\"type\":\"boolean\",\"description\":\"Whether an administrator\"},"
 								+ profile + "," + properties + "}}",
-						(arguments, asker, progress) -> tools.addUser(string(arguments.get("username")),
+						(arguments, asker, progress, exchange) -> tools.addUser(string(arguments.get("username")),
 								Boolean.TRUE.equals(arguments.get("administrator")), string(arguments.get("profile")),
 								strings(arguments.get("properties")), asker, progress)));
 	}
@@ -121,7 +184,7 @@ public class OfficeCloudMcp {
 	@FunctionalInterface
 	interface Handler {
 		OfficeCloudTools.Outcome handle(Map<String, Object> arguments, OfficeCloudTools.PersonAsker asker,
-				Consumer<String> progress) throws Exception;
+				Consumer<String> progress, McpSyncServerExchange exchange) throws Exception;
 	}
 
 	private static SyncToolSpecification tool(McpJsonMapper json, String name, String title, String description,
@@ -135,7 +198,8 @@ public class OfficeCloudMcp {
 	private static CallToolResult call(Handler handler, McpSyncServerExchange exchange, CallToolRequest request) {
 		try {
 			Map<String, Object> arguments = (request.arguments() != null) ? request.arguments() : Map.of();
-			OfficeCloudTools.Outcome outcome = handler.handle(arguments, asker(exchange), progress(exchange, request));
+			OfficeCloudTools.Outcome outcome = handler.handle(arguments, asker(exchange), progress(exchange, request),
+					exchange);
 			boolean isWaitingForPerson = outcome.getDetails().containsKey(OfficeCloudTools.PASSWORD_PAGE);
 			CallToolResult.Builder result = CallToolResult.builder().addTextContent(outcome.getMessage())
 					.isError(!outcome.isSuccess() && !isWaitingForPerson);

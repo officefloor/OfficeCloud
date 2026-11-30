@@ -43,7 +43,7 @@ public class OfficeCloudMcpTest {
 				runs.add(arguments);
 				output.accept("[INFO] BUILD SUCCESS");
 				return 0;
-			}, passwords), serverInput, serverOutput);
+			}, passwords), List.of(), serverInput, serverOutput);
 			try {
 				BufferedReader answers = new BufferedReader(new InputStreamReader(fromServer, StandardCharsets.UTF_8));
 
@@ -59,7 +59,7 @@ public class OfficeCloudMcpTest {
 				send(toServer, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
 				List<String> names = new ArrayList<>();
 				read(answers, 2).path("result").path("tools").forEach((tool) -> names.add(tool.path("name").asString()));
-				assertEquals(List.of("build", "deploy", "destroy", "add_user"), names);
+				assertEquals(List.of("build", "deploy", "destroy", "add_user", "check"), names);
 
 				// Calls one
 				send(toServer, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"build\","
