@@ -30,9 +30,7 @@
 		<module>officecloud_storage</module>
 		<module>officecloud_authentication</module>
 		<module>officecloud_lambda</module>
-		<module>officecloud_deployer</module>
 		<module>officecloud_maven_plugin</module>
-		<module>officecloud_mcp</module>
 	</modules>
 	<properties>
 		<java-lowest-version>17</java-lowest-version>

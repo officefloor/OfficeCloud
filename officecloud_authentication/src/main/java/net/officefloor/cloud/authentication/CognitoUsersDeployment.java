@@ -24,7 +24,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoun
  * password.
  * <p>
  * Run again with the setting {@link #MODE} of {@link #MODE_USER}, such as by
- * <code>officecloud:user</code>, it adds a user or sets a new password for one,
+ * <code>officebuild:user</code> from OfficeBuild, it adds a user or sets a new password for one,
  * optionally as an administrator.
  * <p>
  * Passwords go from the person to Cognito in memory only: never saved, shown or

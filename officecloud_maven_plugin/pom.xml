@@ -5,7 +5,7 @@
 	<modelVersion>4.0.0</modelVersion>
 
 	<name>OfficeCloud Maven Plugin</name>
-	<description>The key command: puts an application together from the definitions of its components, and writes the stacks to deploy.</description>
+	<description>Writes an OfficeFloor application's definition, describing the infrastructure its OfficeCloud components need, into its jar while it builds. OfficeBuild then assembles and deploys from it.</description>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>
@@ -25,10 +25,6 @@
 		<dependency>
 			<groupId>net.officefloor.cloud</groupId>
 			<artifactId>officecloud_cloudformation</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>net.officefloor.cloud</groupId>
-			<artifactId>officecloud_deployer</artifactId>
 		</dependency>
 		<dependency>
 			<groupId>org.apache.maven</groupId>
@@ -61,11 +57,6 @@
 		<dependency>
 			<groupId>net.officefloor.server</groupId>
 			<artifactId>officeserver_default</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>net.officefloor.cloud</groupId>
-			<artifactId>officecloud_awsemulator</artifactId>
 			<scope>test</scope>
 		</dependency>
 		<dependency>

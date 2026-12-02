@@ -47,7 +47,6 @@
 		<revision>1.0.0-SNAPSHOT</revision>
 		<officefloor-version>4.0.2</officefloor-version>
 		<aws-sdk-version>2.59.10</aws-sdk-version>
-		<mcp-sdk-version>2.2.0</mcp-sdk-version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -101,31 +100,8 @@
 			</dependency>
 			<dependency>
 				<groupId>net.officefloor.cloud</groupId>
-				<artifactId>officecloud_deployer</artifactId>
-				<version>${revision}</version>
-			</dependency>
-			<dependency>
-				<groupId>net.officefloor.cloud</groupId>
 				<artifactId>officecloud-maven-plugin</artifactId>
 				<version>${revision}</version>
-			</dependency>
-			<dependency>
-				<groupId>net.officefloor.cloud</groupId>
-				<artifactId>officecloud_mcp</artifactId>
-				<version>${revision}</version>
-			</dependency>
-			<!-- ================================================ -->
-			<!-- MCP Java SDK, MIT -->
-			<!-- ================================================ -->
-			<dependency>
-				<groupId>io.modelcontextprotocol.sdk</groupId>
-				<artifactId>mcp-core</artifactId>
-				<version>${mcp-sdk-version}</version>
-			</dependency>
-			<dependency>
-				<groupId>io.modelcontextprotocol.sdk</groupId>
-				<artifactId>mcp-json-jackson3</artifactId>
-				<version>${mcp-sdk-version}</version>
 			</dependency>
 			<!-- ================================================ -->
 			<!-- OfficeFloor (also brings the JUnit BOM) -->
