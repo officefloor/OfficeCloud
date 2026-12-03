@@ -33,7 +33,7 @@ The capability must run fully on a laptop, with no internet and no account.
 
 ## 5. Infrastructure from configuration
 
-* While OfficeFloor compiles the application, the module's managed object source adds what its configuration needs to the CloudFormation model: resources, the least IAM statements, the settings the running application needs, outputs and cost notes.
+* While OfficeFloor compiles the application, the module's managed object source adds what its configuration needs to the CloudFormation model: resources, the least IAM statements, the settings the running application needs, and outputs.
 * Compiling must have no side effects. `loadMetaData` never calls AWS, reads a secret or starts anything, so a deployment and a test can compile the application safely.
 * The module names logical resources in its configuration, and reads their physical ids as settings when running.
 * What CloudFormation cannot create is listed in the model as steps, such as writing a secure string.
@@ -51,11 +51,12 @@ The capability must run fully on a laptop, with no internet and no account.
 The module works in local and production, and UAT when added later, without code changes. Only configuration differs.
 See [environments and secrets](environments-and-secrets.md).
 
-## 8. Cost declaration
+## 8. AWS services used
 
-* State what the module costs to run in each environment.
-* State any free allowance, and when charges begin.
-* A module with a cost before the application has revenue breaks the zero cost promise. It must be clearly labelled as optional.
+* The module names the AWS services it uses, generated from its part of the CloudFormation model.
+* It never states costs. AWS changes its prices, and a released module cannot change. Knowing the services, the AI looks up their current prices when the owner needs to know.
+* The applications are for small businesses, with few users and light loads, so defaults stay inside AWS's free allowances. A module that cannot must be clearly labelled as optional.
+* Unusual use, such as large files uploaded often, can still cost money. The module's alarms warn the owner, and `officecloud_watch` offers a way to get help. See item 5.
 
 ## 9. Security
 
@@ -70,6 +71,7 @@ See [environments and secrets](environments-and-secrets.md).
 OfficeAssistant's AI coding model wires modules in. Each module provides:
 
 * What it does, in plain words.
+* The AWS services it uses. See item 8.
 * How to configure it and connect to it.
 * Worked examples.
 * Any rules the generator must follow, such as "use the common interface unless the feature needs this vendor specific call".
@@ -78,7 +80,7 @@ OfficeAssistant's AI coding model wires modules in. Each module provides:
 ## 11. Documentation
 
 * For developers: how it works, and how to diagnose problems. Published on cloud.officefloor.net, with a runnable tutorial.
-* For owners: what it does and what it costs, in plain words.
+* For owners: what it does, in plain words.
 
 ## 12. Maintenance
 
