@@ -2,7 +2,8 @@
  * The front end's MCP server, for OfficeBuild to build and test a front end
  * that uses this plugin.
  *
- *   pnpm exec officecloud-vite-mcp <folder>, started by bin/officecloud-vite-mcp.js
+ *   officecloud-vite-mcp <folder>, the command bin/officecloud-vite-mcp.js, installed
+ *   where the application is built, such as in OfficeAssistant's image
  *
  * OfficeBuild starts it as a child, named in the application's officecloud.json,
  * and keeps the agreement every component's server keeps:
