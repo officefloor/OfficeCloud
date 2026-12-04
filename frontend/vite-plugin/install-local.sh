@@ -7,9 +7,11 @@
 #   ./install-local.sh
 #
 # The registry is Verdaccio, in the container officeassistant-registry, at
-# http://127.0.0.1:4873. OfficeBootstrap's local configuration starts it with
-# OfficeAssistant. When it is not running, this starts it. Its packages are kept
-# in the volume officeassistant-registry, so starting it again keeps them.
+# http://127.0.0.1:4873, and on the Docker network officeassistant, where
+# OfficeAssistant's container reaches it by name. OfficeBootstrap's local
+# configuration starts it with OfficeAssistant. When it is not running, this
+# starts it. Its packages are kept in the volume officeassistant-registry, so
+# starting it again keeps them.
 #
 # The same version is published again each time, as a Maven SNAPSHOT is. A
 # front end already using it takes the new one with:
@@ -25,6 +27,7 @@ cd "$(dirname "$0")"
 
 REGISTRY="http://127.0.0.1:4873/"
 CONTAINER="officeassistant-registry"
+NETWORK="officeassistant"
 # Must match the registry in OfficeBootstrap's local/configuration.json
 IMAGE="verdaccio/verdaccio:6.11.4"
 
@@ -52,11 +55,13 @@ VERSION="$(node -p 'require("./package.json").version')"
 pnpm install --frozen-lockfile
 pnpm test
 
-# Start the registry when it is not running
+# Start the registry when it is not running, on OfficeAssistant's network
+"$ENGINE" network inspect "$NETWORK" > /dev/null 2>&1 || "$ENGINE" network create "$NETWORK" > /dev/null
 if ! curl --silent --fail --output /dev/null "${REGISTRY}-/ping"; then
 	echo "Starting the local registry"
 	"$ENGINE" container rm --force "$CONTAINER" > /dev/null 2>&1 || true
 	"$ENGINE" run --detach --name "$CONTAINER" --restart unless-stopped \
+		--network "$NETWORK" \
 		--publish 127.0.0.1:4873:4873 \
 		--volume officeassistant-registry:/verdaccio/storage \
 		"$IMAGE" > /dev/null
@@ -68,6 +73,10 @@ if ! curl --silent --fail --output /dev/null "${REGISTRY}-/ping"; then
 		echo "The local registry did not start. See: $ENGINE logs $CONTAINER" >&2
 		exit 1
 	}
+elif ! "$ENGINE" container inspect --format '{{json .NetworkSettings.Networks}}' "$CONTAINER" 2>/dev/null \
+		| grep --quiet "\"$NETWORK\""; then
+	# Started before it joined the network
+	"$ENGINE" network connect "$NETWORK" "$CONTAINER"
 fi
 
 # Settings only for publishing, so the person's own ~/.npmrc is left alone

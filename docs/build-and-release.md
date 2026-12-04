@@ -31,7 +31,7 @@ Front end plugins are in `frontend/`, built with their own tools, not Maven. The
 | Tests | `pnpm test`, Node's own test runner, building a small front end with Vite |
 | Telemetry | None. The plugin only writes a file, and never calls AWS or anything else |
 
-Until it is published to npm, it is published only to a local registry, as `mvn install` puts a component in the local Maven repository. `./install-local.sh` in `frontend/vite-plugin` tests it, then publishes it to Verdaccio at `http://127.0.0.1:4873`, in the container `officeassistant-registry`, starting it when not running. OfficeBootstrap's local configuration starts the same registry with OfficeAssistant, so the containers reach it by name. Its `publishConfig` names the local registry, so it cannot be published to npm by accident.
+Until it is published to npm, it is published only to a local registry, as `mvn install` puts a component in the local Maven repository. `./install-local.sh` in `frontend/vite-plugin` tests it, then publishes it to Verdaccio at `http://127.0.0.1:4873`, in the container `officeassistant-registry`, on the Docker network `officeassistant`, starting it when not running, so OfficeAssistant's container reaches it by name however it was started. OfficeBootstrap's local configuration starts the same registry with OfficeAssistant, so the containers reach it by name. Its `publishConfig` names the local registry, so it cannot be published to npm by accident.
 
 Front ends name the package and version exactly as they will once published, never by a `file:` path. pnpm on this computer finds it through `~/.config/pnpm/config.yaml`:
 
