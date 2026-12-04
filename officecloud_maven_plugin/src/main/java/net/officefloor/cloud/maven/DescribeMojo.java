@@ -14,6 +14,7 @@ import java.util.Map;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
@@ -80,6 +81,35 @@ public class DescribeMojo extends AbstractMojo {
 			name = "app" + (name.isEmpty() ? "" : "-" + name);
 		}
 		return (name.length() > 40) ? name.substring(0, 40).replaceAll("-+$", "") : name;
+	}
+
+	/**
+	 * Describes an application for another plugin's goal, such as OfficeBuild's
+	 * <code>describe</code>, so OfficeCloud's describing runs at the OfficeCloud
+	 * version that plugin was built with.
+	 *
+	 * @param component         Name of the component. <code>null</code> for the
+	 *                          default from the artifact id.
+	 * @param properties        OfficeFloor properties to compile with. May be
+	 *                          <code>null</code>.
+	 * @param artifactId        Artifact id, for the default component name.
+	 * @param outputDirectory   Built classes, where the definition is written.
+	 * @param classpathElements Run time class path of the application.
+	 * @param log               Log of the goal.
+	 * @throws MojoExecutionException If fails to run.
+	 * @throws MojoFailureException   If the application fails to compile.
+	 */
+	public static void describe(String component, Map<String, String> properties, String artifactId,
+			File outputDirectory, List<String> classpathElements, Log log)
+			throws MojoExecutionException, MojoFailureException {
+		DescribeMojo mojo = new DescribeMojo();
+		mojo.component = component;
+		mojo.properties = properties;
+		mojo.artifactId = artifactId;
+		mojo.outputDirectory = outputDirectory;
+		mojo.classpathElements = classpathElements;
+		mojo.setLog(log);
+		mojo.execute();
 	}
 
 	@Override

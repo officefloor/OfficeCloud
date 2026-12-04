@@ -41,7 +41,7 @@ GitHub Actions, modelled on OfficeFloor's `.github/workflows/`:
 | --- | --- |
 | `ci.yml` | Build and test on push and pull request. JDK 17 on Linux, Windows and macOS. Emulator tests on Linux, where Docker is available on the runners |
 | `aws.yml` | Scheduled. Deploys a test stack to a real AWS test account using GitHub's OIDC sign in, runs the conformance tests, then deletes the stack |
-| `release.yml` | Manual. Signs and deploys to Maven Central |
+| `release.yml` | Manual, on `main`. Releases the version in development, the `revision` without `-SNAPSHOT`, or a version given for a minor or major release. Signs and deploys it to Maven Central, tags the code, then moves `revision` to the next patch's snapshot. Nobody pushes a release tag by hand, and merging only moves `main` forward. The same as the release job of every Office repository, see Upgrading people in OfficeBootstrap's `docs/design.md` |
 | `site.yml` | Builds the Maven site and publishes it to GitHub Pages |
 
 OfficeFloor's release uses `actions/setup-java` with `server-id: central`, the secrets `SONATYPE_USERNAME`, `SONATYPE_PASSWORD`, `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`, and runs `mvn clean deploy`.
