@@ -8,10 +8,15 @@
  * security policy is combined with what the back end needs.
  *
  * The plugin only describes. It never calls AWS and sends nothing anywhere.
+ * It also adds a small script to the built page, alive.js, recording how the
+ * front end is used, which sends only to the application's own back end.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { ALIVE_PATH } from './alive.js';
 
 /** Format of a component definition, as OfficeCloud reads it. */
 export const FORMAT = 'officecloud.component';
@@ -21,6 +26,12 @@ export const VERSION = 1;
 
 /** Where the built bundle carries its definition. */
 export const DEFINITION_PATH = '.officecloud/component.json';
+
+/** Module the built page imports to record how it is used. */
+const ALIVE_MODULE = 'virtual:officecloud-alive';
+
+/** File recording how the front end is used. */
+const ALIVE_FILE = fileURLToPath(new URL('./alive.js', import.meta.url));
 
 /** AWS managed cache policy CachingOptimized. */
 export const CACHING_OPTIMIZED = '658327ea-f89d-4fab-a63d-7e88639e58f6';
@@ -244,6 +255,10 @@ function writeWhole(file, content) {
  */
 export default function officecloud(options = {}) {
   const routes = options.routes !== false;
+  const alive = options.alive === false ? undefined : { path: options.alive?.path ?? ALIVE_PATH };
+  if (alive && !/^\/[A-Za-z0-9/_-]*$/.test(alive.path)) {
+    throw new Error(`Path recording use must be a plain path on the application, such as ${ALIVE_PATH}: ${alive.path}`);
+  }
   const contentSecurityPolicy = checkContentSecurityPolicy(options.contentSecurityPolicy);
   if (options.component !== undefined && !/^[a-z][a-z0-9-]{0,39}$/.test(options.component)) {
     throw new Error(
@@ -258,6 +273,25 @@ export default function officecloud(options = {}) {
 
     configResolved(resolved) {
       config = resolved;
+    },
+
+    // Records how the page is used, bundled with the page's own code
+    transformIndexHtml: {
+      order: 'pre',
+      handler() {
+        return alive ? [{ tag: 'script', attrs: { type: 'module' }, children: `import '${ALIVE_MODULE}';`, injectTo: 'body' }] : [];
+      }
+    },
+
+    resolveId(id) {
+      return id === ALIVE_MODULE ? '\0' + ALIVE_MODULE : undefined;
+    },
+
+    load(id) {
+      if (id !== '\0' + ALIVE_MODULE) {
+        return undefined;
+      }
+      return `import { start } from ${JSON.stringify(ALIVE_FILE)};\nstart(${JSON.stringify(alive)});\n`;
     },
 
     closeBundle() {

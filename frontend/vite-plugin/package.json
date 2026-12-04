@@ -16,10 +16,14 @@
     },
     "./mcp": {
       "default": "./mcp.js"
+    },
+    "./alive": {
+      "default": "./alive.js"
     }
   },
   "files": [
     "index.js",
+    "alive.js",
     "index.d.ts",
     "mcp.js",
     "bin/officecloud-vite-mcp.js"

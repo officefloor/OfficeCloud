@@ -23,6 +23,14 @@ export interface OfficeCloudOptions {
    * end needs. The policy otherwise allows only the application's own origin.
    */
   contentSecurityPolicy?: Record<string, string[]>;
+
+  /**
+   * Records how the front end is used: pages, actions, how long a page took to
+   * load, and errors, naming no one. Each is sent to the application's own back
+   * end, by default at /api/alive, which writes it to its log. Defaults to on.
+   * Give false to turn it off.
+   */
+  alive?: false | { path?: string };
 }
 
 /** Format of a component definition, as OfficeCloud reads it. */

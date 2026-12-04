@@ -100,3 +100,25 @@ test('names as OfficeCloud does in Java', () => {
   assert.equal(componentName('@acme/Shop_Front'), 'acme-shop-front');
   assert.equal(componentName('2fa'), 'app-2fa');
 });
+
+test('built page records how it is used', async () => {
+  const root = await buildFrontEnd();
+  const page = readFileSync(join(root, 'dist', 'index.html'), 'utf8');
+  const scripts = page.match(/<script[^>]*src="([^"]+)"/g) ?? [];
+  assert.equal(scripts.length, 1, 'Bundled with the page own code: ' + page);
+  assert.doesNotMatch(page, /alive|officecloud/, 'No name an ad blocker matches');
+  const bundle = readFileSync(join(root, 'dist', page.match(/src="\/([^"]+)"/)[1]), 'utf8');
+  assert.ok(bundle.includes('/api/alive'), 'Sends to the back end');
+  assert.ok(bundle.includes('Front end'), "The page's own code");
+});
+
+test('recording use can be moved or turned off', async () => {
+  const bundleOf = (root) => {
+    const page = readFileSync(join(root, 'dist', 'index.html'), 'utf8');
+    return readFileSync(join(root, 'dist', page.match(/src="\/([^"]+)"/)[1]), 'utf8');
+  };
+  assert.ok(bundleOf(await buildFrontEnd({ alive: { path: '/api/here' } })).includes('/api/here'));
+  const off = bundleOf(await buildFrontEnd({ alive: false }));
+  assert.ok(!off.includes('/api/alive') && !off.includes('x-amz-content-sha256'), 'Nothing recorded');
+  assert.throws(() => officecloud({ alive: { path: 'https://elsewhere.example.com/x' } }), /plain path/);
+});
