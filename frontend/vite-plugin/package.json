@@ -1,9 +1,11 @@
 {
-  "name": "officecloud-vite-plugin",
+  "name": "@officefloor/officecloud-vite",
   "version": "1.0.0-SNAPSHOT",
   "description": "Describes a front end's infrastructure for OfficeCloud while Vite builds it, so the built bundle carries its own definition. Its MCP server builds and tests the front end for OfficeBuild.",
-  "private": true,
   "license": "Apache-2.0",
+  "publishConfig": {
+    "registry": "http://127.0.0.1:4873/"
+  },
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",

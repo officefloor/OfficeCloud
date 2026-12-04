@@ -20,18 +20,31 @@ OfficeFloor skips some integration tests unless environment variables such as `O
 
 ## Front end plugins
 
-Front end plugins are in `frontend/`, built with their own tools, not Maven. The first is `frontend/vite-plugin`, the npm package `officecloud-vite-plugin`.
+Front end plugins are in `frontend/`, built with their own tools, not Maven. The first is `frontend/vite-plugin`, the npm package `@officefloor/officecloud-vite`.
 
 | | |
 | --- | --- |
 | Language | Plain JavaScript modules, with a hand written `index.d.ts`, so there is no compile step |
 | Node | 20 or later |
-| Dependencies | None at run time. Vite is a peer dependency, and a development dependency for the tests, pinned with `package-lock.json` committed |
+| Dependencies | None at run time. Vite is a peer dependency, and a development dependency for the tests, pinned with `pnpm-lock.yaml` committed |
 | Licence | Apache 2.0. Dependencies must be Apache 2.0 compatible, such as MIT |
-| Tests | `npm test`, Node's own test runner, building a small front end with Vite |
+| Tests | `pnpm test`, Node's own test runner, building a small front end with Vite |
 | Telemetry | None. The plugin only writes a file, and never calls AWS or anything else |
 
-The package is marked private until its npm name is settled, so it cannot be published by accident. CI is to run `npm ci` and `npm test` in `frontend/vite-plugin` alongside the Maven build. Releasing to npm is to be added to `release.yml`, with npm's trusted publishing from GitHub Actions rather than a stored token.
+Until it is published to npm, it is published only to a local registry, as `mvn install` puts a component in the local Maven repository. `./install-local.sh` in `frontend/vite-plugin` tests it, then publishes it to Verdaccio at `http://127.0.0.1:4873`, in the container `officeassistant-registry`, starting it when not running. OfficeBootstrap's local configuration starts the same registry with OfficeAssistant, so the containers reach it by name. Its `publishConfig` names the local registry, so it cannot be published to npm by accident.
+
+Front ends name the package and version exactly as they will once published, never by a `file:` path. pnpm on this computer finds it through `~/.config/pnpm/config.yaml`:
+
+```yaml
+registries:
+  "@officefloor": http://127.0.0.1:4873/
+minimumReleaseAgeExclude:
+  - "@officefloor/*"
+```
+
+pnpm refuses a package published in the last day, hence the second setting. The same version is published again each time, as a Maven SNAPSHOT is, and a front end takes the new one with `pnpm update @officefloor/officecloud-vite`.
+
+CI is to run `pnpm install --frozen-lockfile` and `pnpm test` in `frontend/vite-plugin` alongside the Maven build. Releasing to npm is to be added to `release.yml`, with npm's trusted publishing from GitHub Actions rather than a stored token. A release is a day old before a front end can use it, so the platform moves to it a day or more after releasing.
 
 ## Continuous integration
 
