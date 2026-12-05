@@ -288,18 +288,32 @@ public class AwsEmulator {
 		}
 		if (installed.isPresent()) {
 			progress.accept("Starting AWS Emulator");
-			List<String> command = new ArrayList<>(
-					List.of(installed.get().toString(), "-p", String.valueOf(port), "-t", "off"));
-			ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
-					.redirectOutput(directory.resolve(LOG_FILE_NAME).toFile());
+
+			// Through a shell that ends at once, so the emulator belongs to no one
+			// started here, and stopping them, such as a run and all it started,
+			// leaves it running. Found again by its identifier.
+			List<String> command = new ArrayList<>(List.of("/bin/sh", "-c",
+					"nohup \"$0\" \"$@\" > \"$EMULATOR_LOG\" 2>&1 < /dev/null & echo $!",
+					installed.get().toString(), "-p", String.valueOf(port), "-t", "off"));
+			ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+			builder.environment().put("EMULATOR_LOG", directory.resolve(LOG_FILE_NAME).toString());
+			builder.environment().put("EMULATOR_TELEMETRY", "off");
 			if (listenerPortCount > 0) {
 				builder.environment().put("EMULATOR_LISTENER_PORT_RANGE",
 						(port + 1) + "-" + (port + listenerPortCount));
 			}
-
-			// Left running when this JVM stops, found again by its identifier
-			Process process = builder.start();
-			Files.writeString(directory.resolve(PID_FILE_NAME), String.valueOf(process.pid()));
+			Process shell = builder.start();
+			String pid = new String(shell.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+					.trim();
+			shell.waitFor();
+			ProcessHandle process;
+			try {
+				process = ProcessHandle.of(Long.parseLong(pid))
+						.orElseThrow(() -> new IllegalStateException("AWS Emulator stopped as it started"));
+			} catch (NumberFormatException ex) {
+				throw new IllegalStateException("AWS Emulator did not start: " + pid);
+			}
+			Files.writeString(directory.resolve(PID_FILE_NAME), pid);
 			try {
 				return connect(port, timeout, process);
 			} catch (Exception ex) {
@@ -502,7 +516,7 @@ public class AwsEmulator {
 	 * Waits until the emulator answers, then loads this start's certificate and
 	 * keys. Keys are never logged.
 	 */
-	private static AwsEmulator connect(int port, Duration timeout, Process process) throws Exception {
+	private static AwsEmulator connect(int port, Duration timeout, ProcessHandle process) throws Exception {
 		Path directory = getDirectory(port);
 		Path caFile = directory.resolve(CA_FILE_NAME);
 		Path credentialsFile = directory.resolve(CREDENTIALS_FILE_NAME);
@@ -512,8 +526,7 @@ public class AwsEmulator {
 		Exception last = null;
 		do {
 			if ((process != null) && !process.isAlive()) {
-				throw new IllegalStateException(
-						"AWS Emulator stopped as it started, with exit code " + process.exitValue());
+				throw new IllegalStateException("AWS Emulator stopped as it started");
 			}
 			try {
 				if (Files.isRegularFile(caFile) && Files.isRegularFile(credentialsFile)) {

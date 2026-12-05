@@ -43,6 +43,14 @@ public class AwsEmulatorTest {
 			AwsEmulator first = AwsEmulator.ensureRunning(AwsEmulator.getConfiguredMode(), PORT, 0, null, TIMEOUT,
 					progress::add);
 			assertEquals(1, progress.size(), "Started: " + progress);
+			if (!first.isDocker()) {
+				// Belongs to no one started here, so stopping them leaves it running
+				long pid = Long.parseLong(
+						Files.readString(AwsEmulator.getDirectory(PORT).resolve(AwsEmulator.PID_FILE_NAME)).trim());
+				assertTrue(ProcessHandle.of(pid).isPresent(), "Running");
+				assertTrue(ProcessHandle.current().descendants().noneMatch((process) -> process.pid() == pid),
+						"Not started by this JVM's processes");
+			}
 			try (SsmClient ssm = first.configure(SsmClient.builder()).build()) {
 				ssm.putParameter((request) -> request.name("/kept").value("made").type("String"));
 			}
