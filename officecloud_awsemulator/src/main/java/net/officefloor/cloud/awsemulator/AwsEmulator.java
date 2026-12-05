@@ -1,6 +1,7 @@
 package net.officefloor.cloud.awsemulator;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
@@ -278,10 +279,11 @@ public class AwsEmulator {
 			return running.get();
 		}
 
-		// Start it, with none of an earlier start's files read
+		// Start it, once whatever an earlier start left is stopped, as it does not
+		// answer, with none of its files read, such as its process identifier
+		stop(port);
 		Path directory = getDirectory(port);
 		Files.createDirectories(directory);
-		deleteRunFiles(port);
 		Optional<Path> installed = (mode == Mode.DOCKER) ? Optional.empty() : findInstalled();
 		if ((mode == Mode.INSTALLED) && installed.isEmpty()) {
 			throw new IllegalStateException("AWS Emulator is not installed");
@@ -363,24 +365,16 @@ public class AwsEmulator {
 		Path directory = getDirectory(port);
 
 		// Installed, found by its identifier
-		Path pidFile = directory.resolve(PID_FILE_NAME);
-		if (Files.isRegularFile(pidFile)) {
+		Optional<ProcessHandle> process = installedProcess(port);
+		if (process.isPresent()) {
+			process.get().destroy();
 			try {
-				long pid = Long.parseLong(Files.readString(pidFile).trim());
-				Optional<ProcessHandle> process = ProcessHandle.of(pid);
-				if (process.isPresent() && process.get().info().command().orElse("").endsWith("aws-emulator")) {
-					process.get().destroy();
-					try {
-						process.get().onExit().get(10, java.util.concurrent.TimeUnit.SECONDS);
-					} catch (java.util.concurrent.TimeoutException ex) {
-						process.get().destroyForcibly();
-					}
-				}
-			} catch (NumberFormatException ex) {
-				// Not an identifier, so nothing to stop
+				process.get().onExit().get(10, java.util.concurrent.TimeUnit.SECONDS);
+			} catch (java.util.concurrent.TimeoutException ex) {
+				process.get().destroyForcibly();
 			}
-			Files.deleteIfExists(pidFile);
 		}
+		Files.deleteIfExists(directory.resolve(PID_FILE_NAME));
 
 		// In Docker
 		if (isDockerAvailable()) {
@@ -389,6 +383,25 @@ public class AwsEmulator {
 		}
 
 		deleteRunFiles(port);
+	}
+
+	/**
+	 * Obtains the installed emulator running on the port: the process its
+	 * identifier names, only while that is still an emulator, as an identifier
+	 * may be used again by another process once it ends.
+	 *
+	 * @param port Port of the emulator.
+	 * @return Its process, or empty if none.
+	 */
+	private static Optional<ProcessHandle> installedProcess(int port) {
+		Path pidFile = getDirectory(port).resolve(PID_FILE_NAME);
+		try {
+			long pid = Long.parseLong(Files.readString(pidFile).trim());
+			return ProcessHandle.of(pid).filter(ProcessHandle::isAlive)
+					.filter((process) -> process.info().command().orElse("").endsWith("aws-emulator"));
+		} catch (IOException | NumberFormatException ex) {
+			return Optional.empty(); // none, or not an identifier
+		}
 	}
 
 	/**
@@ -703,7 +716,7 @@ public class AwsEmulator {
 	 * @return <code>true</code> if in Docker.
 	 */
 	public boolean isDocker() {
-		return !Files.isRegularFile(getDirectory(this.port).resolve(PID_FILE_NAME));
+		return installedProcess(this.port).isEmpty();
 	}
 
 	/**

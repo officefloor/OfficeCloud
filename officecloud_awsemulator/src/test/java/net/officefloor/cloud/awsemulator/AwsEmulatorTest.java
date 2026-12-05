@@ -94,6 +94,32 @@ public class AwsEmulatorTest {
 		assertFalse(Files.exists(AwsEmulator.getDirectory(PORT).resolve(AwsEmulator.CA_FILE_NAME)));
 	}
 
+	@UsesAwsEmulatorTest
+	public void leftoverIdentifierNotKept() throws Exception {
+		AwsEmulator.stop(PORT);
+		try {
+			// An emulator that ended without removing its identifier
+			Path directory = AwsEmulator.getDirectory(PORT);
+			Files.createDirectories(directory);
+			Process ended = new ProcessBuilder("true").start();
+			ended.waitFor();
+			Files.writeString(directory.resolve(AwsEmulator.PID_FILE_NAME), String.valueOf(ended.pid()));
+
+			// Started afresh, telling where it runs from what it started
+			AwsEmulator started = AwsEmulator.ensureRunning(AwsEmulator.Mode.DOCKER, PORT, 0, null, TIMEOUT,
+					(message) -> {
+					});
+			assertTrue(started.isDocker(), "In Docker, not the ended one");
+			assertFalse(Files.exists(directory.resolve(AwsEmulator.PID_FILE_NAME)));
+
+			// Nor when the identifier is left beside an emulator that answers
+			Files.writeString(directory.resolve(AwsEmulator.PID_FILE_NAME), String.valueOf(ended.pid()));
+			assertTrue(AwsEmulator.connect(PORT, TIMEOUT).isDocker(), "Still in Docker");
+		} finally {
+			AwsEmulator.stop(PORT);
+		}
+	}
+
 	@Test
 	public void modeByName() {
 		assertEquals(AwsEmulator.Mode.AUTO, AwsEmulator.Mode.of(null));
