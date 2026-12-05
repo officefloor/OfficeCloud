@@ -5,6 +5,7 @@
 # published to npm, this is how the template and OfficeAssistant get it.
 #
 #   ./install-local.sh
+#   ./install-local.sh --skip-tests   Publish without testing, as build-local.sh does
 #
 # The registry is Verdaccio, in the container officeassistant-registry, at
 # http://127.0.0.1:4873, and on the Docker network officeassistant, where
@@ -53,7 +54,9 @@ VERSION="$(node -p 'require("./package.json").version')"
 
 # Test first, as Maven does before installing
 pnpm install --frozen-lockfile
-pnpm test
+if [[ "${1:-}" != "--skip-tests" ]]; then
+	pnpm test
+fi
 
 # Start the registry when it is not running, on OfficeAssistant's network
 "$ENGINE" network inspect "$NETWORK" > /dev/null 2>&1 || "$ENGINE" network create "$NETWORK" > /dev/null
