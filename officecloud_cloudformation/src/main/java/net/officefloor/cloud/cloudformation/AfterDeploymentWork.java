@@ -50,7 +50,8 @@ public final class AfterDeploymentWork {
 		this.id = id;
 		this.type = type;
 		@SuppressWarnings("unchecked")
-		Map<String, Object> copied = (Map<String, Object>) copy(id, (settings == null) ? Map.of() : settings);
+		Map<String, Object> copied = (Map<String, Object>) copy("after deployment work " + id,
+				(settings == null) ? Map.of() : settings);
 		this.settings = copied;
 		this.component = component;
 	}
@@ -58,7 +59,7 @@ public final class AfterDeploymentWork {
 	/**
 	 * Copies the settings, so they cannot change, checking they are data.
 	 */
-	private static Object copy(String id, Object value) {
+	static Object copy(String what, Object value) {
 		if ((value instanceof String) || (value instanceof Number) || (value instanceof Boolean)) {
 			return value;
 		}
@@ -66,20 +67,20 @@ public final class AfterDeploymentWork {
 			Map<String, Object> copy = new LinkedHashMap<>();
 			for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
 				if (!(entry.getKey() instanceof String)) {
-					throw new IllegalArgumentException("Settings of after deployment work " + id + " need text keys");
+					throw new IllegalArgumentException("Settings of " + what + " need text keys");
 				}
-				copy.put((String) entry.getKey(), copy(id, entry.getValue()));
+				copy.put((String) entry.getKey(), copy(what, entry.getValue()));
 			}
 			return Collections.unmodifiableMap(copy);
 		}
 		if (value instanceof Collection) {
 			List<Object> copy = new ArrayList<>();
 			for (Object item : (Collection<?>) value) {
-				copy.add(copy(id, item));
+				copy.add(copy(what, item));
 			}
 			return Collections.unmodifiableList(copy);
 		}
-		throw new IllegalArgumentException("Settings of after deployment work " + id
+		throw new IllegalArgumentException("Settings of " + what
 				+ " must be text, numbers, true or false, lists or maps, not "
 				+ ((value == null) ? "null" : value.getClass().getName()));
 	}

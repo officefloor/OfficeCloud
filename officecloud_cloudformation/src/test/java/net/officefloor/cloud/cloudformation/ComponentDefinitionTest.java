@@ -58,6 +58,40 @@ public class ComponentDefinitionTest {
 	}
 
 	@Test
+	public void keepsWhatRunsLocallyAndSeeds() {
+		CloudFormationTemplate template = described();
+		template.addResource("Function", "AWS::Lambda::Function", Map.of()).notRunLocally();
+		template.seed("store-items", "store", Map.of("table", "items"));
+		template.seed("store-items", "store", Map.of("table", "other")); // once for each id
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
+
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		assertEquals(List.of("Function"), loaded.getNotRunLocally());
+		assertTrue(loaded.getResources().get("Table").isRunLocally());
+		Seed seed = loaded.getSeeds().get("store-items");
+		assertEquals("store", seed.getType());
+		assertEquals(Map.of("table", "items"), seed.getSettings());
+		assertEquals("app", seed.getComponent(), "Recorded as the component's");
+
+		// A copy, as made for AWS Emulator, keeps both
+		CloudFormationTemplate copy = loaded.copy();
+		assertEquals(List.of("Function"), copy.getNotRunLocally());
+		assertEquals(loaded.getSeeds(), copy.getSeeds());
+	}
+
+	@Test
+	public void seedsAreData() {
+		assertThrows(IllegalArgumentException.class, () -> new Seed("", "store", Map.of(), null));
+		assertThrows(IllegalArgumentException.class, () -> new Seed("id", "Not A Type", Map.of(), null));
+		assertThrows(IllegalArgumentException.class,
+				() -> new Seed("id", "store", Map.of("table", new Object()), null));
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> new Seed("id", "unknown", Map.of(), null).load(Path.of("seed"), null));
+		assertTrue(failure.getMessage().contains("unknown"), failure.getMessage());
+	}
+
+	@Test
 	public void neverHoldsSecretValues() {
 		String json = ComponentDefinition.write(described(), "app");
 		assertTrue(json.contains("\"Name\":\"key\""), json);

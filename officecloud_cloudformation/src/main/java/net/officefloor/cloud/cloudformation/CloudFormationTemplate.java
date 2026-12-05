@@ -87,10 +87,38 @@ public class CloudFormationTemplate {
 
 		private final String component;
 
+		private boolean runLocally = true;
+
 		private Resource(String type, Map<String, Object> properties, String component) {
 			this.type = type;
 			this.properties = properties;
 			this.component = component;
+		}
+
+		/**
+		 * <p>
+		 * Leaves this resource out when the application runs locally, on AWS
+		 * Emulator.
+		 * <p>
+		 * For the hosting, such as the function, its URL and the distribution,
+		 * which run locally by other means. What the function uses, such as its
+		 * tables and its log group, is always deployed.
+		 *
+		 * @return <code>this</code>.
+		 */
+		public Resource notRunLocally() {
+			this.runLocally = false;
+			return this;
+		}
+
+		/**
+		 * Indicates whether this resource is deployed when the application runs
+		 * locally.
+		 *
+		 * @return <code>false</code> if left out locally.
+		 */
+		public boolean isRunLocally() {
+			return this.runLocally;
 		}
 
 		/**
@@ -263,6 +291,11 @@ public class CloudFormationTemplate {
 	private String component = null;
 
 	private final Map<String, AfterDeploymentWork> afterDeployments = new LinkedHashMap<>();
+
+	/**
+	 * Seed data loaded when run locally, by id.
+	 */
+	private final Map<String, Seed> seeds = new LinkedHashMap<>();
 
 	private final Map<String, EmulatorStandIn> emulatorStandIns = new LinkedHashMap<>();
 
@@ -739,6 +772,57 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds seed data a part loads when the application runs locally, as data,
+	 * loaded by the {@link SeedType} of its type. Added once for each id.
+	 *
+	 * @param id       Id, so the same seed is not added twice.
+	 * @param type     Type of the seed, such as <code>store</code>.
+	 * @param settings Settings of the seed: text, numbers, true or false, and
+	 *                 lists and maps of these.
+	 */
+	public synchronized void seed(String id, String type, Map<String, Object> settings) {
+		this.seed(new Seed(id, type, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds seed data loaded when the application runs locally. Added once for
+	 * each id.
+	 *
+	 * @param seed {@link Seed}.
+	 */
+	public synchronized void seed(Seed seed) {
+		if (this.seeds.putIfAbsent(seed.getId(), seed) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains the seed data loaded when the application runs locally, in the
+	 * order added.
+	 *
+	 * @return {@link Seed} by id.
+	 */
+	public synchronized Map<String, Seed> getSeeds() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.seeds));
+	}
+
+	/**
+	 * Obtains the resources of this template left out when the application runs
+	 * locally.
+	 *
+	 * @return Logical ids, in the order added.
+	 */
+	public synchronized List<String> getNotRunLocally() {
+		List<String> ids = new ArrayList<>();
+		for (Map.Entry<String, Resource> entry : this.resources.entrySet()) {
+			if (!entry.getValue().runLocally) {
+				ids.add(entry.getKey());
+			}
+		}
+		return ids;
+	}
+
+	/**
 	 * Registers how to create a resource type through the API when deploying to
 	 * AWS Emulator, whose CloudFormation does not yet support it.
 	 *
@@ -1055,6 +1139,7 @@ public class CloudFormationTemplate {
 			Resource resource = new Resource(entry.getValue().type, new LinkedHashMap<>(entry.getValue().properties),
 					entry.getValue().component);
 			resource.dependsOn.addAll(entry.getValue().dependsOn);
+			resource.runLocally = entry.getValue().runLocally;
 			copy.resources.put(entry.getKey(), resource);
 		}
 		copy.statements.addAll(this.statements);
@@ -1067,6 +1152,7 @@ public class CloudFormationTemplate {
 		}
 		copy.component = this.component;
 		copy.afterDeployments.putAll(this.afterDeployments);
+		copy.seeds.putAll(this.seeds);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.parameters.putAll(this.parameters);
 		copy.parameterDefaults.putAll(this.parameterDefaults);

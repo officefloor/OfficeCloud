@@ -204,6 +204,13 @@ public class ApplicationAssemblyTest {
 		stacks.path(1).path("Parameters").forEach((parameter) -> parameters.add(parameter.asString()));
 		assertEquals(Set.of("CodeBucket", "CodeKeyApp", FrontDoor.ORIGIN_PARAMETER), parameters,
 				"Inputs are given by the stacks before");
+
+		// Hosting left out when run locally, so the run needs no list of its own
+		Set<String> notLocal = new java.util.HashSet<>();
+		stacks.path(1).path("NotRunLocally").forEach((id) -> notLocal.add(id.asString()));
+		assertTrue(notLocal.contains("FunctionApp"), notLocal.toString());
+		assertTrue(!notLocal.contains("LogGroupApp"), "Function's logs kept locally");
+		assertTrue(manifest.path("Seeds").isArray(), "Seeds always listed");
 	}
 
 }

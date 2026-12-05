@@ -316,14 +316,17 @@ public class LambdaDeployment {
 		if (configuration.concurrency != null) {
 			function.put("ReservedConcurrentExecutions", configuration.concurrency);
 		}
-		template.addResource(functionId, "AWS::Lambda::Function", function).dependsOn(logGroupId);
+		// The function, its URL and what CloudFront needs of it run locally by
+		// other means, a JVM behind a local function URL, so are left out there.
+		// Its log group and role are deployed, as the function uses them.
+		template.addResource(functionId, "AWS::Lambda::Function", function).dependsOn(logGroupId).notRunLocally();
 
 		// Function URL, only for CloudFront
 		Map<String, Object> url = new LinkedHashMap<>();
 		url.put("TargetFunctionArn", CloudFormationTemplate.getAtt(functionId, "Arn"));
 		url.put("AuthType", "AWS_IAM");
 		url.put("InvokeMode", "BUFFERED");
-		template.addResource(urlId, "AWS::Lambda::Url", url);
+		template.addResource(urlId, "AWS::Lambda::Url", url).notRunLocally();
 		Object distributionArn = CloudFormationTemplate.sub(
 				"arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${" + FrontDoor.DISTRIBUTION + "}");
 		for (String action : new String[] { "lambda:InvokeFunctionUrl", "lambda:InvokeFunction" }) {
@@ -337,7 +340,7 @@ public class LambdaDeployment {
 			}
 			template.addResource(CloudFormationTemplate.logicalId(
 					action.endsWith("Url") ? "PermissionUrl" : "PermissionInvoke", name), "AWS::Lambda::Permission",
-					permission);
+					permission).notRunLocally();
 		}
 
 		// CloudFront signs its requests to the function URL
@@ -345,7 +348,7 @@ public class LambdaDeployment {
 		access.put("OriginAccessControlConfig",
 				Map.of("Name", CloudFormationTemplate.sub(resourceName), "OriginAccessControlOriginType", "lambda",
 						"SigningBehavior", "always", "SigningProtocol", "sigv4"));
-		template.addResource(accessId, "AWS::CloudFront::OriginAccessControl", access);
+		template.addResource(accessId, "AWS::CloudFront::OriginAccessControl", access).notRunLocally();
 
 		// Origin on the shared distribution
 		Map<String, Object> origin = new LinkedHashMap<>();

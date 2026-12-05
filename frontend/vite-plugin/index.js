@@ -212,6 +212,12 @@ export function describe(component, options) {
     ];
   }
 
+  // All of it is hosting, which runs by other means locally, the built files
+  // served beside the function, so it is left out there
+  for (const resource of Object.values(resources)) {
+    resource.Local = false;
+  }
+
   return {
     Format: FORMAT,
     Version: VERSION,

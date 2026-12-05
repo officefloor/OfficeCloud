@@ -85,6 +85,7 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 		template.addResource(logicalId, "AWS::DynamoDB::Table", properties);
 		template.allow(List.of("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"),
 				CloudFormationTemplate.getAtt(logicalId, "Arn"));
+		template.seed("store-" + tableName, StoreSeedType.TYPE, Map.of(StoreSeedType.TABLE_SETTING, tableName));
 		return logicalId;
 	}
 

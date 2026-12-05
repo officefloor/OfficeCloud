@@ -50,6 +50,14 @@ test('private bucket read only by the distribution', async () => {
   assert.equal(resources.FilesAccessAcmeShopFront.Properties.OriginAccessControlConfig.OriginAccessControlOriginType, 's3');
 });
 
+test('every resource is hosting, so left out when run locally', async () => {
+  const resources = definition(await buildFrontEnd()).Resources;
+  assert.ok(Object.keys(resources).length > 0);
+  for (const [id, resource] of Object.entries(resources)) {
+    assert.equal(resource.Local, false, id);
+  }
+});
+
 test('built files uploaded to the bucket, without the definition', async () => {
   const described = definition(await buildFrontEnd());
   assert.deepEqual(described.Uploads, [

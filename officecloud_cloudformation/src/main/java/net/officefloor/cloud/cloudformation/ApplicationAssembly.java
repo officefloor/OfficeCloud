@@ -147,6 +147,8 @@ public class ApplicationAssembly {
 			List<String> parameters = new ArrayList<>(stack.getParameters().keySet());
 			parameters.removeAll(inputParameters);
 			entry.put("Parameters", parameters);
+			// Hosting left out when run locally, where it runs by other means
+			entry.put("NotRunLocally", stack.getNotRunLocally());
 			stacks.add(entry);
 		}
 
@@ -170,6 +172,11 @@ public class ApplicationAssembly {
 			work.add(item.save());
 		}
 		manifest.put("AfterDeployments", work);
+		List<Object> seeds = new ArrayList<>();
+		for (Seed seed : template.getSeeds().values()) {
+			seeds.add(seed.save());
+		}
+		manifest.put("Seeds", seeds);
 		List<Object> uploads = new ArrayList<>();
 		for (Upload upload : template.getUploads()) {
 			uploads.add(upload.save(true));

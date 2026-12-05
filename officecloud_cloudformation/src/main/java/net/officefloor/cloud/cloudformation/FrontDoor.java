@@ -562,7 +562,9 @@ public class FrontDoor implements ModelPart {
 	}
 
 	/**
-	 * Sets a resource, as completing may run more than once.
+	 * Sets a resource, as completing may run more than once. Each is hosting,
+	 * which a local function URL takes the place of, so is left out when run
+	 * locally.
 	 *
 	 * @param template   {@link CloudFormationTemplate}.
 	 * @param logicalId  Logical id.
@@ -573,7 +575,7 @@ public class FrontDoor implements ModelPart {
 			Map<String, Object> properties) {
 		CloudFormationTemplate.Resource existing = template.getResources().get(logicalId);
 		if (existing == null) {
-			template.addResource(logicalId, type, properties);
+			template.addResource(logicalId, type, properties).notRunLocally();
 		} else {
 			existing.getProperties().clear();
 			existing.getProperties().putAll(properties);

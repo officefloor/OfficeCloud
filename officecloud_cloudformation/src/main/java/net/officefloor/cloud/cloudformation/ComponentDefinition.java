@@ -97,6 +97,9 @@ public class ComponentDefinition {
 				resource.put("DependsOn", entry.getValue().getDependsOn());
 			}
 			resource.put("Properties", entry.getValue().getProperties());
+			if (!entry.getValue().isRunLocally()) {
+				resource.put("Local", false);
+			}
 			resources.put(entry.getKey(), resource);
 		}
 		definition.put("Resources", resources);
@@ -161,6 +164,15 @@ public class ComponentDefinition {
 			work.add(saved);
 		}
 		definition.put("AfterDeployments", work);
+
+		// Seed data loaded when run locally, as data
+		List<Object> seeds = new ArrayList<>();
+		for (Seed seed : template.getSeeds().values()) {
+			Map<String, Object> saved = seed.save();
+			saved.remove("Component"); // the definition's own
+			seeds.add(saved);
+		}
+		definition.put("Seeds", seeds);
 
 		// What the deployer uploads from the component's artifact
 		List<Object> uploads = new java.util.ArrayList<>();
@@ -282,6 +294,9 @@ public class ComponentDefinition {
 				for (Object dependsOn : (List<Object>) resource.getOrDefault("DependsOn", List.of())) {
 					added.dependsOn((String) dependsOn);
 				}
+				if (Boolean.FALSE.equals(resource.get("Local"))) {
+					added.notRunLocally();
+				}
 			}
 			for (Object item : (List<Object>) this.definition.getOrDefault("Statements", List.of())) {
 				Map<String, Object> statement = (Map<String, Object>) item;
@@ -326,6 +341,9 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("AfterDeployments", List.of())) {
 				template.afterDeployment(AfterDeploymentWork.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("Seeds", List.of())) {
+				template.seed(Seed.load((Map<String, Object>) saved, this.component));
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("Uploads", List.of())) {
 				template.upload(Upload.load((Map<String, Object>) saved, this.component));

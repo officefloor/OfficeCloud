@@ -136,6 +136,27 @@ public class LambdaDeploymentTest {
 	}
 
 	@Test
+	public void hostingLeftOutLocally() {
+		CloudFormationTemplate template = compile();
+		template.toJson(); // completes, adding the distribution
+
+		// Only what the function uses runs locally: its log group and role, and
+		// the table and files the test application uses
+		java.util.Set<String> local = new java.util.HashSet<>(template.getResources().keySet());
+		local.removeAll(template.getNotRunLocally());
+		assertEquals(java.util.Set.of(LambdaDeployment.logGroupId("app"), LambdaDeployment.roleId("app"),
+				"TableLambdaItems", "BucketFiles", "BucketFilesPolicy"), local);
+		assertTrue(template.getNotRunLocally().containsAll(java.util.List.of("FunctionApp", "UrlApp",
+				"PermissionUrlApp", "PermissionInvokeApp", "OriginAccessApp", "Distribution")));
+
+		// Stacks in us-east-1 are all hosting
+		for (CloudFormationTemplate stack : template.getStacks().values()) {
+			assertEquals(stack.getResources().keySet(), new java.util.HashSet<>(stack.getNotRunLocally()),
+					stack.getStackKey());
+		}
+	}
+
+	@Test
 	public void onlyCloudFrontMayCall() {
 		JsonNode resources = json(compile()).path("Resources");
 		assertEquals("AWS_IAM", resources.path("UrlApp").path("Properties").path("AuthType").asString());
