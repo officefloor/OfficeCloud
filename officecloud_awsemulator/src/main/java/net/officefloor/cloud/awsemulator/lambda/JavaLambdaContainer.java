@@ -2,8 +2,6 @@ package net.officefloor.cloud.awsemulator.lambda;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -13,9 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.security.KeyStore;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -35,7 +30,7 @@ import com.github.dockerjava.core.DockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 
-import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
+import net.officefloor.cloud.awsemulator.AwsEmulator;
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorJunit;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.docker.test.DockerContainerInstance;
@@ -71,12 +66,6 @@ public class JavaLambdaContainer implements FunctionInvoker, AutoCloseable {
 	 * Java version of the image.
 	 */
 	public static final String TAG_NAME = "21";
-
-	/**
-	 * Password of the trust store given to the function. It only holds public
-	 * certificates, so it guards nothing.
-	 */
-	private static final String TRUST_STORE_PASSWORD = "changeit";
 
 	/**
 	 * Configures the {@link JavaLambdaContainer}.
@@ -197,9 +186,15 @@ public class JavaLambdaContainer implements FunctionInvoker, AutoCloseable {
 			}
 		}
 
+		// Joins the emulator's container, so needs it in Docker
+		if (!emulator.getAwsEmulator().isDocker()) {
+			throw new IllegalStateException("A Lambda function container needs AWS Emulator in Docker. Set "
+					+ AwsEmulator.MODE_SYSTEM_PROPERTY + " to docker");
+		}
+
 		// Trust the JDK's own certificates and the emulator's
 		Path trustStore = this.directory.resolve("truststore.p12");
-		writeTrustStore(emulator, trustStore);
+		emulator.getAwsEmulator().writeTrustStore(trustStore);
 
 		// Environment, as on AWS, pointed at the emulator
 		AwsCredentials credentials = emulator.getCredentialsProvider().resolveCredentials();
@@ -213,7 +208,7 @@ public class JavaLambdaContainer implements FunctionInvoker, AutoCloseable {
 		environment.put("AWS_SECRET_ACCESS_KEY", credentials.secretAccessKey());
 		environment.put("AWS_ENDPOINT_URL", "https://localhost:" + emulator.getPort());
 		environment.put("JAVA_TOOL_OPTIONS", "-Djavax.net.ssl.trustStore=/opt/officecloud/truststore.p12"
-				+ " -Djavax.net.ssl.trustStorePassword=" + TRUST_STORE_PASSWORD + " -Djavax.net.ssl.trustStoreType=PKCS12");
+				+ " -Djavax.net.ssl.trustStorePassword=" + AwsEmulator.TRUST_STORE_PASSWORD + " -Djavax.net.ssl.trustStoreType=PKCS12");
 		environment.putAll(configuration.environment);
 		List<String> env = new ArrayList<>();
 		environment.forEach((name, value) -> env.add(name + "=" + value));
@@ -285,41 +280,6 @@ public class JavaLambdaContainer implements FunctionInvoker, AutoCloseable {
 					}
 				}
 			}
-		}
-	}
-
-	/**
-	 * Writes a trust store of the JDK's own certificates and the emulator's.
-	 *
-	 * @param emulator   Emulator.
-	 * @param trustStore Trust store file.
-	 * @throws Exception If fails to write.
-	 */
-	private static void writeTrustStore(AbstractAwsEmulatorConnectJunit emulator, Path trustStore) throws Exception {
-		KeyStore store = KeyStore.getInstance("PKCS12");
-		store.load(null, null);
-		Path cacerts = Paths.get(System.getProperty("java.home"), "lib", "security", "cacerts");
-		if (Files.isRegularFile(cacerts)) {
-			KeyStore jdk = KeyStore.getInstance(KeyStore.getDefaultType());
-			try (InputStream input = Files.newInputStream(cacerts)) {
-				jdk.load(input, null);
-			}
-			for (String alias : java.util.Collections.list(jdk.aliases())) {
-				if (jdk.isCertificateEntry(alias)) {
-					store.setCertificateEntry(alias, jdk.getCertificate(alias));
-				}
-			}
-		}
-		Path ca = AbstractAwsEmulatorConnectJunit.getEmulatorDirectory(emulator.getPort())
-				.resolve(AbstractAwsEmulatorConnectJunit.CA_FILE_NAME);
-		try (InputStream input = Files.newInputStream(ca)) {
-			int index = 0;
-			for (Certificate certificate : CertificateFactory.getInstance("X.509").generateCertificates(input)) {
-				store.setCertificateEntry("officecloud-aws-emulator-" + (index++), certificate);
-			}
-		}
-		try (OutputStream output = Files.newOutputStream(trustStore)) {
-			store.store(output, TRUST_STORE_PASSWORD.toCharArray());
 		}
 	}
 

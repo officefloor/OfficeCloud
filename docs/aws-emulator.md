@@ -46,6 +46,15 @@ OfficeFloor runs on Java, so this matters.
 
 OfficeCloud must handle all of this. A developer should only have to say "local".
 
+## Starting it
+
+`AwsEmulator` in `officecloud_awsemulator` starts it, for the tests' extensions and for OfficeBuild's running of an application, so the two are kept the same:
+
+* The installed emulator if there is one, as in OfficeAssistant's image, otherwise in Docker. `officecloud.emulator.mode`, or `OFFICECLOUD_EMULATOR_MODE`, chooses `installed` or `docker`. A Lambda function container joins the emulator's container, so needs Docker.
+* Only on loopback, with telemetry off. Its files are in `~/.aws/emulator/<port>`. The installed emulator's process identifier is kept there, so it is found again.
+* Kept running between uses, so each starts quickly. An emulator already answering on the port is used as it is.
+* It has no reset. So whoever uses it removes what they deployed: the tests' extensions remove the stacks, stand ins and secrets they deployed after each test class, and OfficeBuild removes the application before deploying it again. Each test run's first start restarts it clean. `restart` gives a clean emulator, and `stop` removes it.
+
 ## Limits that shape the design
 
 **Data is lost on every restart.**
