@@ -45,6 +45,8 @@
 	</modules>
 	<properties>
 		<revision>1.0.0-SNAPSHOT</revision>
+		<!-- Its components describe themselves for the AI, so OfficeBuild's catalogue reads their jars -->
+		<officecloud.catalogue>true</officecloud.catalogue>
 		<officefloor-version>4.0.2</officefloor-version>
 		<aws-sdk-version>2.59.10</aws-sdk-version>
 	</properties>
