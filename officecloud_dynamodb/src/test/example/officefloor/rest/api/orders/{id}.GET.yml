@@ -1,0 +1,5 @@
+load:
+  class: net.officefloor.cloud.dynamodb.example.LoadOrder
+  next: respond
+respond:
+  class: net.officefloor.cloud.dynamodb.example.RespondWithOrder

@@ -1,0 +1,4 @@
+{
+	"order-1": { "status": "paid", "total": "12.50" },
+	"order-2": { "status": "sent", "total": "40.00" }
+}

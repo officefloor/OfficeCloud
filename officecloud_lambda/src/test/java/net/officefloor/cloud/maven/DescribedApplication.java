@@ -33,6 +33,17 @@ public class DescribedApplication implements OfficeExtensionServiceFactory, Offi
 	public static final String TABLE = "orders";
 
 	/**
+	 * System property making the application active, which the
+	 * <code>describe</code> goal passes on to the JVM describing it. So lambda's
+	 * other tests never see it.
+	 */
+	public static final String ACTIVE_PROPERTY = "officecloud.test.described";
+
+	private static boolean isActive() {
+		return Boolean.getBoolean(ACTIVE_PROPERTY);
+	}
+
+	/**
 	 * Serves requests.
 	 */
 	public static class Orders {
@@ -48,6 +59,9 @@ public class DescribedApplication implements OfficeExtensionServiceFactory, Offi
 
 	@Override
 	public void extendOffice(OfficeArchitect officeArchitect, OfficeExtensionContext context) throws Exception {
+		if (!isActive()) {
+			return;
+		}
 		officeArchitect.enableAutoWireObjects();
 		OfficeManagedObjectSource store = officeArchitect.addOfficeManagedObjectSource("STORE",
 				KeyValueStoreManagedObjectSource.class.getName());
@@ -69,6 +83,9 @@ public class DescribedApplication implements OfficeExtensionServiceFactory, Offi
 		@Override
 		public void extendOfficeFloor(OfficeFloorDeployer officeFloorDeployer, OfficeFloorExtensionContext context)
 				throws Exception {
+			if (!isActive()) {
+				return;
+			}
 			DeployedOffice office = officeFloorDeployer.getDeployedOffice(ApplicationOfficeFloorSource.OFFICE_NAME);
 			new HttpServer(office.getDeployedOfficeInput("SERVICE", "service"), officeFloorDeployer, context);
 		}

@@ -60,5 +60,19 @@
 			<artifactId>junit-jupiter</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- The guide's example application, written as an application's is -->
+		<dependency>
+			<groupId>net.officefloor.web</groupId>
+			<artifactId>woof</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>net.officefloor.cloud</groupId>
+				<artifactId>officecloud-maven-plugin</artifactId>
+			</plugin>
+		</plugins>
+	</build>
 </project>

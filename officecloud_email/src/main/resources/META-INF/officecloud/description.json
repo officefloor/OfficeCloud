@@ -1,0 +1,12 @@
+{
+	"name": "email",
+	"summary": "Sends email from the application, such as receipts and reminders, through Amazon SES. Optional, as SES has no lasting free allowance.",
+	"useWhen": "The application must email people itself, such as a receipt or a reminder, and the person agrees to email costing money for each one sent. Sign in sends its own emails without this.",
+	"configuration": [
+		{ "property": "from", "description": "The address emails are sent from, such as orders@example.com, at a domain the person owns. Required. Ask the person for it." },
+		{ "property": "verify", "description": "domain, the default, to verify the whole domain of the from address, by adding three records to its DNS. address to verify only the from address, by following a link SES emails to it, for a person who can not change the domain's DNS." },
+		{ "property": "route53", "description": "true when the domain is in Amazon Route 53, so its records are added without the person. A Route 53 domain costs money each month." },
+		{ "property": "configuration.set", "description": "An SES configuration set to send with. Rarely needed." }
+	],
+	"guide": "description.md"
+}

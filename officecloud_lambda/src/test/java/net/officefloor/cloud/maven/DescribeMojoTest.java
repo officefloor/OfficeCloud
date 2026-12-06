@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.maven.plugin.MojoFailureException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,12 +21,24 @@ import net.officefloor.cloud.cloudformation.ApplicationAssembly;
 import net.officefloor.cloud.cloudformation.ComponentDefinition;
 
 /**
- * Tests the <code>describe</code> goal writing an OfficeFloor application's
- * definition, compiled in its own class loader as a build does.
+ * Tests the <code>describe</code> goal of OfficeCloud's Maven plugin writing an
+ * OfficeFloor application's definition, compiled in its own class loader as a
+ * build does. Here, as an application is hosted on Lambda, and the plugin is
+ * built before the components it describes.
  *
  * @author Daniel Sagenschneider
  */
 public class DescribeMojoTest {
+
+	@BeforeAll
+	public static void activate() {
+		System.setProperty(DescribedApplication.ACTIVE_PROPERTY, "true"); // passed on to the describing JVM
+	}
+
+	@AfterAll
+	public static void deactivate() {
+		System.clearProperty(DescribedApplication.ACTIVE_PROPERTY);
+	}
 
 	/**
 	 * Class path of the tests, standing in for the application's.

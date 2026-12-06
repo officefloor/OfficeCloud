@@ -1,0 +1,2 @@
+create:
+  class: net.officefloor.cloud.storage.example.CreateDownload

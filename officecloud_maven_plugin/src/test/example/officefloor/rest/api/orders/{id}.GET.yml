@@ -1,0 +1,2 @@
+list:
+  class: net.officefloor.cloud.maven.example.ListOrders

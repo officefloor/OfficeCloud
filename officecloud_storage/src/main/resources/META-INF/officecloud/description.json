@@ -1,0 +1,10 @@
+{
+	"name": "storage",
+	"summary": "Keeps files, such as uploaded documents and photos, in a private Amazon S3 bucket. Optional, as S3 has no lasting free allowance.",
+	"useWhen": "The application keeps files people upload or download, such as receipts, photos or documents, and the person agrees to storage costing a little money for each gigabyte kept. Keep data that is not a file in the key value store.",
+	"configuration": [
+		{ "property": "bucket", "description": "The name of the bucket within the application. files by default. Rarely needed, as one bucket keeps every file under keys of their own." },
+		{ "property": "origins", "description": "Further https addresses whose pages may upload and download directly, separated by commas. The application's own address is always allowed. Rarely needed." }
+	],
+	"guide": "description.md"
+}

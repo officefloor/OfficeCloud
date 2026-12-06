@@ -1,0 +1,8 @@
+apply:
+  class: net.officefloor.cloud.dynamodb.example.ApplyOrder
+  next: save
+save:
+  class: net.officefloor.cloud.dynamodb.example.SaveOrder
+  next: respond
+respond:
+  class: net.officefloor.cloud.dynamodb.example.RespondWithOrder

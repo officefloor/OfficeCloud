@@ -39,6 +39,7 @@
 		<compiler-version>3.16.0</compiler-version>
 		<surefire-version>3.6.1</surefire-version>
 		<flatten-maven-version>1.10.0</flatten-maven-version>
+		<maven-plugin-api-version>3.9.9</maven-plugin-api-version>
 	</properties>
 	<build>
 		<pluginManagement>

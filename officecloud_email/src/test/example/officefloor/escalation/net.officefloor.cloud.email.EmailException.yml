@@ -1,0 +1,2 @@
+handle:
+  class: net.officefloor.cloud.email.example.HandleEmailFailed

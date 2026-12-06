@@ -1,9 +1,6 @@
 package net.officefloor.cloud.maven.example;
 
-import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
-import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.compile.spi.office.OfficeArchitect;
-import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
 import net.officefloor.frame.api.source.ServiceContext;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.woof.WoofContext;
@@ -25,13 +22,10 @@ public class StoreApplication implements WoofExtensionServiceFactory, WoofExtens
 
 	@Override
 	public void extend(WoofContext context) throws Exception {
-		OfficeArchitect office = context.getOfficeArchitect();
 		// START SNIPPET: store
-		OfficeManagedObjectSource store = office.addOfficeManagedObjectSource("ORDERS",
-				KeyValueStoreManagedObjectSource.class.getName());
-		store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, "orders");
-		store.addOfficeManagedObject("ORDERS", ManagedObjectScope.THREAD).addTypeQualification("orders",
-				KeyValueStore.class.getName());
+		OfficeArchitect office = context.getOfficeArchitect();
+		office.addOfficeManagedObjectSource("ORDERS", OrdersTableManagedObjectSource.class.getName())
+				.addOfficeManagedObject("ORDERS", ManagedObjectScope.THREAD);
 		// END SNIPPET: store
 	}
 

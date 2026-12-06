@@ -1,1 +1,2 @@
 net.officefloor.cloud.lambda.DockerTestApplication$Server
+net.officefloor.cloud.maven.DescribedApplication$Server

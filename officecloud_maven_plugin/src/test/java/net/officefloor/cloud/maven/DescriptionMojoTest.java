@@ -40,6 +40,7 @@ public class DescriptionMojoTest {
 		DescriptionMojo mojo = new DescriptionMojo();
 		mojo.basedir = MODULE.toFile();
 		mojo.descriptionDirectory = written.toFile();
+		mojo.exampleResources = MODULE.resolve("src/test/example").toFile();
 		mojo.outputDirectory = output.toFile();
 		mojo.testOutputDirectory = MODULE.resolve("target/test-classes").toFile();
 		mojo.compileSourceRoots = List.of(MODULE.resolve("src/main/java").toString());
@@ -72,14 +73,16 @@ public class DescriptionMojoTest {
 				List.copyOf(description.keySet()));
 		assertEquals("store", description.get("name"));
 		List<Map<String, Object>> services = (List<Map<String, Object>>) description.get("services");
-		assertTrue(services.contains(Map.of("service", "Amazon DynamoDB", "resources", List.of("AWS::DynamoDB::Table"))),
-				services.toString());
+		assertEquals(List.of(Map.of("service", "Amazon DynamoDB", "resources", List.of("AWS::DynamoDB::Table"))),
+				services, "Only the component's, as no hosting is on the class path");
 		assertEquals(1, ((List<Object>) description.get("configuration")).size());
 
 		// Guide with the code that compiled
 		String guide = Files.readString(output.resolve("META-INF/officecloud/description.md"));
-		assertTrue(guide.contains("```java\nOfficeManagedObjectSource store = office.addOfficeManagedObjectSource("),
-				guide);
+		assertTrue(guide.contains("```java\nOfficeArchitect office = context.getOfficeArchitect();\n"
+				+ "office.addOfficeManagedObjectSource(\"ORDERS\""), "Outdented: " + guide);
+		assertTrue(guide.contains("```yaml\nlist:\n  class: net.officefloor.cloud.maven.example.ListOrders\n```"),
+				"Path holding {id}: " + guide);
 		assertTrue(guide.contains("```json\n{ \"order-1\": { \"status\": \"paid\" } }\n```"), "Whole file: " + guide);
 		assertFalse(guide.contains("SNIPPET"), "Markers left out: " + guide);
 		assertFalse(guide.contains("%{snippet"), guide);

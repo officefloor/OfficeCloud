@@ -17,7 +17,6 @@
 	<packaging>maven-plugin</packaging>
 
 	<properties>
-		<maven-plugin-api-version>3.9.9</maven-plugin-api-version>
 		<maven-plugin-tools-version>3.10.2</maven-plugin-tools-version>
 		<doxia-version>2.1.0</doxia-version>
 	</properties>
@@ -55,21 +54,7 @@
 			<version>${maven-plugin-api-version}</version>
 			<scope>provided</scope>
 		</dependency>
-		<dependency>
-			<groupId>net.officefloor.cloud</groupId>
-			<artifactId>officecloud_lambda</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>net.officefloor.cloud</groupId>
-			<artifactId>officecloud_dynamodb</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>net.officefloor.server</groupId>
-			<artifactId>officeserver_default</artifactId>
-			<scope>test</scope>
-		</dependency>
+		<!-- Never a component, even in tests, as each component's build runs this plugin. officecloud_lambda's tests describe applications -->
 		<dependency>
 			<groupId>net.officefloor.web</groupId>
 			<artifactId>woof</artifactId>

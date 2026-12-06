@@ -34,7 +34,7 @@ public class GuideSnippets {
 	/**
 	 * A line naming a snippet.
 	 */
-	private static final Pattern SNIPPET = Pattern.compile("^\\s*%\\{snippet((?:\\|[^|}]*)*)\\}\\s*$");
+	private static final Pattern SNIPPET = Pattern.compile("^\\s*%\\{snippet((?:\\|[^|]*)*)\\}\\s*$"); // file may hold {id}
 
 	/**
 	 * Languages of the fenced blocks, by file extension.

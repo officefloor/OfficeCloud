@@ -1,0 +1,2 @@
+send:
+  class: net.officefloor.cloud.email.example.SendReceipt

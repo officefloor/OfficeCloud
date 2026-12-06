@@ -1,0 +1,11 @@
+{
+	"name": "key-value-store",
+	"summary": "Keeps the application's data, each entry found by its key, in Amazon DynamoDB.",
+	"useWhen": "The application keeps data between requests, such as orders, bookings or settings, and finds each by a key it knows, such as an order's id.",
+	"configuration": [
+		{ "property": "table", "description": "The table the entries are kept in: data. Required. Add the store once, so all the application's data is in this one table." },
+		{ "property": "read.capacity", "description": "Reads a second the table allows. 5 by default, inside DynamoDB's free allowance of 25 for all tables together. Change only when the person agrees, as more may cost money." },
+		{ "property": "write.capacity", "description": "Writes a second the table allows. 5 by default, inside DynamoDB's free allowance of 25 for all tables together. Change only when the person agrees, as more may cost money." }
+	],
+	"guide": "description.md"
+}
