@@ -1,0 +1,15 @@
+{
+	"name": "hosting",
+	"summary": "Runs the application's back end on AWS Lambda, behind Amazon CloudFront with AWS WAF, and as a plain web server when run locally. Every application has it from the template.",
+	"useWhen": "Always. It is already in every application, so never add it again. Read its guide to change how the back end runs, such as its memory or how long a request may take.",
+	"configuration": [
+		{ "property": "officecloud.lambda.memory", "description": "Memory of the function, in MB. 512 by default. More runs faster but uses the free allowance sooner." },
+		{ "property": "officecloud.lambda.timeout", "description": "Longest a request may take, in seconds. 30 by default, which is as long as CloudFront waits." },
+		{ "property": "officecloud.lambda.architecture", "description": "arm64, the default, or x86_64. arm64 costs less once beyond the free allowance." },
+		{ "property": "officecloud.lambda.log.retention.days", "description": "Days the logs are kept, including how the pages are used. 30 by default." },
+		{ "property": "officecloud.lambda.concurrency", "description": "Most requests run at once. No limit of its own by default. A new AWS account may have too little to set this." },
+		{ "property": "officecloud.lambda.name", "description": "Name of the back end's resources. Defaults to the back end's name. Never set it, as it names what is deployed." },
+		{ "property": "officecloud.lambda.paths", "description": "Paths the back end answers behind the front end, separated by commas. /auth/*,/api/* by default, so keep every API path under /api." }
+	],
+	"guide": "description.md"
+}

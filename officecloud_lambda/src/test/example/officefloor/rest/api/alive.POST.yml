@@ -1,0 +1,5 @@
+# POST /api/alive, recording how the pages are used, sent by the front end,
+# naming no one. OfficeCloud's Vite plugin sends it. Never remove it.
+service:
+  class: net.officefloor.cloud.lambda.UsageEndpoint
+  method: record

@@ -9,6 +9,9 @@ import java.util.TreeSet;
 
 import tools.jackson.databind.ObjectMapper;
 
+import net.officefloor.cloud.cloudformation.ApplicationAssembly;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.ComponentDefinition;
 import net.officefloor.cloud.cloudformation.WebAcl;
 
 /**
@@ -33,6 +36,7 @@ public class AwsServices {
 			Map.entry("S3", "Amazon S3"), Map.entry("SES", "Amazon SES"), Map.entry("Lambda", "AWS Lambda"),
 			Map.entry("IAM", "AWS IAM"), Map.entry("Logs", "Amazon CloudWatch Logs"),
 			Map.entry("CloudWatch", "Amazon CloudWatch"), Map.entry("CloudFront", "Amazon CloudFront"),
+			Map.entry("PricingPlanManager", "Amazon CloudFront"), // the distribution's flat rate plan
 			Map.entry("WAFv2", "AWS WAF"), Map.entry("SSM", "AWS Systems Manager Parameter Store"),
 			Map.entry("KMS", "AWS KMS"), Map.entry("Events", "Amazon EventBridge"), Map.entry("SQS", "Amazon SQS"),
 			Map.entry("SNS", "Amazon SNS"));
@@ -79,9 +83,25 @@ public class AwsServices {
 		}
 		Map<String, TreeSet<String>> services = new TreeMap<>();
 
-		// Resources created
+		// Resources created, by the component and when put together to deploy,
+		// such as the distribution and web ACL hosting puts the application behind
+		List<String> types = new ArrayList<>();
 		for (Object resource : ((Map<String, Object>) described.getOrDefault("Resources", Map.of())).values()) {
-			String type = (String) ((Map<String, Object>) resource).get("Type");
+			types.add((String) ((Map<String, Object>) resource).get("Type"));
+		}
+		if (ComponentDefinition.FORMAT.equals(described.get("Format"))) {
+			CloudFormationTemplate assembled = new ApplicationAssembly(List.of(ComponentDefinition.read(definition)))
+					.getTemplate();
+			List<CloudFormationTemplate> stacks = new ArrayList<>();
+			stacks.add(assembled);
+			stacks.addAll(assembled.getStacks().values());
+			for (CloudFormationTemplate stack : stacks) {
+				for (CloudFormationTemplate.Resource resource : stack.getResources().values()) {
+					types.add(resource.getType());
+				}
+			}
+		}
+		for (String type : types) {
 			String[] parts = (type == null) ? new String[0] : type.split("::");
 			String service = (parts.length == 3) && "AWS".equals(parts[0]) ? BY_RESOURCE.get(parts[1]) : null;
 			if (service == null) {
