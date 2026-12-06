@@ -126,7 +126,7 @@ public class DescribeMojo extends AbstractMojo {
 		// OfficeCloud
 		String definition;
 		try {
-			definition = this.describeInOwnJvm(name, properties);
+			definition = describeInOwnJvm(this.classpathElements, name, properties);
 		} catch (MojoFailureException ex) {
 			throw ex;
 		} catch (Exception ex) {
@@ -147,10 +147,17 @@ public class DescribeMojo extends AbstractMojo {
 	}
 
 	/**
-	 * Describes the application in a JVM of its own.
+	 * Describes an application in a JVM of its own.
+	 *
+	 * @param classpathElements Class path of the application.
+	 * @param name              Name of the component.
+	 * @param properties        OfficeFloor properties to compile with.
+	 * @return Definition, as JSON.
+	 * @throws Exception If fails to describe.
 	 */
-	private String describeInOwnJvm(String name, Map<String, String> properties) throws Exception {
-		List<String> classPath = new ArrayList<>(this.classpathElements);
+	static String describeInOwnJvm(List<String> classpathElements, String name, Map<String, String> properties)
+			throws Exception {
+		List<String> classPath = new ArrayList<>(classpathElements);
 		classPath.add(Path.of(OfficeFloorDescriber.class.getProtectionDomain().getCodeSource().getLocation().toURI())
 				.toString());
 		List<String> command = new ArrayList<>();

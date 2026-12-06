@@ -53,6 +53,19 @@
 					<artifactId>maven-surefire-plugin</artifactId>
 					<version>${surefire-version}</version>
 				</plugin>
+				<!-- Each component describes itself for the AI, in its jar -->
+				<plugin>
+					<groupId>net.officefloor.cloud</groupId>
+					<artifactId>officecloud-maven-plugin</artifactId>
+					<version>${project.version}</version>
+					<executions>
+						<execution>
+							<goals>
+								<goal>description</goal>
+							</goals>
+						</execution>
+					</executions>
+				</plugin>
 			</plugins>
 		</pluginManagement>
 		<plugins>

@@ -77,6 +77,13 @@ OfficeAssistant's AI coding model wires modules in. Each module provides:
 * Any rules the generator must follow, such as "use the common interface unless the feature needs this vendor specific call".
 * The rules every generated application follows are in [rules for generated applications](#13-rules-for-generated-applications).
 
+How, as `officecloud_authentication` does:
+
+* Write `src/main/resources/META-INF/officecloud/description.json`, with `name`, `summary`, `useWhen`, `configuration` and `guide`, and the guide, `description.md`, beside it.
+* Write the worked examples as an example application in the test sources, its back end written as the template's `Application` is, and its API paths in `src/test/example/officefloor/rest`.
+* Show them in the guide with a line `%{snippet|id=<id>|file=<file>}`, as OfficeFloor's tutorials do, marking the lines in the file with `START SNIPPET: <id>` and `END SNIPPET: <id>`. Without an id, the whole file is shown.
+* Run the goal `officecloud:description` of OfficeCloud's Maven plugin. It puts the snippets in, checks the description, and compiles the example application as an application's build does. It writes the `services` from what the example describes, so never write them by hand. Keep `officecloud_lambda` off the component's test class path, or its hosting is listed as the component's.
+
 ## 11. Documentation
 
 * For developers: how it works, and how to diagnose problems. Published on cloud.officefloor.net, with a runnable tutorial.

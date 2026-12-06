@@ -1,0 +1,5 @@
+load:
+  class: net.officefloor.cloud.authentication.example.LoadMyOrders
+  next: respond
+respond:
+  class: net.officefloor.cloud.authentication.example.RespondWithMyOrders

@@ -1,0 +1,15 @@
+{
+	"name": "authentication",
+	"summary": "Signs people in to the application with Amazon Cognito, and keeps them signed in with a session held on the server.",
+	"useWhen": "Some pages or data are only for some people, such as a customer's own orders or an administrator's pages. Use it for every sign in, never a sign in of the application's own.",
+	"configuration": [
+		{ "property": "mfa.issuer", "description": "The application's name, shown in authenticator apps." },
+		{ "property": "sign.up", "description": "true lets people sign themselves up, after a check that they are a person. false by default, so only an administrator invites people." },
+		{ "property": "admin.role", "description": "The role an administrator has, which can invite people. admin by default." },
+		{ "property": "user.pool", "description": "The name of the user pool holding the application's people. officecloud by default. Applications naming the same user pool share their people." },
+		{ "property": "providers", "description": "Sign in through others, such as google, separated by commas. Needs domain and callback.url, and asks the person for each provider's details as secrets." },
+		{ "property": "domain", "description": "The start of the user pool's own sign in address, for signing in through others, such as my-application." },
+		{ "property": "callback.url", "description": "Where the browser returns after signing in through others: /api/auth/callback." }
+	],
+	"guide": "description.md"
+}

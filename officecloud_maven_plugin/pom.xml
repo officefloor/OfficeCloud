@@ -19,12 +19,23 @@
 	<properties>
 		<maven-plugin-api-version>3.9.9</maven-plugin-api-version>
 		<maven-plugin-tools-version>3.10.2</maven-plugin-tools-version>
+		<doxia-version>2.1.0</doxia-version>
 	</properties>
 
 	<dependencies>
 		<dependency>
 			<groupId>net.officefloor.cloud</groupId>
 			<artifactId>officecloud_cloudformation</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+		</dependency>
+		<!-- Takes snippets from a component's sources into its guide, as OfficeFloor's tutorials do -->
+		<dependency>
+			<groupId>org.apache.maven.doxia</groupId>
+			<artifactId>doxia-core</artifactId>
+			<version>${doxia-version}</version>
 		</dependency>
 		<dependency>
 			<groupId>org.apache.maven</groupId>
@@ -57,6 +68,11 @@
 		<dependency>
 			<groupId>net.officefloor.server</groupId>
 			<artifactId>officeserver_default</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>net.officefloor.web</groupId>
+			<artifactId>woof</artifactId>
 			<scope>test</scope>
 		</dependency>
 		<dependency>

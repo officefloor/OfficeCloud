@@ -1,0 +1,7 @@
+{
+	"name": "store",
+	"summary": "Keeps data by key.",
+	"useWhen": "The application keeps data.",
+	"configuration": [ { "property": "table", "description": "The table to keep the data in." } ],
+	"guide": "description.md"
+}
