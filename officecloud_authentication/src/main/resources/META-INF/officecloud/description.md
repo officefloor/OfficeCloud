@@ -61,6 +61,14 @@ Give a role to let only some people in. Anyone signed in without the role is ans
 
 %{snippet|id=admin|file=src/test/java/net/officefloor/cloud/authentication/example/ApproveOrder.java}
 
+## Trying it locally
+
+When the application runs locally, on AWS Emulator, it starts with the users in `seed/users/officecloud.json`, so the person can sign in as each to try it. Each user name has its password, of at least 12 characters, and its groups, each being a role the application has, such as `admin`:
+
+%{snippet|file=src/test/seed/users/officecloud.json}
+
+Seed data is only ever loaded into the emulator, never deployed to AWS. So these passwords are only for trying the application, and never a real person's. Tell the person the user names and passwords to try it with.
+
 ## Rules
 
 * Use these endpoints for every sign in. Never add another way in.

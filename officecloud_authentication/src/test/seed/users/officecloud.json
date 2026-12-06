@@ -1,0 +1,4 @@
+{
+	"alice": { "password": "try-it-locally", "groups": [ "admin" ] },
+	"bob": { "password": "try-it-locally" }
+}

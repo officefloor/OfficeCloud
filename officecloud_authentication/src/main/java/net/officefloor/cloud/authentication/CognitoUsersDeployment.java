@@ -115,7 +115,7 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	/**
 	 * Checks a user name, as Cognito allows them.
 	 */
-	private static String checkUsername(String username) {
+	static String checkUsername(String username) {
 		if (username.isBlank()) {
 			return "A user name is needed";
 		}
@@ -132,7 +132,7 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	 * Checks a password against the user pool's policy, before anything is
 	 * deployed. Never includes the password in what it says.
 	 */
-	private static String checkPassword(String password, int minimumLength) {
+	static String checkPassword(String password, int minimumLength) {
 		if (password.length() < minimumLength) {
 			return "Use at least " + minimumLength + " characters";
 		}
@@ -145,13 +145,13 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 		return null;
 	}
 
-	private static CognitoIdentityProviderClient cognito(AfterDeploymentContext context) {
+	static CognitoIdentityProviderClient cognito(AfterDeploymentContext context) {
 		return context
 				.configure(CognitoIdentityProviderClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder()))
 				.build();
 	}
 
-	private static String poolId(Map<String, Object> settings, AfterDeploymentContext context) {
+	static String poolId(Map<String, Object> settings, AfterDeploymentContext context) {
 		return context.getSetting(CognitoUserPoolDeployment.userPoolIdSetting((String) settings.get(USER_POOL)));
 	}
 
@@ -165,7 +165,7 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	 *
 	 * @return <code>true</code> if created.
 	 */
-	private static boolean createIfMissing(CognitoIdentityProviderClient cognito, String poolId, String username) {
+	static boolean createIfMissing(CognitoIdentityProviderClient cognito, String poolId, String username) {
 		try {
 			cognito.adminGetUser((request) -> request.userPoolId(poolId).username(username));
 			return false;
@@ -176,7 +176,7 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 		}
 	}
 
-	private static void setPassword(CognitoIdentityProviderClient cognito, String poolId, String username,
+	static void setPassword(CognitoIdentityProviderClient cognito, String poolId, String username,
 			String password) {
 		cognito.adminSetUserPassword(
 				(request) -> request.userPoolId(poolId).username(username).password(password).permanent(true));

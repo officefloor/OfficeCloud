@@ -213,6 +213,10 @@ public class CognitoUserPoolDeployment {
 
 		// Its users, starting with the first administrator, made once it exists
 		CognitoUsersDeployment.describe(template, name, options.adminRole);
+
+		// Users to try the application with, only when run locally
+		template.seed(UsersSeedType.TYPE + "-" + name, UsersSeedType.TYPE,
+				Map.of(UsersSeedType.USER_POOL_SETTING, name));
 	}
 
 	/**
