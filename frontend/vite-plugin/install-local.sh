@@ -14,8 +14,10 @@
 # starts it. Its packages are kept in the volume officeassistant-registry, so
 # starting it again keeps them.
 #
-# The same version is published again each time, as a Maven SNAPSHOT is. A
-# front end already using it takes the new one with:
+# The same version is published again each time, as a Maven SNAPSHOT is. Its
+# integrity then changes, so this updates the lock files of OfficeTemplate,
+# beside this repository, and of the applications in ~/.officefloor/dev. Any
+# other front end already using it takes the new one with:
 #   pnpm update @officefloor/officecloud-vite
 #
 # pnpm finds it through ~/.config/pnpm/config.yaml, which this prints when it
@@ -102,6 +104,26 @@ pnpm publish --no-git-checks
 
 echo
 echo "Installed $PACKAGE@$VERSION in the local registry, $REGISTRY"
+
+# A lock file keeps the integrity of the version published before, which pnpm
+# then refuses. So the template and OfficeAssistant's applications on this
+# computer take the new one. Only the lock file changes: each installs from it
+# when next built, where it is built.
+TEMPLATE="$(cd ../../.. && pwd)/OfficeTemplate"
+DEV="$HOME/.officefloor/dev"
+for FOLDER in "$TEMPLATE" "$DEV"; do
+	[[ -d "$FOLDER" ]] || continue
+	find "$FOLDER" -maxdepth 4 -name node_modules -prune -o -name pnpm-lock.yaml -print \
+		| while read -r LOCK; do
+			grep --quiet --fixed-strings "'$PACKAGE@$VERSION'" "$LOCK" || continue
+			echo "Updating $(dirname "$LOCK")"
+			# Named here, so this works before the person's pnpm settings name the registry
+			(cd "$(dirname "$LOCK")" && pnpm update "$PACKAGE" --lockfile-only \
+				"--config.@officefloor:registry=$REGISTRY" \
+				'--config.minimum-release-age-exclude=@officefloor/*' > /dev/null)
+		done
+done
+
 # pnpm refuses a package published in the last day, so a fresh one is let through
 PNPM_SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/pnpm/config.yaml"
 if ! grep --quiet --fixed-strings "@officefloor" "$PNPM_SETTINGS" 2>/dev/null; then
@@ -111,4 +133,4 @@ if ! grep --quiet --fixed-strings "@officefloor" "$PNPM_SETTINGS" 2>/dev/null; t
 	echo "  minimumReleaseAgeExclude:"
 	echo "    - \"@officefloor/*\""
 fi
-echo "A front end already using it takes this one with: pnpm update $PACKAGE"
+echo "Any other front end already using it takes this one with: pnpm update $PACKAGE"

@@ -111,7 +111,8 @@ function failure(what, output) {
 async function install(folder, progress) {
   const described = readPackage(folder);
   const needs = Object.keys({ ...described.dependencies, ...described.devDependencies }).length > 0;
-  if (!needs || existsSync(join(folder, 'node_modules'))) {
+  // pnpm writes .modules.yaml when an install finishes, so one stopped part way is installed again
+  if (!needs || existsSync(join(folder, 'node_modules', '.modules.yaml'))) {
     return null;
   }
   progress('Installing the front end\'s packages');

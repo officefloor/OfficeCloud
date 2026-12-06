@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -142,6 +142,28 @@ test('runs the front end tests, passing with none', async () => {
     assert.match(result.content[0].text, /one failed/);
   } finally {
     failing.close();
+  }
+});
+
+test('installs again the packages of an install stopped part way', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'officecloud-vite-mcp-'));
+  folders.push(root);
+  mkdirSync(join(root, 'greeting'));
+  writeFileSync(join(root, 'greeting', 'package.json'), JSON.stringify({ name: 'greeting', version: '1.0.0' }));
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'shop-front', private: true, dependencies: { greeting: 'link:./greeting' }, scripts: { test: 'node -e "process.exit(0)"' } })
+  );
+  // What an install stopped part way leaves
+  mkdirSync(join(root, 'node_modules', '.pnpm'), { recursive: true });
+  const server = await connect(root);
+  try {
+    const result = await server.call('officecloud_test');
+    assert.equal(result.isError, false, result.content[0].text);
+    assert.ok(server.notes.some((note) => /Installing/.test(note.message)), 'Installed again');
+    assert.ok(existsSync(join(root, 'node_modules', '.modules.yaml')), 'Install finished');
+  } finally {
+    server.close();
   }
 });
 
