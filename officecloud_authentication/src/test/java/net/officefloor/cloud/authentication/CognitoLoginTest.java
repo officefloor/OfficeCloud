@@ -499,6 +499,33 @@ public class CognitoLoginTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void looksUpWhoASessionBelongsToChangingNothing() throws Exception {
+		String sessionId = sessionId(ADMIN);
+		String key = CognitoSessions.getStoreKey(sessionId);
+		Map<String, String> stored = store().get(key).orElseThrow();
+		long expiry = storeExpiry(key);
+		try (net.officefloor.cloud.cloudformation.SessionLookupType.Sessions sessions = new CognitoSessionLookupType()
+				.open(Map.of(CognitoSessionLookupType.TABLE, SESSIONS_TABLE, CognitoSessionLookupType.KEY_SECRET,
+						SessionCipher.DEFAULT_KEY_SECRET, CognitoSessionLookupType.IDLE_TIMEOUT_DAYS, 7), context())) {
+
+			// Who it belongs to, as the application sees them
+			net.officefloor.cloud.cloudformation.SessionLookupType.SignedIn signedIn = sessions
+					.signedIn(Map.of("other", "1", CognitoSessions.SESSION_COOKIE, sessionId)).orElseThrow();
+			assertEquals(ADMIN, signedIn.user());
+			assertEquals(java.util.List.of("admin"), signedIn.groups());
+			assertEquals(stored, store().get(key).orElseThrow(), "Looking changes nothing");
+			assertEquals(expiry, storeExpiry(key), "Use not recorded");
+
+			// Not signed in
+			assertTrue(sessions.signedIn(Map.of()).isEmpty(), "No session");
+			assertTrue(sessions.signedIn(Map.of(CognitoSessions.SESSION_COOKIE, key + ".not-its-secret")).isEmpty(),
+					"Only with the session's own secret");
+			server.send(post("/auth/logout").cookie(CognitoSessions.SESSION_COOKIE, sessionId));
+			assertTrue(sessions.signedIn(Map.of(CognitoSessions.SESSION_COOKIE, sessionId)).isEmpty(), "Ended");
+		}
+	}
+
+	@UsesAwsEmulatorTest
 	public void logout() throws Exception {
 		String sessionId = sessionId(PLAIN);
 		String key = CognitoSessions.getStoreKey(sessionId);
@@ -634,6 +661,40 @@ public class CognitoLoginTest {
 			session.put(name, encryption.decrypt(session.get(name)));
 		}
 		return session;
+	}
+
+	/**
+	 * What a local run gives, once the application is deployed to the emulator.
+	 */
+	private static net.officefloor.cloud.cloudformation.AfterDeploymentContext context() {
+		return new net.officefloor.cloud.cloudformation.AfterDeploymentContext() {
+
+			@Override
+			public String getSetting(String name) {
+				return null;
+			}
+
+			@Override
+			public <B extends software.amazon.awssdk.awscore.client.builder.AwsClientBuilder<B, C> & software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder<B, C>, C> B configure(
+					B builder) {
+				return emulator.configure(builder);
+			}
+
+			@Override
+			public java.util.Optional<java.net.URI> getEndpoint() {
+				return java.util.Optional.of(emulator.getEndpoint());
+			}
+
+			@Override
+			public String readSecret(String name) {
+				return secret(name);
+			}
+
+			@Override
+			public void writeSecret(String name, String value) {
+				throw new UnsupportedOperationException("Only reads");
+			}
+		};
 	}
 
 	private static DynamoDbClient dynamoClient;

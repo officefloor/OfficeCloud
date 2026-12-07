@@ -92,6 +92,31 @@ public class ComponentDefinitionTest {
 	}
 
 	@Test
+	public void keepsWhereSessionsAreLookedIn() {
+		CloudFormationTemplate template = described();
+		template.sessionLookup("cognito-sessions", "cognito-sessions", Map.of("table", "sessions"));
+		template.sessionLookup("cognito-sessions", "cognito-sessions", Map.of("table", "other")); // once
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
+
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		SessionLookup lookup = loaded.getSessionLookups().get("cognito-sessions");
+		assertEquals("cognito-sessions", lookup.getType());
+		assertEquals(Map.of("table", "sessions"), lookup.getSettings());
+		assertEquals("app", lookup.getComponent(), "Recorded as the component's");
+		assertEquals(loaded.getSessionLookups(), loaded.copy().getSessionLookups(), "Kept for AWS Emulator");
+	}
+
+	@Test
+	public void sessionLookupsAreData() {
+		assertThrows(IllegalArgumentException.class, () -> new SessionLookup("", "cognito-sessions", Map.of(), null));
+		assertThrows(IllegalArgumentException.class, () -> new SessionLookup("id", "Not A Type", Map.of(), null));
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> new SessionLookup("id", "unknown", Map.of(), null).open(null));
+		assertTrue(failure.getMessage().contains("unknown"), failure.getMessage());
+	}
+
+	@Test
 	public void neverHoldsSecretValues() {
 		String json = ComponentDefinition.write(described(), "app");
 		assertTrue(json.contains("\"Name\":\"key\""), json);

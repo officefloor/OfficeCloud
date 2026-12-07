@@ -1015,6 +1015,38 @@ public class CognitoSessions {
 	}
 
 	/**
+	 * <p>
+	 * Reads who a session belongs to, changing nothing: its tokens are not
+	 * refreshed, its use not recorded, and it is not removed once ended.
+	 * <p>
+	 * So a tool may look, such as when the application runs locally to record
+	 * who made each request, without changing what the application sees. The
+	 * application itself uses {@link #authenticate(String)}.
+	 *
+	 * @param sessionToken Session token from the cookie.
+	 * @return {@link SessionUser}, or empty if not signed in.
+	 */
+	public Optional<SessionUser> read(String sessionToken) {
+		Optional<OpenSession> open = this.open(sessionToken);
+		if (open.isEmpty()) {
+			return Optional.empty();
+		}
+		Map<String, String> values = open.get().values;
+		long now = this.clock.instant().getEpochSecond();
+		if ((readTime(values, SESSION_EXPIRES_AT) <= now)
+				|| (readTime(values, LAST_USED_AT) + this.idleTimeout.getSeconds() <= now)) {
+			return Optional.empty();
+		}
+		try {
+			// Checked by the application before it was kept
+			CognitoClaims claims = readClaims(values.get(ACCESS_TOKEN));
+			return Optional.of(new SessionUser(claims, claims.getGroups()));
+		} catch (IllegalArgumentException ex) {
+			return Optional.empty();
+		}
+	}
+
+	/**
 	 * Obtains the signed in user for the session, refreshing its tokens if needed.
 	 *
 	 * @param sessionToken Session token from the cookie.

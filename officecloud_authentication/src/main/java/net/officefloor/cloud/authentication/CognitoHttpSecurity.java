@@ -130,9 +130,11 @@ public class CognitoHttpSecurity {
 		store.addTypeQualification(name + "_SESSIONS", KeyValueStore.class.getName());
 
 		// Sessions
-		OfficeManagedObject sessions = office
-				.addOfficeManagedObjectSource(name + "_SESSIONS", CognitoSessionsManagedObjectSource.class.getName())
-				.addOfficeManagedObject(name + "_SESSIONS", ManagedObjectScope.THREAD);
+		OfficeManagedObjectSource sessionsMos = office.addOfficeManagedObjectSource(name + "_SESSIONS",
+				CognitoSessionsManagedObjectSource.class.getName());
+		sessionsMos.addProperty(CognitoSessionsManagedObjectSource.PROPERTY_TABLE, sessionsTable);
+		OfficeManagedObject sessions = sessionsMos.addOfficeManagedObject(name + "_SESSIONS",
+				ManagedObjectScope.THREAD);
 		office.link(sessions.getOfficeManagedObjectDependency(CognitoSessionsManagedObjectSource.Dependencies.STORE.name()),
 				store);
 		office.link(sessions.getOfficeManagedObjectDependency(CognitoSessionsManagedObjectSource.Dependencies.LOGIN.name()),

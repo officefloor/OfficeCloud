@@ -2,6 +2,7 @@ package net.officefloor.cloud.authentication;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Map;
 
 import net.officefloor.cloud.secrets.Secrets;
 import net.officefloor.cloud.store.KeyValueStore;
@@ -34,6 +35,13 @@ public class CognitoSessionsManagedObjectSource
 	 * session tokens.
 	 */
 	public static final String PROPERTY_KEY_SECRET = "key.secret";
+
+	/**
+	 * Property for the name of the table holding the sessions, so a tool running
+	 * the application locally can look in them, with the
+	 * {@link CognitoSessionLookupType}. Not looked in when not given.
+	 */
+	public static final String PROPERTY_TABLE = "table";
 
 	/**
 	 * Property for the number of days a session may go unused before it ends.
@@ -77,9 +85,20 @@ public class CognitoSessionsManagedObjectSource
 		}
 		this.idleTimeout = Duration.ofDays(days);
 
-		// Declare the key for the deployment, made on first deployment (no side effects)
-		AwsDeployment.getCurrent().ifPresent((deployment) -> deployment.getTemplate().requireSecret(this.keySecret,
-				CloudFormationTemplate.SecretSource.GENERATED_KEY, "Key encrypting sign in sessions"));
+		// Declare the key for the deployment, made on first deployment (no side effects),
+		// and where the sessions are, for a tool to look in them when run locally
+		String table = context.getManagedObjectSourceContext().getProperty(PROPERTY_TABLE, null);
+		long idleTimeoutDays = days;
+		AwsDeployment.getCurrent().ifPresent((deployment) -> {
+			CloudFormationTemplate template = deployment.getTemplate();
+			template.requireSecret(this.keySecret, CloudFormationTemplate.SecretSource.GENERATED_KEY,
+					"Key encrypting sign in sessions");
+			if ((table != null) && !table.isBlank()) {
+				template.sessionLookup(CognitoSessionLookupType.TYPE + "-" + table, CognitoSessionLookupType.TYPE,
+						Map.of(CognitoSessionLookupType.TABLE, table, CognitoSessionLookupType.KEY_SECRET,
+								this.keySecret, CognitoSessionLookupType.IDLE_TIMEOUT_DAYS, idleTimeoutDays));
+			}
+		});
 		context.setObjectClass(CognitoSessions.class);
 		context.setManagedObjectClass(CognitoSessionsManagedObject.class);
 		context.addDependency(Dependencies.STORE, KeyValueStore.class);

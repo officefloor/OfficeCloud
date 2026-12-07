@@ -174,6 +174,15 @@ public class ComponentDefinition {
 		}
 		definition.put("Seeds", seeds);
 
+		// Where sessions are looked in when run locally, as data
+		List<Object> lookups = new ArrayList<>();
+		for (SessionLookup lookup : template.getSessionLookups().values()) {
+			Map<String, Object> saved = lookup.save();
+			saved.remove("Component"); // the definition's own
+			lookups.add(saved);
+		}
+		definition.put("SessionLookups", lookups);
+
 		// What the deployer uploads from the component's artifact
 		List<Object> uploads = new java.util.ArrayList<>();
 		for (Upload upload : template.getUploads()) {
@@ -344,6 +353,9 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("Seeds", List.of())) {
 				template.seed(Seed.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("SessionLookups", List.of())) {
+				template.sessionLookup(SessionLookup.load((Map<String, Object>) saved, this.component));
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("Uploads", List.of())) {
 				template.upload(Upload.load((Map<String, Object>) saved, this.component));

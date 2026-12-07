@@ -87,6 +87,15 @@ public class CognitoTemplateTest {
 		// The sessions table
 		assertTrue(template.getResources().containsKey("TableAppSessions"), "Sessions table");
 
+		// Where the sessions are, so a local run can record who made each request
+		net.officefloor.cloud.cloudformation.SessionLookup lookup = template.getSessionLookups()
+				.get(CognitoSessionLookupType.TYPE + "-app_sessions");
+		assertEquals(CognitoSessionLookupType.TYPE, lookup.getType());
+		assertEquals("app_sessions", lookup.getSettings().get(CognitoSessionLookupType.TABLE));
+		assertEquals(SessionCipher.DEFAULT_KEY_SECRET, lookup.getSettings().get(CognitoSessionLookupType.KEY_SECRET));
+		assertEquals(CognitoSessions.DEFAULT_IDLE_TIMEOUT.toDays(),
+				((Number) lookup.getSettings().get(CognitoSessionLookupType.IDLE_TIMEOUT_DAYS)).longValue());
+
 		// User pool, from the same settings as the SDK uses
 		Map<String, CloudFormationTemplate.Resource> resources = template.getResources();
 		CloudFormationTemplate.Resource pool = resources.get("UserPoolOfficecloud");

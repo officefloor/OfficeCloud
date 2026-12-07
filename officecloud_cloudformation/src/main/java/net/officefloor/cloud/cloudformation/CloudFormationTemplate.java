@@ -297,6 +297,11 @@ public class CloudFormationTemplate {
 	 */
 	private final Map<String, Seed> seeds = new LinkedHashMap<>();
 
+	/**
+	 * Where sessions are looked in when run locally, by id.
+	 */
+	private final Map<String, SessionLookup> sessionLookups = new LinkedHashMap<>();
+
 	private final Map<String, EmulatorStandIn> emulatorStandIns = new LinkedHashMap<>();
 
 	private final List<Statement> statements = new ArrayList<>();
@@ -807,6 +812,41 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds where a part keeps its sessions, as data, looked in by the
+	 * {@link SessionLookupType} of its type when the application runs locally.
+	 * Added once for each id.
+	 *
+	 * @param id       Id, so the same lookup is not added twice.
+	 * @param type     Type of the sessions, such as <code>cognito-sessions</code>.
+	 * @param settings Settings of the lookup: text, numbers, true or false, and
+	 *                 lists and maps of these.
+	 */
+	public synchronized void sessionLookup(String id, String type, Map<String, Object> settings) {
+		this.sessionLookup(new SessionLookup(id, type, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds where a part keeps its sessions. Added once for each id.
+	 *
+	 * @param lookup {@link SessionLookup}.
+	 */
+	public synchronized void sessionLookup(SessionLookup lookup) {
+		if (this.sessionLookups.putIfAbsent(lookup.getId(), lookup) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains where sessions are looked in when the application runs locally,
+	 * in the order added.
+	 *
+	 * @return {@link SessionLookup} by id.
+	 */
+	public synchronized Map<String, SessionLookup> getSessionLookups() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.sessionLookups));
+	}
+
+	/**
 	 * Obtains the resources of this template left out when the application runs
 	 * locally.
 	 *
@@ -1153,6 +1193,7 @@ public class CloudFormationTemplate {
 		copy.component = this.component;
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.seeds.putAll(this.seeds);
+		copy.sessionLookups.putAll(this.sessionLookups);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.parameters.putAll(this.parameters);
 		copy.parameterDefaults.putAll(this.parameterDefaults);
