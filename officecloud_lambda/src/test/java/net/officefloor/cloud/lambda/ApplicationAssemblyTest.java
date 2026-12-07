@@ -211,6 +211,7 @@ public class ApplicationAssemblyTest {
 		assertTrue(notLocal.contains("FunctionApp"), notLocal.toString());
 		assertTrue(!notLocal.contains("LogGroupApp"), "Function's logs kept locally");
 		assertTrue(manifest.path("Seeds").isArray(), "Seeds always listed");
+		assertTrue(manifest.path("SignIns").isArray(), "Sign ins always listed");
 	}
 
 }

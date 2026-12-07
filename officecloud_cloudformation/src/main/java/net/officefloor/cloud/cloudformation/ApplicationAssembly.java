@@ -182,6 +182,11 @@ public class ApplicationAssembly {
 			lookups.add(lookup.save());
 		}
 		manifest.put("SessionLookups", lookups);
+		List<Object> signIns = new ArrayList<>();
+		for (SignIn signIn : template.getSignIns().values()) {
+			signIns.add(signIn.save());
+		}
+		manifest.put("SignIns", signIns);
 		List<Object> uploads = new ArrayList<>();
 		for (Upload upload : template.getUploads()) {
 			uploads.add(upload.save(true));

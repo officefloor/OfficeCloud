@@ -302,6 +302,11 @@ public class CloudFormationTemplate {
 	 */
 	private final Map<String, SessionLookup> sessionLookups = new LinkedHashMap<>();
 
+	/**
+	 * Where a person signs in with a user name and password, by id.
+	 */
+	private final Map<String, SignIn> signIns = new LinkedHashMap<>();
+
 	private final Map<String, EmulatorStandIn> emulatorStandIns = new LinkedHashMap<>();
 
 	private final List<Statement> statements = new ArrayList<>();
@@ -847,6 +852,39 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds where the application signs a person in with a user name and
+	 * password, so a tool running it locally can sign in a seed user. Added once
+	 * for each id.
+	 *
+	 * @param id   Id, so the same sign in is not added twice.
+	 * @param path Path of the endpoint signing in, such as
+	 *             <code>/api/auth/login</code>.
+	 */
+	public synchronized void signIn(String id, String path) {
+		this.signIn(new SignIn(id, path, this.getComponent()));
+	}
+
+	/**
+	 * Adds where the application signs a person in. Added once for each id.
+	 *
+	 * @param signIn {@link SignIn}.
+	 */
+	public synchronized void signIn(SignIn signIn) {
+		if (this.signIns.putIfAbsent(signIn.getId(), signIn) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains where the application signs a person in, in the order added.
+	 *
+	 * @return {@link SignIn} by id.
+	 */
+	public synchronized Map<String, SignIn> getSignIns() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.signIns));
+	}
+
+	/**
 	 * Obtains the resources of this template left out when the application runs
 	 * locally.
 	 *
@@ -1194,6 +1232,7 @@ public class CloudFormationTemplate {
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.seeds.putAll(this.seeds);
 		copy.sessionLookups.putAll(this.sessionLookups);
+		copy.signIns.putAll(this.signIns);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
 		copy.parameters.putAll(this.parameters);
 		copy.parameterDefaults.putAll(this.parameterDefaults);

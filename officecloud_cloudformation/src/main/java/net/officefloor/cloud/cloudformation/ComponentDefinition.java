@@ -183,6 +183,15 @@ public class ComponentDefinition {
 		}
 		definition.put("SessionLookups", lookups);
 
+		// Where a person signs in with a user name and password, as data
+		List<Object> signIns = new ArrayList<>();
+		for (SignIn signIn : template.getSignIns().values()) {
+			Map<String, Object> saved = signIn.save();
+			saved.remove("Component"); // the definition's own
+			signIns.add(saved);
+		}
+		definition.put("SignIns", signIns);
+
 		// What the deployer uploads from the component's artifact
 		List<Object> uploads = new java.util.ArrayList<>();
 		for (Upload upload : template.getUploads()) {
@@ -356,6 +365,9 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("SessionLookups", List.of())) {
 				template.sessionLookup(SessionLookup.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("SignIns", List.of())) {
+				template.signIn(SignIn.load((Map<String, Object>) saved, this.component));
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("Uploads", List.of())) {
 				template.upload(Upload.load((Map<String, Object>) saved, this.component));

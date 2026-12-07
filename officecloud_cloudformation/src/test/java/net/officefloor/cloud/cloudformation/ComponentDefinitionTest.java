@@ -108,6 +108,31 @@ public class ComponentDefinitionTest {
 	}
 
 	@Test
+	public void keepsWhereAPersonSignsIn() {
+		CloudFormationTemplate template = described();
+		template.signIn("cognito-login-api-auth", "/api/auth/login");
+		template.signIn("cognito-login-api-auth", "/other/login"); // once
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
+
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		SignIn signIn = loaded.getSignIns().get("cognito-login-api-auth");
+		assertEquals("/api/auth/login", signIn.getPath());
+		assertEquals("app", signIn.getComponent(), "Recorded as the component's");
+		assertEquals(loaded.getSignIns(), loaded.copy().getSignIns(), "Kept for AWS Emulator");
+		assertEquals(Map.of("Id", "cognito-login-api-auth", "Path", "/api/auth/login", "Component", "app"),
+				signIn.save());
+	}
+
+	@Test
+	public void signInsAreValid() {
+		assertThrows(IllegalArgumentException.class, () -> new SignIn("", "/login", null));
+		assertThrows(IllegalArgumentException.class, () -> new SignIn("id", "login", null));
+		assertThrows(IllegalArgumentException.class, () -> new SignIn("id", "/a/../login", null));
+		assertThrows(IllegalArgumentException.class, () -> new SignIn("id", "/login?x=1", null));
+	}
+
+	@Test
 	public void sessionLookupsAreData() {
 		assertThrows(IllegalArgumentException.class, () -> new SessionLookup("", "cognito-sessions", Map.of(), null));
 		assertThrows(IllegalArgumentException.class, () -> new SessionLookup("id", "Not A Type", Map.of(), null));

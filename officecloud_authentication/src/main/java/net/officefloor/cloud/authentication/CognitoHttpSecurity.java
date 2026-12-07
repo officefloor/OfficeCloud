@@ -204,8 +204,12 @@ public class CognitoHttpSecurity {
 					endpoints.getOfficeSectionInput(route[2]));
 		}
 
-		// Slow password guessing and email floods from one address
-		AwsDeployment.getCurrent().ifPresent((deployment) -> describeRateRules(deployment.getTemplate(), base));
+		// Slow password guessing and email floods from one address, and where a
+		// seed user signs in, for a tool running the application locally
+		AwsDeployment.getCurrent().ifPresent((deployment) -> {
+			describeRateRules(deployment.getTemplate(), base);
+			deployment.getTemplate().signIn("cognito-login" + base.replace('/', '-'), base + "/login");
+		});
 	}
 
 	/**

@@ -96,6 +96,10 @@ public class CognitoTemplateTest {
 		assertEquals(CognitoSessions.DEFAULT_IDLE_TIMEOUT.toDays(),
 				((Number) lookup.getSettings().get(CognitoSessionLookupType.IDLE_TIMEOUT_DAYS)).longValue());
 
+		// Where a seed user signs in, so a local run can sign one in by name
+		net.officefloor.cloud.cloudformation.SignIn signIn = template.getSignIns().get("cognito-login-auth");
+		assertEquals("/auth/login", signIn.getPath());
+
 		// User pool, from the same settings as the SDK uses
 		Map<String, CloudFormationTemplate.Resource> resources = template.getResources();
 		CloudFormationTemplate.Resource pool = resources.get("UserPoolOfficecloud");
