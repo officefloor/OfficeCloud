@@ -267,7 +267,15 @@ public class LocalFunctionUrl implements AutoCloseable {
 		// Start the server, on loopback only
 		this.server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), configuration.port), 0);
 		this.server.setHttpsConfigurator(new HttpsConfigurator(ssl));
-		this.executor = Executors.newFixedThreadPool(4);
+		// A thread for each connection that needs one, as a secured connection holds
+		// its thread until its first request. A browser opens spare connections it
+		// may never use, so a few threads would all be held, and a page's next
+		// file would wait for ever. Idle threads end after a minute.
+		this.executor = Executors.newCachedThreadPool((runnable) -> {
+			Thread thread = new Thread(runnable, "Local function URL");
+			thread.setDaemon(true);
+			return thread;
+		});
 		this.server.setExecutor(this.executor);
 		this.server.createContext("/", this::handle);
 		for (Map.Entry<String, HttpHandler> route : configuration.routes.entrySet()) {
