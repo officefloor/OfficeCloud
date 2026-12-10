@@ -114,8 +114,7 @@ public class ApplicationAssemblyTest {
 		// The back end keeps files in a bucket the browser reaches directly
 		ApplicationAssembly assembly = new ApplicationAssembly(List.of(component("app", null), web));
 		JsonNode headers = json(assembly.getTemplate()).path("Resources").path(FrontDoor.SECURITY_HEADERS)
-				.path("Properties").path("ResponseHeadersPolicyConfig").path("SecurityHeadersConfig")
-				.path("ContentSecurityPolicy").path("ContentSecurityPolicy");
+				.path("Properties").path("FunctionCode");
 		String policy = headers.toString();
 		for (String directive : new String[] { "connect-src", "img-src", "media-src" }) {
 			assertTrue(policy.contains("; " + directive), directive + " in " + policy);
@@ -157,12 +156,14 @@ public class ApplicationAssemblyTest {
 	}
 
 	@Test
-	public void sharedLimitNamesComponents() {
-		IllegalStateException failure = assertThrows(IllegalStateException.class,
-				() -> new ApplicationAssembly(List.of(component("app", null), rules("search", 3), rules("reports", 3))));
-		assertTrue(failure.getMessage().contains("allows 5 WAF rules, but the components add 6"), failure.getMessage());
-		assertTrue(failure.getMessage().contains("from search") && failure.getMessage().contains("from reports"),
-				failure.getMessage());
+	public void freePlanLimitsEachAddressForAllComponents() {
+		// More rules than the Free plan allows, so one rule over all requests
+		ApplicationAssembly assembly = new ApplicationAssembly(
+				List.of(component("app", null), rules("search", 3), rules("reports", 3)));
+		JsonNode rules = mapper.readTree(assembly.getTemplate().getStacks().get(FrontDoor.EDGE_FIRST_STACK).toJson())
+				.path("Resources").path(FrontDoor.WEB_ACL).path("Properties").path("Rules");
+		assertEquals(1, rules.size(), rules.toString());
+		assertEquals(WebAcl.ADDRESS_RULE, rules.path(0).path("Name").asString());
 	}
 
 	@Test

@@ -1,6 +1,7 @@
 package net.officefloor.cloud.cloudformation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -56,9 +57,21 @@ public class ContentSecurityPolicyTest {
 				Map.of("ViewerProtocolPolicy", "redirect-to-https"));
 		ContentSecurityPolicy.of(template).allow("img-src", "https://images.example.com");
 		String json = template.toJson();
-		assertTrue(json.contains("\"ResponseHeadersPolicyId\":{\"Ref\":\"SecurityHeaders\"}"), json);
-		assertTrue(json.contains("img-src 'self' https://images.example.com"), json);
-		assertTrue(json.contains("\"FrameOption\":\"DENY\""), json);
+		// Sent by a CloudFront Function, as the Free plan has no custom headers policy
+		assertTrue(json.contains("\"EventType\":\"viewer-response\""), json);
+		assertTrue(json.contains("{\"Fn::GetAtt\":[\"SecurityHeaders\",\"FunctionARN\"]}"), json);
+		assertFalse(json.contains("ResponseHeadersPolicy"), json);
+		assertTrue(json.contains("img-src \\\\'self\\\\' https://images.example.com"), json);
+		assertTrue(json.contains("headers['x-frame-options'] = { value: 'DENY' }"), json);
+	}
+
+	@Test
+	public void codeSendsThePolicyAsText() {
+		// Nothing in the policy is run as code
+		String code = (String) FrontDoor.securityHeadersCode("default-src 'self'; img-src a\\b");
+		assertTrue(code.contains("{ value: 'default-src \\'self\\'; img-src a\\\\b' }"), code);
+		assertTrue(code.contains("headers['strict-transport-security'] = { value: 'max-age=31536000; includeSubDomains' }"),
+				code);
 	}
 
 }

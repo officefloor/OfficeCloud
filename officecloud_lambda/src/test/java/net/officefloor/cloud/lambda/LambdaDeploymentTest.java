@@ -1,6 +1,7 @@
 package net.officefloor.cloud.lambda;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -270,7 +271,8 @@ public class LambdaDeploymentTest {
 
 	@Test
 	public void componentsAddRules() {
-		CloudFormationTemplate template = compile();
+		// Pay as you go, as only then may a rule match the request
+		CloudFormationTemplate template = compile(FrontDoor.PROPERTY_PLAN, "none");
 		WebAcl.of(template).rateLimit("Orders", 50, "POST", List.of("/api/orders"));
 		JsonNode rule = stack(template, FrontDoor.EDGE_FIRST_STACK).path("Resources").path(FrontDoor.WEB_ACL)
 				.path("Properties").path("Rules").path(0);
@@ -286,13 +288,31 @@ public class LambdaDeploymentTest {
 	}
 
 	@Test
-	public void rulesWithinPlan() {
+	public void freePlanLimitsEachAddress() {
+		// The Free plan has no byte match, so one rule over all requests
 		CloudFormationTemplate template = compile();
 		for (int i = 0; i < 6; i++) {
 			WebAcl.of(template).rateLimit("Rule" + i, 10, "POST", List.of("/api/rule" + i));
 		}
+		JsonNode rules = stack(template, FrontDoor.EDGE_FIRST_STACK).path("Resources").path(FrontDoor.WEB_ACL)
+				.path("Properties").path("Rules");
+		assertEquals(1, rules.size(), rules.toString());
+		assertEquals(WebAcl.ADDRESS_RULE, rules.path(0).path("Name").asString());
+		JsonNode rate = rules.path(0).path("Statement").path("RateBasedStatement");
+		assertEquals(WebAcl.ADDRESS_RATE_LIMIT, rate.path("Limit").asInt());
+		assertEquals("IP", rate.path("AggregateKeyType").asString());
+		assertTrue(rate.path("ScopeDownStatement").isMissingNode(), "Matches nothing of the request");
+		assertFalse(rules.toString().contains("ByteMatchStatement"), rules.toString());
+	}
+
+	@Test
+	public void rulesWithinPlan() {
+		CloudFormationTemplate template = compile(FrontDoor.PROPERTY_PLAN, "none");
+		for (int i = 0; i < 101; i++) {
+			WebAcl.of(template).rateLimit("Rule" + i, 10, "POST", List.of("/api/rule" + i));
+		}
 		IllegalStateException failure = assertThrows(IllegalStateException.class, () -> template.toJson());
-		assertTrue(failure.getMessage().contains("allows 5 WAF rules"), failure.getMessage());
+		assertTrue(failure.getMessage().contains("allows 100 WAF rules"), failure.getMessage());
 	}
 
 	@Test

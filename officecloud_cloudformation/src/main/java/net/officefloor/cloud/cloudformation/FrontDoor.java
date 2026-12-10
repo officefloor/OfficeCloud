@@ -137,7 +137,10 @@ public class FrontDoor implements ModelPart {
 	public static final String DISTRIBUTION_ID_OUTPUT = "DistributionId";
 
 	/**
-	 * Logical id of the response headers policy of the front end.
+	 * Logical id of the CloudFront Function adding the security headers to the
+	 * front end's responses. A function, as the Free plan allows only AWS
+	 * managed response headers policies, and none carries the content security
+	 * policy.
 	 */
 	public static final String SECURITY_HEADERS = "SecurityHeaders";
 
@@ -187,7 +190,7 @@ public class FrontDoor implements ModelPart {
 		 * The flat rate Free plan, the default: $0, including WAF, never charging
 		 * more.
 		 */
-		FREE("free", "FREE", 1_000_000, 5, 5,
+		FREE("free", "FREE", 1_000_000, 5, 5, false,
 				"The application is growing. Requests are on pace to pass 80% of the CloudFront Free plan's 1 million a month. Nothing more is charged, but pages may slow if it keeps going over. The next plan is Pro, at $15 a month for 10 million."),
 
 		/**
@@ -195,7 +198,7 @@ public class FrontDoor implements ModelPart {
 		 * charged. A labelled cost: about $5 a month for the web ACL and $1 a month
 		 * for each rule.
 		 */
-		NONE("none", null, 10_000_000, 100, 25,
+		NONE("none", null, 10_000_000, 100, 25, true,
 				"The application is growing. Requests are on pace to pass 80% of CloudFront's free 10 million a month. After that, each 10,000 requests costs about 1 cent, and WAF $0.60 a million.");
 
 		private final String property;
@@ -210,8 +213,15 @@ public class FrontDoor implements ModelPart {
 
 		private final String requestsAlert;
 
+		/**
+		 * Whether WAF rules may match on the request, such as its method and
+		 * path. The Free plan has no byte match.
+		 */
+		private final boolean isMatching;
+
 		private Plan(String property, String tier, int monthlyRequests, int maxRules, int maxBehaviours,
-				String requestsAlert) {
+				boolean isMatching, String requestsAlert) {
+			this.isMatching = isMatching;
 			this.property = property;
 			this.tier = tier;
 			this.monthlyRequests = monthlyRequests;
@@ -455,22 +465,16 @@ public class FrontDoor implements ModelPart {
 
 		// A front end's pages carry the content security policy and security headers
 		if (this.defaultBehaviour != null) {
-			Map<String, Object> security = new LinkedHashMap<>();
-			security.put("ContentSecurityPolicy", Map.of("ContentSecurityPolicy",
-					ContentSecurityPolicy.of(template).getPolicy(), "Override", true));
-			security.put("StrictTransportSecurity",
-					Map.of("AccessControlMaxAgeSec", 31536000, "IncludeSubdomains", true, "Override", true));
-			security.put("ContentTypeOptions", Map.of("Override", true));
-			security.put("FrameOptions", Map.of("FrameOption", "DENY", "Override", true));
-			security.put("ReferrerPolicy", Map.of("ReferrerPolicy", "strict-origin-when-cross-origin", "Override", true));
-			Map<String, Object> headers = new LinkedHashMap<>();
-			headers.put("Name", CloudFormationTemplate.sub("${AWS::StackName}-security"));
-			headers.put("Comment", "Content security policy and security headers of the front end");
-			headers.put("SecurityHeadersConfig", security);
-			set(template, SECURITY_HEADERS, "AWS::CloudFront::ResponseHeadersPolicy",
-					Map.of("ResponseHeadersPolicyConfig", headers));
+			Map<String, Object> function = new LinkedHashMap<>();
+			function.put("Name", CloudFormationTemplate.sub("${AWS::StackName}-security"));
+			function.put("AutoPublish", true);
+			function.put("FunctionConfig", Map.of("Comment", "Content security policy and security headers of the front end",
+					"Runtime", "cloudfront-js-2.0"));
+			function.put("FunctionCode", securityHeadersCode(ContentSecurityPolicy.of(template).getPolicy()));
+			set(template, SECURITY_HEADERS, "AWS::CloudFront::Function", function);
 			defaultBehaviour = new LinkedHashMap<>(defaultBehaviour);
-			defaultBehaviour.put("ResponseHeadersPolicyId", CloudFormationTemplate.ref(SECURITY_HEADERS));
+			defaultBehaviour.put("FunctionAssociations", List.of(Map.of("EventType", "viewer-response", "FunctionARN",
+					CloudFormationTemplate.getAtt(SECURITY_HEADERS, "FunctionARN"))));
 		}
 		List<Object> behaviours = new ArrayList<>();
 		for (int i = 0; i < this.apis.size(); i++) {
@@ -489,7 +493,8 @@ public class FrontDoor implements ModelPart {
 		// Within what the plan allows
 		Plan plan = this.getPlan();
 		WebAcl webAcl = WebAcl.of(template);
-		if (webAcl.getRuleCount() > plan.maxRules) {
+		List<Object> rules = plan.isMatching ? webAcl.getRules() : webAcl.getAddressRules();
+		if (rules.size() > plan.maxRules) {
 			throw new IllegalStateException("The CloudFront " + plan.property + " plan allows " + plan.maxRules
 					+ " WAF rules, but the components add " + webAcl.getRuleCount() + ": " + webAcl.describeRules());
 		}
@@ -505,7 +510,7 @@ public class FrontDoor implements ModelPart {
 		acl.put("Scope", "CLOUDFRONT");
 		acl.put("DefaultAction", Map.of("Allow", Map.of()));
 		acl.put("VisibilityConfig", WebAcl.visibility(WEB_ACL));
-		acl.put("Rules", webAcl.getRules());
+		acl.put("Rules", rules);
 		set(first, WEB_ACL, "AWS::WAFv2::WebACL", acl);
 		first.output(WEB_ACL_ARN_OUTPUT, CloudFormationTemplate.getAtt(WEB_ACL, "Arn"));
 
@@ -559,6 +564,70 @@ public class FrontDoor implements ModelPart {
 		alarm.put("TreatMissingData", "notBreaching");
 		alarm.put("AlarmActions", List.of(CloudFormationTemplate.ref(ALERTS_TOPIC)));
 		set(last, REQUESTS_ALARM, "AWS::CloudWatch::Alarm", alarm);
+	}
+
+	/**
+	 * Obtains the code of the CloudFront Function adding the security headers to
+	 * each response of the front end.
+	 *
+	 * @param contentSecurityPolicy Content security policy, as text or a
+	 *                              <code>Fn::Join</code> from
+	 *                              {@link ContentSecurityPolicy#getPolicy()}.
+	 * @return Code of the function, as text, or a <code>Fn::Join</code> when the
+	 *         policy is.
+	 */
+	@SuppressWarnings("unchecked")
+	static Object securityHeadersCode(Object contentSecurityPolicy) {
+		String before = "function handler(event) {\n" //
+				+ "\tvar headers = event.response.headers;\n" //
+				+ "\theaders['content-security-policy'] = { value: '";
+		String after = "' };\n" //
+				+ "\theaders['strict-transport-security'] = { value: 'max-age=31536000; includeSubDomains' };\n" //
+				+ "\theaders['x-content-type-options'] = { value: 'nosniff' };\n" //
+				+ "\theaders['x-frame-options'] = { value: 'DENY' };\n" //
+				+ "\theaders['referrer-policy'] = { value: 'strict-origin-when-cross-origin' };\n" //
+				+ "\treturn event.response;\n" //
+				+ "}\n";
+		if (contentSecurityPolicy instanceof String text) {
+			return before + javaScriptText(text) + after;
+		}
+
+		// Values CloudFormation fills in are addresses, so need no escaping
+		List<Object> join = (List<Object>) ((Map<String, Object>) contentSecurityPolicy).get("Fn::Join");
+		String separator = javaScriptText((String) join.get(0));
+		List<Object> parts = new ArrayList<>();
+		parts.add(before);
+		boolean isFirst = true;
+		for (Object part : (List<Object>) join.get(1)) {
+			if (!isFirst && !separator.isEmpty()) {
+				parts.add(separator);
+			}
+			isFirst = false;
+			parts.add((part instanceof String text) ? javaScriptText(text) : part);
+		}
+		parts.add(after);
+		return Map.of("Fn::Join", List.of("", parts));
+	}
+
+	/**
+	 * Writes text for inside a JavaScript string in single quotes, so nothing in
+	 * it is run as code.
+	 *
+	 * @param value Text.
+	 * @return Text escaped for a JavaScript string.
+	 */
+	private static String javaScriptText(String value) {
+		StringBuilder string = new StringBuilder();
+		for (char c : value.toCharArray()) {
+			if ((c == '\'') || (c == '\\')) {
+				string.append('\\').append(c);
+			} else if ((c < 0x20) || (c > 0x7e)) {
+				string.append(String.format("\\u%04x", (int) c));
+			} else {
+				string.append(c);
+			}
+		}
+		return string.toString();
 	}
 
 	/**

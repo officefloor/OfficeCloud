@@ -36,6 +36,20 @@ public class WebAcl implements ModelPart {
 	public static final int RATE_WINDOW_SECONDS = 300;
 
 	/**
+	 * Name of the one rule limiting each address over all its requests, used
+	 * where the plan allows no matching on the request.
+	 */
+	public static final String ADDRESS_RULE = "PerAddress";
+
+	/**
+	 * Most requests one address may send over {@link #RATE_WINDOW_SECONDS}, of
+	 * any kind, where the plan allows no matching on the request. Well above a
+	 * person using the application, even several behind one address, while
+	 * slowing guessing passwords and sending emails.
+	 */
+	public static final int ADDRESS_RATE_LIMIT = 1000;
+
+	/**
 	 * Obtains the {@link WebAcl} of the template.
 	 *
 	 * @param template Application's {@link CloudFormationTemplate}.
@@ -227,6 +241,30 @@ public class WebAcl implements ModelPart {
 				webAcl.addRule(new LinkedHashMap<>((Map<String, Object>) rule));
 			}
 		}
+	}
+
+	/**
+	 * Obtains the rules where the plan allows no matching on the request, such
+	 * as CloudFront's Free plan, which has no byte match: one rule limiting each
+	 * address over all its requests, in place of the rules added.
+	 *
+	 * @return Rules, as JSON ready values.
+	 */
+	public synchronized List<Object> getAddressRules() {
+		if (this.rules.isEmpty()) {
+			return List.of();
+		}
+		Map<String, Object> rate = new LinkedHashMap<>();
+		rate.put("Limit", ADDRESS_RATE_LIMIT);
+		rate.put("EvaluationWindowSec", RATE_WINDOW_SECONDS);
+		rate.put("AggregateKeyType", "IP");
+		Map<String, Object> rule = new LinkedHashMap<>();
+		rule.put("Name", ADDRESS_RULE);
+		rule.put("Priority", 0);
+		rule.put("Action", Map.of("Block", Map.of()));
+		rule.put("Statement", Map.of("RateBasedStatement", rate));
+		rule.put("VisibilityConfig", visibility(ADDRESS_RULE));
+		return List.of(rule);
 	}
 
 	public synchronized List<Object> getRules() {
