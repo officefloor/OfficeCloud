@@ -1,6 +1,5 @@
 package net.officefloor.cloud.authentication;
 
-import java.net.URI;
 import java.util.List;
 
 import net.officefloor.cloud.authentication.provider.SignInProvider;
@@ -159,39 +158,6 @@ public class CognitoLoginManagedObjectSource
 
 	private CognitoLogin.Service service;
 
-	/**
-	 * Obtains the endpoint given to the AWS SDK by environment variable, as for a
-	 * Lambda function run locally against AWS Emulator, whose tokens name it as
-	 * their issuer.
-	 *
-	 * @param environment Reads an environment variable.
-	 * @return Endpoint, or <code>null</code> for AWS as normal.
-	 */
-	static URI environmentEndpoint(java.util.function.Function<String, String> environment) {
-		for (String name : new String[] { "AWS_ENDPOINT_URL_COGNITO_IDENTITY_PROVIDER", "AWS_ENDPOINT_URL" }) {
-			String value = environment.apply(name);
-			if ((value != null) && !value.isBlank()) {
-				return URI.create(value.trim());
-			}
-		}
-		return null;
-	}
-
-	/**
-	 * Obtains the issuer of AWS Emulator's tokens. It names its own address,
-	 * <code>127.0.0.1</code>, even when reached as <code>localhost</code>, as a
-	 * function run locally reaches it.
-	 *
-	 * @param endpoint Endpoint of the emulator.
-	 * @param poolId   Id of the user pool.
-	 * @return Issuer.
-	 */
-	static String emulatorIssuer(URI endpoint, String poolId) {
-		String host = "localhost".equalsIgnoreCase(endpoint.getHost()) ? "127.0.0.1" : endpoint.getHost();
-		return endpoint.getScheme() + "://" + host + ((endpoint.getPort() >= 0) ? ":" + endpoint.getPort() : "") + "/"
-				+ poolId;
-	}
-
 	/*
 	 * ====================== ManagedObjectSource ==========================
 	 */
@@ -286,12 +252,8 @@ public class CognitoLoginManagedObjectSource
 		}
 
 		// Issuer of the tokens
-		String tokenIssuer = this.issuer;
-		if (tokenIssuer == null) {
-			URI endpoint = (this.deployment == null) ? environmentEndpoint(System::getenv)
-					: this.deployment.getEndpoint().orElse(null);
-			tokenIssuer = (endpoint != null) ? emulatorIssuer(endpoint, poolId) : CognitoLogin.getAwsIssuer(poolId);
-		}
+		// AWS Emulator names AWS's own issuer, as Cognito does
+		String tokenIssuer = (this.issuer != null) ? this.issuer : CognitoLogin.getAwsIssuer(poolId);
 
 		// Connection to Cognito
 		this.connection = (this.connectionOverride != null) ? this.connectionOverride

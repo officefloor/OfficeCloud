@@ -721,7 +721,7 @@ public class CognitoLoginTest {
 
 	private static String sessionId(String username) throws Exception {
 		MockHttpResponse response = login(username, PASSWORD);
-		assertEquals(HttpStatus.OK, response.getStatus(), "Should sign in");
+		assertEquals(HttpStatus.OK, response.getStatus(), "Should sign in: " + response.getEntity(null));
 		return response.getCookie(CognitoSessions.SESSION_COOKIE).getValue();
 	}
 

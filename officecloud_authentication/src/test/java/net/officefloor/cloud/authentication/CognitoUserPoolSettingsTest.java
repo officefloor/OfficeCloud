@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Set;
 
+import net.officefloor.cloud.ses.test.EmailExtension;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -59,6 +60,14 @@ public class CognitoUserPoolSettingsTest {
 	@Order(3)
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(USER, PASSWORD)
 			.user(PASSWORD_USER, PASSWORD);
+
+	/**
+	 * Verified SES identity, as Cognito sends through only one verified, as on
+	 * AWS.
+	 */
+	@RegisterExtension
+	@Order(4)
+	static final EmailExtension email = new EmailExtension(emulator, "settings.example.com");
 
 	private static UserPoolType userPool() {
 		return cognito.getClient().describeUserPool((request) -> request.userPoolId(cognito.getUserPoolId()))
@@ -111,18 +120,22 @@ public class CognitoUserPoolSettingsTest {
 
 	@UsesAwsEmulatorTest
 	public void emailThroughSes() {
-		String identityArn = "arn:aws:ses:us-east-1:000000000000:identity/example.com";
+		String identityArn = "arn:aws:ses:us-east-1:000000000000:identity/" + email.getDomain();
+
+		// Cognito may send from the identity only with its sending policy, as on AWS
+		email.getSesClient().createEmailIdentityPolicy((request) -> request.emailIdentity(email.getDomain())
+				.policyName("cognito").policy(CognitoUserPoolSettings.sesSendingPolicy(identityArn)));
 		String poolId = cognito.getClient()
 				.createUserPool((request) -> CognitoUserPoolSettings.emailThroughSes(
 						CognitoUserPoolSettings.userPool(request.poolName("ses-pool")), identityArn,
-						"Example <no-reply@example.com>"))
+						"Example <no-reply@" + email.getDomain() + ">"))
 				.userPool().id();
 		try {
 			UserPoolType pool = cognito.getClient().describeUserPool((request) -> request.userPoolId(poolId))
 					.userPool();
 			assertEquals(EmailSendingAccountType.DEVELOPER, pool.emailConfiguration().emailSendingAccount());
 			assertEquals(identityArn, pool.emailConfiguration().sourceArn());
-			assertEquals("Example <no-reply@example.com>", pool.emailConfiguration().from());
+			assertEquals("Example <no-reply@" + email.getDomain() + ">", pool.emailConfiguration().from());
 		} finally {
 			cognito.getClient().deleteUserPool((request) -> request.userPoolId(poolId));
 		}

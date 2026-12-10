@@ -121,7 +121,8 @@ public class CognitoUserPoolSettings {
 	 * <p>
 	 * SES charges for each email, and its account must be out of the SES sandbox
 	 * before Cognito can email users. The identity should be in the same Region as
-	 * the user pool.
+	 * the user pool, verified, and carry {@link #sesSendingPolicy(String)}, else
+	 * Cognito is refused it.
 	 *
 	 * @param request        {@link CreateUserPoolRequest.Builder}.
 	 * @param sesIdentityArn ARN of the verified SES identity, such as the domain.
@@ -133,6 +134,19 @@ public class CognitoUserPoolSettings {
 			String sesIdentityArn, String from) {
 		return request.emailConfiguration((email) -> email.emailSendingAccount(EmailSendingAccountType.DEVELOPER)
 				.sourceArn(sesIdentityArn).from(from));
+	}
+
+	/**
+	 * Obtains the SES identity's sending policy letting Cognito send the user
+	 * pool's emails from it, as AWS needs.
+	 *
+	 * @param sesIdentityArn ARN of the SES identity.
+	 * @return Policy, as JSON.
+	 */
+	public static String sesSendingPolicy(String sesIdentityArn) {
+		return "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"CognitoSendsUserPoolEmail\","
+				+ "\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cognito-idp.amazonaws.com\"},"
+				+ "\"Action\":[\"ses:SendEmail\",\"ses:SendRawEmail\"],\"Resource\":\"" + sesIdentityArn + "\"}]}";
 	}
 
 	/**
