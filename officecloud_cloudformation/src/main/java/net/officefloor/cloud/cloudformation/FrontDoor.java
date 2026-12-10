@@ -145,6 +145,27 @@ public class FrontDoor implements ModelPart {
 	public static final String SECURITY_HEADERS = "SecurityHeaders";
 
 	/**
+	 * Logical id of the CloudFront Function giving the front end's
+	 * <code>index.html</code> for a path that is not a file, such as
+	 * <code>/</code> or a page of the front end, as running locally does.
+	 */
+	public static final String FRONT_END_PAGES = "FrontEndPages";
+
+	/**
+	 * Code of {@link #FRONT_END_PAGES}. A path whose last part has no
+	 * <code>.</code> is a page, so is given <code>index.html</code>. Others are
+	 * files, asked of the front end's bucket as they are.
+	 */
+	static final String FRONT_END_PAGES_CODE = "function handler(event) {\n" //
+			+ "\tvar request = event.request;\n" //
+			+ "\tvar last = request.uri.substring(request.uri.lastIndexOf('/') + 1);\n" //
+			+ "\tif (last.indexOf('.') < 0) {\n" //
+			+ "\t\trequest.uri = '/index.html';\n" //
+			+ "\t}\n" //
+			+ "\treturn request;\n" //
+			+ "}\n";
+
+	/**
 	 * AWS managed cache policy <code>CachingOptimized</code>, for a front end's
 	 * files.
 	 */
@@ -472,9 +493,22 @@ public class FrontDoor implements ModelPart {
 					"Runtime", "cloudfront-js-2.0"));
 			function.put("FunctionCode", securityHeadersCode(ContentSecurityPolicy.of(template).getPolicy()));
 			set(template, SECURITY_HEADERS, "AWS::CloudFront::Function", function);
+
+			// Its pages are index.html, as CloudFront asks the bucket only for files
+			Map<String, Object> pages = new LinkedHashMap<>();
+			pages.put("Name", CloudFormationTemplate.sub("${AWS::StackName}-pages"));
+			pages.put("AutoPublish", true);
+			pages.put("FunctionConfig",
+					Map.of("Comment", "index.html for the front end's pages", "Runtime", "cloudfront-js-2.0"));
+			pages.put("FunctionCode", FRONT_END_PAGES_CODE);
+			set(template, FRONT_END_PAGES, "AWS::CloudFront::Function", pages);
+
 			defaultBehaviour = new LinkedHashMap<>(defaultBehaviour);
-			defaultBehaviour.put("FunctionAssociations", List.of(Map.of("EventType", "viewer-response", "FunctionARN",
-					CloudFormationTemplate.getAtt(SECURITY_HEADERS, "FunctionARN"))));
+			defaultBehaviour.put("FunctionAssociations",
+					List.of(Map.of("EventType", "viewer-request", "FunctionARN",
+							CloudFormationTemplate.getAtt(FRONT_END_PAGES, "FunctionARN")),
+							Map.of("EventType", "viewer-response", "FunctionARN",
+									CloudFormationTemplate.getAtt(SECURITY_HEADERS, "FunctionARN"))));
 		}
 		List<Object> behaviours = new ArrayList<>();
 		for (int i = 0; i < this.apis.size(); i++) {

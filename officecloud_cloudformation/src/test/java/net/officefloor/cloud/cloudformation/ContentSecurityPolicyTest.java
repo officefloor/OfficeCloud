@@ -66,6 +66,18 @@ public class ContentSecurityPolicyTest {
 	}
 
 	@Test
+	public void frontEndPagesAreIndex() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		FrontDoor.of(template).defaultOrigin("FrontEnd", Map.of("DomainName", "files.example.com"),
+				Map.of("ViewerProtocolPolicy", "redirect-to-https"));
+		String json = template.toJson();
+		// As running locally does, since CloudFront asks the bucket only for files
+		assertTrue(json.contains("\"EventType\":\"viewer-request\""), json);
+		assertTrue(json.contains("{\"Fn::GetAtt\":[\"FrontEndPages\",\"FunctionARN\"]}"), json);
+		assertTrue(FrontDoor.FRONT_END_PAGES_CODE.contains("request.uri = '/index.html'"));
+	}
+
+	@Test
 	public void codeSendsThePolicyAsText() {
 		// Nothing in the policy is run as code
 		String code = (String) FrontDoor.securityHeadersCode("default-src 'self'; img-src a\\b");
