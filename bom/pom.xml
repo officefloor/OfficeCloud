@@ -47,8 +47,9 @@
 		<revision>1.0.0-SNAPSHOT</revision>
 		<!-- Its components describe themselves for the AI, so OfficeBuild's catalogue reads their jars -->
 		<officecloud.catalogue>true</officecloud.catalogue>
-		<officefloor-version>4.0.2</officefloor-version>
+		<officefloor-version>4.1.0</officefloor-version>
 		<aws-sdk-version>2.59.10</aws-sdk-version>
+		<postgresql-version>42.7.12</postgresql-version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -124,6 +125,14 @@
 				<version>${aws-sdk-version}</version>
 				<type>pom</type>
 				<scope>import</scope>
+			</dependency>
+			<!-- ================================================ -->
+			<!-- Others, as OfficeFloor's BOM manages only its own -->
+			<!-- ================================================ -->
+			<dependency>
+				<groupId>org.postgresql</groupId>
+				<artifactId>postgresql</artifactId>
+				<version>${postgresql-version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>
