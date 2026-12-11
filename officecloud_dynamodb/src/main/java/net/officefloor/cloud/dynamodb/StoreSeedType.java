@@ -124,7 +124,9 @@ public class StoreSeedType implements SeedType {
 		}
 		Map<String, Map<String, String>> entries = read(file);
 		try (DynamoDbClient client = context.configure(DynamoDbClient.builder()).build()) {
-			DynamoDbKeyValueStore store = new DynamoDbKeyValueStore(client, tableName, java.time.Clock.systemUTC());
+			DynamoDbKeyValueStore store = new DynamoDbKeyValueStore(client,
+					DynamoDbKeyValueStore.tableName(tableName, context),
+					java.time.Clock.systemUTC());
 			for (Map.Entry<String, Map<String, String>> entry : entries.entrySet()) {
 				store.put(entry.getKey(), entry.getValue(), null);
 			}

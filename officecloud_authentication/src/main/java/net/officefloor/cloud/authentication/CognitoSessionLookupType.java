@@ -78,7 +78,8 @@ public class CognitoSessionLookupType implements SessionLookupType {
 
 		// The sessions, only read
 		DynamoDbClient client = context.configure(DynamoDbClient.builder()).build();
-		CognitoSessions sessions = new CognitoSessions(new DynamoDbKeyValueStore(client, table, Clock.systemUTC()),
+		CognitoSessions sessions = new CognitoSessions(
+				new DynamoDbKeyValueStore(client, DynamoDbKeyValueStore.tableName(table, context), Clock.systemUTC()),
 				null, cipher, idleTimeout, Clock.systemUTC());
 		return new Sessions() {
 

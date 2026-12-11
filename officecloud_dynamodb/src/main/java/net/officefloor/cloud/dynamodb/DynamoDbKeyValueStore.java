@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.cloud.store.StoreBusyException;
@@ -62,11 +63,65 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 	public static final long DEFAULT_CAPACITY_UNITS = 5;
 
 	/**
+	 * Obtains the setting holding the full name of a table, as deployed.
+	 *
+	 * @param table Name of the table, as the application gives it, such as
+	 *              <code>orders</code>.
+	 * @return Name of the setting.
+	 */
+	public static String tableSetting(String table) {
+		return "officecloud.dynamodb." + table + ".table";
+	}
+
+	/**
+	 * <p>
+	 * Obtains the full name of a table, as deployed, from the settings the
+	 * deployment produced.
+	 * <p>
+	 * Without the setting, the table was made by hand, such as by
+	 * {@link #createTable(DynamoDbClient, String, long, long)} in a test, so is
+	 * named as given.
+	 *
+	 * @param table    Name of the table, as the application gives it.
+	 * @param settings Reads a setting, giving <code>null</code> when not set.
+	 * @return Full name of the table.
+	 */
+	public static String tableName(String table, java.util.function.Function<String, String> settings) {
+		String name = settings.apply(tableSetting(table));
+		return ((name == null) || name.isBlank()) ? table : name;
+	}
+
+	/**
+	 * Obtains the full name of a table, as deployed, for work after deployment,
+	 * such as seeding it.
+	 *
+	 * @param table   Name of the table, as the application gives it.
+	 * @param context {@link AfterDeploymentContext}.
+	 * @return Full name of the table.
+	 */
+	public static String tableName(String table, AfterDeploymentContext context) {
+		return tableName(table, (setting) -> {
+			try {
+				return context.getSetting(setting);
+			} catch (RuntimeException ex) {
+				return null; // not set, so made by hand
+			}
+		});
+	}
+
+	/**
+	 * <p>
 	 * Adds the table for a {@link KeyValueStore} to the template, with the least
 	 * access the running application needs to it.
+	 * <p>
+	 * The table is named after the stack, <code>&lt;stack&gt;-&lt;table&gt;</code>,
+	 * as every resource of the application is, so tables of applications in the
+	 * same account never clash, and the roles deploying and running it may be
+	 * limited to its own tables. The running application is given the full name
+	 * in {@link #tableSetting(String)}.
 	 *
 	 * @param template      {@link CloudFormationTemplate}.
-	 * @param tableName     Name of the table.
+	 * @param tableName     Name of the table, as the application gives it.
 	 * @param readCapacity  Read capacity units.
 	 * @param writeCapacity Write capacity units.
 	 * @return Logical id of the table.
@@ -75,7 +130,7 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 			long writeCapacity) {
 		String logicalId = CloudFormationTemplate.logicalId("Table", tableName);
 		Map<String, Object> properties = new LinkedHashMap<>();
-		properties.put("TableName", tableName);
+		properties.put("TableName", CloudFormationTemplate.sub("${AWS::StackName}-" + tableName));
 		properties.put("BillingMode", "PROVISIONED");
 		properties.put("AttributeDefinitions", List.of(Map.of("AttributeName", KEY_ATTRIBUTE, "AttributeType", "S")));
 		properties.put("KeySchema", List.of(Map.of("AttributeName", KEY_ATTRIBUTE, "KeyType", "HASH")));
@@ -85,6 +140,7 @@ public class DynamoDbKeyValueStore implements KeyValueStore {
 		template.addResource(logicalId, "AWS::DynamoDB::Table", properties);
 		template.allow(List.of("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"),
 				CloudFormationTemplate.getAtt(logicalId, "Arn"));
+		template.setting(tableSetting(tableName), CloudFormationTemplate.ref(logicalId));
 		template.seed("store-" + tableName, StoreSeedType.TYPE, Map.of(StoreSeedType.TABLE_SETTING, tableName));
 		return logicalId;
 	}

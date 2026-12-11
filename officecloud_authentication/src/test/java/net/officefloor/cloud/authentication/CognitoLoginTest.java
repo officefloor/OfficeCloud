@@ -625,7 +625,7 @@ public class CognitoLoginTest {
 
 	private static long storeExpiry(String key) {
 		return Long.parseLong(dynamoClient()
-				.getItem((request) -> request.tableName(SESSIONS_TABLE).key(Map.of(DynamoDbKeyValueStore.KEY_ATTRIBUTE,
+				.getItem((request) -> request.tableName(sessionsTable()).key(Map.of(DynamoDbKeyValueStore.KEY_ATTRIBUTE,
 						AttributeValue.fromS(key))))
 				.item().get(DynamoDbKeyValueStore.EXPIRES_AT_ATTRIBUTE).n());
 	}
@@ -671,7 +671,7 @@ public class CognitoLoginTest {
 
 			@Override
 			public String getSetting(String name) {
-				return null;
+				return emulator.getDeployment().getSetting(name);
 			}
 
 			@Override
@@ -707,7 +707,14 @@ public class CognitoLoginTest {
 	}
 
 	private static KeyValueStore store() {
-		return new DynamoDbKeyValueStore(dynamoClient(), SESSIONS_TABLE, Clock.systemUTC());
+		return new DynamoDbKeyValueStore(dynamoClient(), sessionsTable(), Clock.systemUTC());
+	}
+
+	/**
+	 * Obtains the sessions table as deployed, named after the stack.
+	 */
+	private static String sessionsTable() {
+		return emulator.getDeployment().getSetting(DynamoDbKeyValueStore.tableSetting(SESSIONS_TABLE));
 	}
 
 	private static MockHttpRequestBuilder post(String path) {
