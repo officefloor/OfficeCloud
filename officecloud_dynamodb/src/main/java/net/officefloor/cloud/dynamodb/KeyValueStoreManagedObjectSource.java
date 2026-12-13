@@ -20,9 +20,12 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * {@link ManagedObjectSource} providing a {@link KeyValueStore} kept in a
  * DynamoDB table.
  * <p>
- * Add one per table. The table is created by
+ * Add one per table. The table is made by the deployment, named after the
+ * stack, on AWS and AWS Emulator alike, and its full name read from
+ * {@link DynamoDbKeyValueStore#tableSetting(String)}. Without a deployment or
+ * the setting, such as a table made by
  * {@link DynamoDbKeyValueStore#createTable(DynamoDbClient, String, long, long)}
- * locally, and by the deployment on AWS.
+ * in a test, the table is named as given.
  *
  * @author Daniel Sagenschneider
  */
@@ -105,9 +108,15 @@ public class KeyValueStoreManagedObjectSource extends AbstractManagedObjectSourc
 	@Override
 	public void start(ManagedObjectExecuteContext<None> context) throws Exception {
 
-		// Ensure what the compile described exists, such as in AWS Emulator
+		// Ensure what the compile described exists, such as in AWS Emulator, then
+		// read the table's full name
+		String table;
 		if (this.deployment != null) {
 			this.deployment.ensureDeployed();
+			table = DynamoDbKeyValueStore.tableName(this.tableName, this.deployment.getSettings()::get);
+		} else {
+			table = DynamoDbKeyValueStore.tableName(this.tableName,
+					(setting) -> System.getenv(AwsDeployment.environmentVariable(setting)));
 		}
 
 		context.addService(new ManagedObjectService<None>() {
@@ -116,7 +125,7 @@ public class KeyValueStoreManagedObjectSource extends AbstractManagedObjectSourc
 			public void startServicing(ManagedObjectServiceContext<None> serviceContext) throws Exception {
 				KeyValueStoreManagedObjectSource source = KeyValueStoreManagedObjectSource.this;
 				source.client = source.clientFactory.get();
-				source.store = new DynamoDbKeyValueStore(source.client, source.tableName, Clock.systemUTC());
+				source.store = new DynamoDbKeyValueStore(source.client, table, Clock.systemUTC());
 			}
 
 			@Override

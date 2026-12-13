@@ -2,6 +2,7 @@ package net.officefloor.cloud.dynamodb;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -74,14 +75,17 @@ public class KeyValueStoreManagedObjectSourceTest {
 		}
 		assertNull(StoreSection.failure, "Should store: " + StoreSection.failure);
 
-		// Confirm the compile described the table, and it was deployed
+		// Confirm the compile described the table, and it was deployed, named
+		// after the stack, so tables of applications never clash
+		String deployed = emulator.getDeployment().getSetting(DynamoDbKeyValueStore.tableSetting(TABLE));
+		assertTrue(deployed.endsWith("-" + TABLE), "Named after the stack: " + deployed);
 		try (DynamoDbClient client = emulator.client(DynamoDbClient.builder())) {
-			DynamoDbKeyValueStore store = new DynamoDbKeyValueStore(client, TABLE, Clock.systemUTC());
+			DynamoDbKeyValueStore store = new DynamoDbKeyValueStore(client, deployed, Clock.systemUTC());
 			assertEquals(Optional.of(Map.of("value", "stored")), store.get("injected"));
-			TableDescription table = client.describeTable((request) -> request.tableName(TABLE)).table();
+			TableDescription table = client.describeTable((request) -> request.tableName(deployed)).table();
 			assertEquals(5L, table.provisionedThroughput().readCapacityUnits());
 			assertEquals(5L, table.provisionedThroughput().writeCapacityUnits());
-			assertEquals(TimeToLiveStatus.ENABLED, client.describeTimeToLive((request) -> request.tableName(TABLE))
+			assertEquals(TimeToLiveStatus.ENABLED, client.describeTimeToLive((request) -> request.tableName(deployed))
 					.timeToLiveDescription().timeToLiveStatus());
 		}
 	}
@@ -110,7 +114,9 @@ public class KeyValueStoreManagedObjectSourceTest {
 		CloudFormationTemplate template = collect.getTemplate();
 		CloudFormationTemplate.Resource table = template.getResources().get("TableCompiledTable");
 		assertEquals("AWS::DynamoDB::Table", table.getType());
-		assertEquals("compiled-table", table.getProperties().get("TableName"));
+		assertEquals(CloudFormationTemplate.sub("${AWS::StackName}-compiled-table"), table.getProperties().get("TableName"));
+		assertEquals(Map.of(DynamoDbKeyValueStore.tableSetting("compiled-table"), CloudFormationTemplate.ref("TableCompiledTable")),
+				template.getSettings());
 		assertEquals("PROVISIONED", table.getProperties().get("BillingMode"));
 		assertEquals(Map.of("ReadCapacityUnits", 3L, "WriteCapacityUnits", 5L),
 				table.getProperties().get("ProvisionedThroughput"));

@@ -125,7 +125,9 @@ public class CognitoTemplateTest {
 
 		// Ids the running application reads
 		assertEquals(Set.of(CognitoUserPoolDeployment.userPoolIdSetting("officecloud"),
-				CognitoUserPoolDeployment.clientIdSetting("officecloud")), template.getSettings().keySet());
+				CognitoUserPoolDeployment.clientIdSetting("officecloud"),
+				net.officefloor.cloud.dynamodb.DynamoDbKeyValueStore.tableSetting("app_sessions")),
+				template.getSettings().keySet());
 		assertEquals(Set.of(CognitoUserPoolDeployment.AfterUserPool.TYPE, CognitoUsersDeployment.TYPE),
 				Set.copyOf(template.getAfterDeployments().values().stream().map((work) -> work.getType()).toList()),
 				"MFA, client secret and provider details after, then the users");

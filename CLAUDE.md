@@ -35,7 +35,7 @@ So every default in OfficeCloud must fit inside AWS Always Free allowances, and 
 ## OfficeFloor
 
 * Source: `~/OfficeFloor` locally, and https://github.com/officefloor/OfficeFloor.
-* Released version: 4.0.2 on Maven Central, group `net.officefloor`.
+* Version used: 4.1.0, built on this computer by OfficeBootstrap's `build-all.sh` until it is released. The latest on Maven Central is 4.0.2, group `net.officefloor`.
 * Java 17 is the lowest supported version. Code must compile and run on JDK 17.
 * Maven 3.9.x. Source is tab indented. Match the surrounding style.
 * Good examples of managed object sources to follow:

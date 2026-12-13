@@ -28,7 +28,7 @@ The tools that build, deploy and run applications locally are in [OfficeBuild](h
 | Document | What it holds |
 | --- | --- |
 | [Decisions](decisions.md) | Every decision, and the open questions |
-| [Milestone 1: emulator spike](milestone-1-emulator-spike.md) | The next piece of work |
+| [Milestone 1: emulator spike](milestone-1-emulator-spike.md) | The emulator spike, done |
 | [AWS Emulator](aws-emulator.md) | Emulator facts, limits and Java set up |
 | [AWS services](aws-services.md) | Services, free allowances and design rules |
 | [Environments and secrets](environments-and-secrets.md) | Local and production, UAT later, accounts and secrets |
@@ -61,7 +61,7 @@ The tools that build, deploy and run applications locally are in [OfficeBuild](h
 | Database | Standard JDBC `DataSource`, used through JPA | Aurora DSQL | JDBC, PostgreSQL driver, HikariCP, Hibernate, IAM token from the AWS SDK | PostgreSQL 16 in Docker, reached the same way, until AWS Emulator's DSQL runs JPA |
 | Sign in | Current user | Cognito, Essentials tier | AWS SDK sign in, with tokens held in sessions on the server | AWS Emulator |
 | File storage | File store | S3 | AWS SDK for Java 2.x | AWS Emulator |
-| Email | Email sender, and later an email inbox the application answers customers from (open question 41) | SES | AWS SDK for Java 2.x | AWS Emulator |
+| Email | Email sender, and later an email inbox the application answers customers from, designed in OfficeAssistant's `docs/lifecycle.md` | SES | AWS SDK for Java 2.x | AWS Emulator |
 | Hosting | None. The application is unchanged | Lambda, with a function URL reached only through CloudFront, with WAF rules, from `officecloud_lambda`. A front end adds its files to the same CloudFront distribution. ECS may come later for steady heavy traffic, as `officecloud_ecs`, with its own networking (open question 36) | OfficeCloud's own Lambda HTTP server, on `aws-lambda-java-core` | A plain Java web server, such as `officeserver_default` |
 | Deployment | CloudFormation model, filled in while compiling | CloudFormation | CloudFormation template, deployed through change sets with AWS SDK for Java 2.x | The same model, created in AWS Emulator by `AwsEmulatorExtension` |
 
@@ -80,18 +80,20 @@ Each capability is an OfficeFloor managed object.
 A function declares what it needs as a parameter. OfficeFloor injects it.
 The function never knows which cloud, or which environment, it runs in.
 
-An illustration. The exact OfficeFloor API is settled during implementation.
+For example, giving the signed in user an address to upload a receipt to, straight to S3:
 
 ```java
 public class UploadReceipt {
 
-    public void upload(CurrentUser user, FileStore files, EmailSender email, ReceiptUpload upload) {
-        String key = files.put("receipts/" + user.getId() + "/" + upload.getName(), upload.getContent());
-        email.send(Email.builder().to(user.getEmail()).subject("Receipt saved")
-                .text("We saved " + upload.getName()).build());
+    public void upload(@HttpPathParameter("order") String order, CognitoClaims user, FileStore files,
+            ObjectResponse<String> response) {
+        String key = FileStore.checkKey("receipts/" + user.getSubject() + "/" + order + ".pdf");
+        response.send(files.uploadUrl(key, "application/pdf", 1_000_000, Duration.ofMinutes(10)).toString());
     }
 }
 ```
+
+The key is built from what the application knows, never from a name the person typed. Each component's guide, its `description.md`, has the full examples.
 
 **Existing OfficeFloor modules to reuse.**
 
@@ -130,7 +132,7 @@ Nothing runs: compiling is enough.
     * **Secrets.** Each secret the application needs, never its value: a key made on first deployment, or one the developer gives from their local secrets file. CloudFormation cannot create secure strings, so they are written after the stack.
     * **Steps.** Anything else CloudFormation cannot do, run around the change set.
 4. Each component of the application describes itself with the plugin for its own build tools: OfficeFloor while compiling, a front end through a Vite plugin, and later other technologies the same way. Each writes its definition in one shared format, carried in what it builds.
-5. One key command loads every component's definition, from folders of the repository or from built components, into one model. It works out the shared parts together, such as the distribution, the web ACL, the alarms and each application's role, and fails clearly when a shared limit is passed. Shared resources, such as one user pool, are described once, and differing ones are a conflict. See open question 44 in [decisions](decisions.md).
+5. One key command loads every component's definition, from folders of the repository or from built components, into one model. It works out the shared parts together, such as the distribution, the web ACL, the alarms and each application's role, and fails clearly when a shared limit is passed. Shared resources, such as one user pool, are described once, and differing ones are a conflict. See Component definitions in [decisions](decisions.md).
 6. The API module, `officecloud_lambda`, adds a Lambda function, its function URL and one IAM role for each application, and turns WAF on. Each component adds its own WAF rules, such as sign in adding its rate rules. All APIs and the front end share one CloudFront distribution and one web ACL. AWS creates a web ACL for CloudFront only in `us-east-1`, so a deployment is three stacks: the web ACL in `us-east-1` first, then the application's own stack with the distribution, then the CloudFront plan and the alarm on requests in `us-east-1`, as they need the distribution. Each stack takes the outputs of the stacks before it as parameters. Work after deployment is saved as data, its type and settings, and the deployer runs it with the `AfterDeploymentType` the owning module registers through `ServiceLoader`.
 7. The template is written out, so it can be read, reviewed and kept with the code.
 8. It is deployed through a CloudFormation change set. The change set is shown in plain words before it runs.
@@ -158,18 +160,11 @@ The running application reads the ids as settings: environment variables on AWS,
 
 * **Secrets are not in the template.** CloudFormation cannot create Parameter Store secure strings. Secrets are written through the API at deployment, from the developer's local secrets file. The template only grants read access to them.
 * **Code upload.** The application's jar must be in S3 before the stack can use it. A small bootstrap stack creates a deployment bucket once per account. The jar is uploaded there, then the application stack refers to it.
-* **Environments.** Production, and UAT when added later, are separate stacks, in separate accounts. Suggested: the same application and build, compiled per environment into its own concrete template, with per environment values as OfficeFloor override properties. See open question 37 in [decisions](decisions.md).
+* **Environments.** Production, and UAT when added later, are separate stacks, in separate accounts. Suggested: the same application and build, compiled per environment into its own concrete template, with per environment values as OfficeFloor override properties. See Configuring the deployment in [decisions](decisions.md).
 * **Cognito tier.** The user pool's tier is set to Essentials explicitly, never left to default. All user pool and app client settings come from `CognitoUserPoolSettings`, shared by the emulator set up and the template. See open question 28 in [decisions](decisions.md).
 
 **How it is run.**
-Two Maven plugins: `officecloud-maven-plugin`, whose goal `describe` writes each component's definition while it builds, and OfficeBuild's `officebuild-maven-plugin`, which assembles and deploys. As first planned, with two goals:
-
-| Goal | Does |
-| --- | --- |
-| `template` | Writes the CloudFormation template for an environment |
-| `deploy` | Uploads the code, writes secrets, and deploys the template through a change set |
-
-OfficeAssistant calls the same Java API rather than the plugin.
+Two Maven plugins: `officecloud-maven-plugin`, whose goal `describe` writes each component's definition while it builds, and OfficeBuild's `officebuild-maven-plugin`, which assembles and deploys. Assembling, deploying and running locally are in OfficeBuild's `docs/design.md`.
 
 ## Environments
 
@@ -255,7 +250,7 @@ OfficeCloud handles all of this, so a developer only sets "local".
 Maven Central limits each organisation's monthly file count, and all OfficeFloor projects share one organisation.
 Fewer, larger modules keep releases small.
 
-Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemulator` for emulator test support, `officecloud_secrets` for secrets, `officecloud_database` for the database through JPA, `officecloud_dynamodb` for the key value store, and `officecloud_authentication` for sign in. The rest is a suggested default.
+Built: `bom` and `officecloud` as the parent build, `officecloud_cloudformation`, `officecloud_awsemulator`, `officecloud_secrets`, `officecloud_database`, `officecloud_dynamodb`, `officecloud_email`, `officecloud_storage`, `officecloud_authentication`, `officecloud_lambda`, `officecloud_maven_plugin` and `frontend/vite-plugin`. Each holds its own generic interface. The rest is for later.
 
 | Module | Contents |
 | --- | --- |
@@ -268,20 +263,13 @@ Decided so far: `bom` and `officecloud` as the parent build, `officecloud_awsemu
 | `officecloud_authentication` | `CognitoLogin` for sign in, refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, standard sign in endpoints, sign in through third party providers in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, and MFA with an authenticator app, invitations by an administrator, sign up with a CAPTCHA behind the generic `Captcha` interface, password reset, and `CognitoExtension` with `LocalHostedLogin`, `Totp`, `CognitoMailbox` and `AltchaSolver` for tests. Simpler than Spring Security |
 | `officecloud_email` | The generic `EmailSender` interface and `Email`, `EmailSenderManagedObjectSource` sending through SES, `SesAccountSettings` so addresses that bounce or complain are not mailed again, and `EmailExtension` with `ReceivedEmail` to verify a domain and receive sent email in AWS Emulator for tests. Optional, as SES charges for every email |
 | `officecloud_storage` | The generic `FileStore` interface, `FileStoreManagedObjectSource` keeping files in a private S3 bucket it describes while compiling, with presigned addresses so large files go directly between the browser and S3. Tested with only `AwsEmulatorExtension`. Optional, as S3 charges for storage |
-| `officecloud_api` | The generic interfaces. No cloud dependencies |
 | `officecloud_cloudformation` | The CloudFormation model each module fills in while compiling, and writing it as a template |
-| `officecloud_lambda` | The Lambda HTTP server, `OfficeCloudLambda`, with handler `net.officefloor.cloud.lambda.OfficeCloudLambda::handleRequest`. It takes function URL events, payload version 2.0, with no `aws-lambda-java-core` needed, sends each cookie separately, never sends stack traces, logs nothing about requests, and refuses response bodies over 4 MB, as Lambda allows 6 MB once base64 encoded. Off Lambda it hands over to OfficeFloor's own HTTP server. Tested in the JVM, and end to end in AWS's Lambda Java image. `LambdaDeployment` describes its hosting while compiling for a deployment, see open question 39 in [decisions](decisions.md): the function, role, log group, function URL, its origin on the shared CloudFront distribution, `FrontDoor`. `UsageEndpoint` records how the front end is used, at `POST /api/alive`, as a line of JSON for each event in the function's log, see Usage metrics in [decisions](decisions.md). Still to build: the WAF rules and the CloudFront Free plan |
+| `officecloud_lambda` | The Lambda HTTP server, `OfficeCloudLambda`, with handler `net.officefloor.cloud.lambda.OfficeCloudLambda::handleRequest`. It takes function URL events, payload version 2.0, with no `aws-lambda-java-core` needed, sends each cookie separately, never sends stack traces, logs nothing about requests, and refuses response bodies over 4 MB, as Lambda allows 6 MB once base64 encoded. Off Lambda it hands over to OfficeFloor's own HTTP server. Tested in the JVM, and end to end in AWS's Lambda Java image. `LambdaDeployment` describes its hosting while compiling for a deployment, see Lambda hosting defaults in [decisions](decisions.md): the function, role, log group, function URL, its origin on the shared CloudFront distribution, `FrontDoor`. `UsageEndpoint` records how the front end is used, at `POST /api/alive`, as a line of JSON for each event in the function's log, see Usage metrics in [decisions](decisions.md). It also describes the WAF rules, the CloudFront Free plan and the alarm on requests, see their row in [decisions](decisions.md) |
 | `officecloud_ecs` | Later, if needed. The choice to `officecloud_lambda`: container hosting with its load balancer, networking, task role and the same WAF rules |
-| `officecloud_watch` | Later. Gathers what each component's CloudWatch alarms report and turns it into alerts the owner can act on, in plain words, with what to consider and a way to get help. See open question 42 in [decisions](decisions.md) |
-| `officecloud_aws` | The other AWS implementations, the deploy tool, emulator support and trust store handling |
-| `officecloud_test` | JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
-| `officebuild_deployer` | Deploys an application into an AWS account from the files the key command writes, through CloudFormation change sets, and removes it again. Java API `Deployer`, used by the Maven goals and later OfficeAssistant. Uploads each component's built artifact: a function's code archive to a code bucket in a small stack of its own, and a front end's files to its bucket. Gives each stack the outputs of those before, gives the application its address once CloudFront does, writes the secrets, runs the work after deployment. Removing empties the buckets, turns off the database's deletion protection, and deletes only the secrets the application declared. Signs in through a profile, such as one from `aws login` or IAM Identity Center. Setting up the AWS accounts themselves is OfficeCloud's too, a setup step still to build, open question 45 in decisions |
-| `officebuild_mcp` | An MCP server any AI agent can use, running in OfficeAssistant's container and reached by the AI container over the Docker network, in the application's project: `java -jar officebuild_mcp-<version>-server.jar <project folder>`. It coordinates the MCP servers of the application's other components, such as a front end, listed in `officecloud.json`, starting each as a child, passing their tools through named by component, and building each through the agreed tool `officecloud_build`. Tools `check`, building and testing every component then the back end, `build`, `deploy`, which builds every component first, `destroy` and `add_user`, each running the OfficeCloud goals with Maven in the module that configures the application, and answering in plain words with what the agent needs next, such as the address. Progress is reported while Maven runs. Passwords are typed by the person on a page of the server's own on the container's `127.0.0.1`, behind an unguessable address that answers once, shown in OfficeAssistant's Chromium browser through xpra. They reach Maven only as environment variables, never through the AI model |
-| `officecloud_maven_plugin` | Artifact `officecloud-maven-plugin`. Goal `officecloud:describe` writes an OfficeFloor application's component definition into its jar while building, compiling the application in a JVM of its own with the application's class path, as OfficeFloor compiles generated code that must see it. Settings given to the build as `-Dofficecloud.*` are passed on. Its other goals moved to OfficeBuild's `officebuild-maven-plugin`, described here until OfficeBuild has its own design. The key command, goal `officebuild:assemble`, puts the application together from its components' definitions and writes the stacks and their manifest to `target/officebuild/<environment>`. Goal `officebuild:deploy`, run in the back end's project, runs the key command, packages that project's code archive with its classes at the top and its libraries in `lib/`, the same archive for the same build, then deploys with `officebuild_deployer`, writing the address to `deployed.json`. Goal `officebuild:destroy` removes it again. Both take `officebuild.application`, `officebuild.region` and `officebuild.profile`. Secrets to provide come from environment variables named `OFFICECLOUD_SECRET_<NAME>`. What the work after deployment asks, such as the first administrator's user name and password, comes from environment variables such as `OFFICECLOUD_ADMINISTRATOR_PASSWORD`, or is asked at the terminal, a password never shown and typed twice. Goal `officebuild:user` adds a user to the deployed application, or sets a new password for one, optionally as an administrator, with no email |
+| `officecloud_test` | Later, if needed. JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
+| `officecloud_maven_plugin` | Artifact `officecloud-maven-plugin`. Goal `officecloud:describe` writes an OfficeFloor application's component definition into its jar while building, compiling the application in a JVM of its own with the application's class path, as OfficeFloor compiles generated code that must see it. Settings given to the build as `-Dofficecloud.*` are passed on. Its other goals moved to OfficeBuild's `officebuild-maven-plugin`, described in OfficeBuild's `docs/design.md` |
 | `frontend/vite-plugin` | npm package `@officefloor/officecloud-vite`. Describes a front end's infrastructure while Vite builds it, writing its definition into the bundle: its private bucket, origin access control, the CloudFront Function for its own routes, its place as the default origin, and its content security policy sources. Adds `alive.js` to the built page, recording how the front end is used, sent only to the application's own `/api/alive`, turned off with `alive: false`. Works in any Vite build, including TanStack's |
 | `tutorials` | Runnable tutorial projects. Not released to Maven Central |
-
-If `officecloud_aws` grows too large for fast Lambda start, split it per capability later.
 
 Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at `1.0.0`. See [Open questions](#open-questions).
 
@@ -321,17 +309,17 @@ Each tutorial is a runnable project in `tutorials`, tested in the build, so the 
 
 ## Milestones
 
-| # | Milestone | Done when |
-| --- | --- | --- |
-| 0 | Repository | Public repository, Apache 2.0 licence, parent build, CI building on JDK 17 |
-| 1 | Emulator spike | Answers: does Java work with the emulator certificate, is DSQL emulated, how well is Cognito emulated, how well does the emulator handle CloudFormation. The answers shape everything after |
-| 2 | Deployment and Lambda | The CloudFormation model filled in while compiling, the test extension creating it in AWS Emulator, the template writer, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change |
-| 3 | Configuration and secrets | Both interfaces, AWS implementations, their part of the model and conformance tests. Every later capability uses them |
-| 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented |
-| 5 | Sign in | Current user from Cognito access tokens, locally and on AWS. Hosted sign in pages once the emulator supports them |
-| 6 | File storage and email | S3 and SES |
-| 7 | Cold start | Cold start measured on Lambda, with and without SnapStart |
-| 8 | First release | Site live at cloud.officefloor.net with tutorials. Version 1.0.0 on Maven Central |
+| # | Milestone | Done when | Status |
+| --- | --- | --- | --- |
+| 0 | Repository | Public repository, Apache 2.0 licence, parent build, CI building on JDK 17 | Done |
+| 1 | Emulator spike | Answers: does Java work with the emulator certificate, is DSQL emulated, how well is Cognito emulated, how well does the emulator handle CloudFormation. The answers shape everything after | Done |
+| 2 | Deployment and Lambda | The CloudFormation model filled in while compiling, the test extension creating it in AWS Emulator, the template writer, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change | Done. Assembling and deploying moved to OfficeBuild |
+| 3 | Configuration and secrets | Both interfaces, AWS implementations, their part of the model and conformance tests. Every later capability uses them | Secrets done. Configuration and the conformance tests not built |
+| 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented | Built. Waits on the emulator's DSQL, open question 52 |
+| 5 | Sign in | Current user from Cognito access tokens, locally and on AWS. Hosted sign in pages once the emulator supports them | Done |
+| 6 | File storage and email | S3 and SES | Done |
+| 7 | Cold start | Applications run on Lambda in AWS | Done, by deploying through OfficeAssistant. SnapStart only if needed, open question 7 |
+| 8 | First release | Site live at cloud.officefloor.net with tutorials. Version 1.0.0 on Maven Central | Not started |
 
 Deployment and Lambda come early, because every capability adds its infrastructure to the model.
 Configuration and secrets come next, because every other capability reads its settings through them.
