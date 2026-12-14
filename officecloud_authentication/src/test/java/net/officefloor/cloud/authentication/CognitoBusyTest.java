@@ -104,13 +104,8 @@ public class CognitoBusyTest {
 
 	@AfterAll
 	public static void stopServer() throws Exception {
-		try {
-			if (officeFloor != null) {
-				officeFloor.close();
-			}
-		} finally {
-			// Thread local, so would leak into the test classes run after
-			DynamoDbConnect.setDynamoDbClientFactory(null);
+		if (officeFloor != null) {
+			officeFloor.close();
 		}
 	}
 
