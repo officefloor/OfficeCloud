@@ -87,6 +87,13 @@ public class CognitoLogin {
 
 		final CognitoHostedLogin hostedLogin;
 
+		/**
+		 * Issuer also accepted when run locally against AWS Emulator, which names
+		 * its own address in some releases and AWS's issuer in others, or
+		 * <code>null</code> on AWS.
+		 */
+		String localIssuer = null;
+
 		String mfaIssuer = "OfficeCloud";
 
 		boolean isSignUpEnabled = false;
@@ -119,6 +126,21 @@ public class CognitoLogin {
 	 */
 	public static String getAwsIssuer(String userPoolId) {
 		return "https://cognito-idp." + getRegion(userPoolId) + ".amazonaws.com/" + userPoolId;
+	}
+
+	/**
+	 * Obtains the issuer of AWS Emulator's own tokens, in releases naming its own
+	 * address: <code>127.0.0.1</code>, even when reached as
+	 * <code>localhost</code>, as a function run locally reaches it.
+	 *
+	 * @param endpoint   Endpoint of the emulator.
+	 * @param userPoolId User pool identifier.
+	 * @return Issuer.
+	 */
+	public static String getEmulatorIssuer(java.net.URI endpoint, String userPoolId) {
+		String host = "localhost".equalsIgnoreCase(endpoint.getHost()) ? "127.0.0.1" : endpoint.getHost();
+		return endpoint.getScheme() + "://" + host + ((endpoint.getPort() >= 0) ? ":" + endpoint.getPort() : "") + "/"
+				+ userPoolId;
 	}
 
 	/**
@@ -807,7 +829,9 @@ public class CognitoLogin {
 	 * @throws IllegalArgumentException If the claims are not acceptable.
 	 */
 	public List<String> checkClaims(CognitoClaims claims) throws IllegalArgumentException {
-		if (!this.service.issuer.equals(claims.getIssuer())) {
+		String issuer = claims.getIssuer();
+		if (!this.service.issuer.equals(issuer)
+				&& ((this.service.localIssuer == null) || !this.service.localIssuer.equals(issuer))) {
 			throw new IllegalArgumentException("Token is not from this user pool");
 		}
 		if (!CognitoClaims.ACCESS_TOKEN_USE.equals(claims.getTokenUse())) {

@@ -251,8 +251,7 @@ public class CognitoLoginManagedObjectSource
 			}
 		}
 
-		// Issuer of the tokens
-		// AWS Emulator names AWS's own issuer, as Cognito does
+		// Issuer of the tokens: AWS's own, as Cognito names it
 		String tokenIssuer = (this.issuer != null) ? this.issuer : CognitoLogin.getAwsIssuer(poolId);
 
 		// Connection to Cognito
@@ -276,6 +275,13 @@ public class CognitoLoginManagedObjectSource
 		this.service = new CognitoLogin.Service(client, poolId, appClientId, this.clientSecretName, tokenIssuer,
 				this.providers, this.hostedLogin);
 		this.service.mfaIssuer = this.mfaIssuer;
+		if (this.issuer == null) {
+			// Run locally, AWS Emulator names its own address in some releases
+			java.util.Optional<java.net.URI> endpoint = client.serviceClientConfiguration().endpointOverride();
+			if (endpoint.isPresent()) {
+				this.service.localIssuer = CognitoLogin.getEmulatorIssuer(endpoint.get(), poolId);
+			}
+		}
 		this.service.isSignUpEnabled = this.isSignUpEnabled;
 		this.service.adminRole = this.adminRole;
 
