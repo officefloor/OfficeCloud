@@ -293,6 +293,42 @@ public final class Migrations {
 	}
 
 	/**
+	 * Indicates whether SQL changes only data, as seed data must, the schema
+	 * coming only from the migrations.
+	 *
+	 * @param script SQL.
+	 * @return Line of the first statement that is not a change to data, or
+	 *         <code>0</code> if all are.
+	 */
+	static int firstNotData(String script) {
+		StringBuilder blanked = new StringBuilder(script);
+		Matcher quoted = COMMENTS_AND_QUOTES.matcher(script);
+		while (quoted.find()) {
+			for (int i = quoted.start(); i < quoted.end(); i++) {
+				if (blanked.charAt(i) != '\n') {
+					blanked.setCharAt(i, ' ');
+				}
+			}
+		}
+		String text = blanked.toString();
+		int start = 0;
+		while (start < text.length()) {
+			int end = text.indexOf(';', start);
+			if (end < 0) {
+				end = text.length();
+			}
+			String statement = text.substring(start, end);
+			String trimmed = statement.strip();
+			if (!trimmed.isEmpty() && !DATA_CHANGE.matcher(trimmed).find()) {
+				int offset = start + statement.indexOf(trimmed);
+				return 1 + (int) text.substring(0, offset).chars().filter((c) -> c == '\n').count();
+			}
+			start = end + 1;
+		}
+		return 0;
+	}
+
+	/**
 	 * Creates the {@link MigrationException} for a migration DSQL refuses.
 	 */
 	private static MigrationException refused(String name, int line, String what) {

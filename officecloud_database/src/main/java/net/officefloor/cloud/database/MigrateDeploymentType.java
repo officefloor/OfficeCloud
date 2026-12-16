@@ -82,6 +82,14 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 			return List.of();
 		}
 		if (context.getEndpoint().isPresent()) {
+
+			// Locally, the PostgreSQL standing in for DSQL, so seed data loads after
+			DatabaseConnect.Target local = DatabaseConnect.isLocal() ? DatabaseConnect.getTarget() : null;
+			if (local != null) {
+				context.progress("Applying the database's migrations");
+				return DatabaseMigration.migrate(localDataSource(local), migrations.forLocalStandIn(),
+						context::progress);
+			}
 			context.progress("Leaving the migrations to the application as it starts, as AWS Emulator's DSQL"
 					+ " can not yet run them");
 			return List.of();
@@ -108,6 +116,25 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 		// Apply the migrations
 		context.progress("Applying the database's migrations");
 		return DatabaseMigration.migrate(dataSource, migrations, context::progress);
+	}
+
+	/**
+	 * Obtains a {@link javax.sql.DataSource} to the PostgreSQL standing in for
+	 * DSQL locally, which accepts any password.
+	 *
+	 * @param target {@link DatabaseConnect.Target}.
+	 * @return {@link javax.sql.DataSource}.
+	 */
+	static javax.sql.DataSource localDataSource(DatabaseConnect.Target target) {
+		PGSimpleDataSource postgres = new PGSimpleDataSource();
+		postgres.setServerNames(new String[] { target.getHost() });
+		postgres.setPortNumbers(new int[] { target.getPort() });
+		postgres.setDatabaseName(DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE);
+		postgres.setProperty(PGProperty.SSL_MODE, target.getSslMode());
+		postgres.setUser(DsqlDataSource.ADMIN_USERNAME);
+		postgres.setPassword("local");
+		postgres.setApplicationName("OfficeCloud");
+		return postgres;
 	}
 
 	/*

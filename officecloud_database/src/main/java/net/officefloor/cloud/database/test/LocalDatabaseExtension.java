@@ -1,8 +1,7 @@
 package net.officefloor.cloud.database.test;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
-import java.util.List;
+import java.time.Duration;
 
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.AfterEachCallback;
@@ -11,19 +10,12 @@ import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
-import com.github.dockerjava.api.model.ExposedPort;
-import com.github.dockerjava.api.model.HostConfig;
-import com.github.dockerjava.api.model.PortBinding;
-import com.github.dockerjava.api.model.Ports.Binding;
-
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
 import net.officefloor.cloud.database.DatabaseConnect;
-import net.officefloor.cloud.database.DsqlDeployment;
 import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
-import net.officefloor.cloud.database.DsqlDataSource;
+import net.officefloor.cloud.database.DsqlDeployment;
+import net.officefloor.cloud.database.local.LocalDatabase;
 import net.officefloor.compile.properties.PropertyConfigurable;
-import net.officefloor.docker.test.DockerContainerInstance;
-import net.officefloor.docker.test.OfficeFloorDockerUtil;
 
 /**
  * <p>
@@ -32,8 +24,9 @@ import net.officefloor.docker.test.OfficeFloorDockerUtil;
  * <p>
  * The connection path is the same as on AWS: the AWS SDK makes a DSQL token
  * from AWS Emulator's keys, and JDBC connects with it. The database itself is
- * PostgreSQL 16 in Docker, as AWS Emulator's DSQL cannot yet run the SQL JPA
- * sends. It accepts any token, and is reachable from this machine only.
+ * the {@link LocalDatabase}, PostgreSQL 16 installed or in Docker, as AWS
+ * Emulator's DSQL cannot yet run the SQL JPA sends. It accepts any token, and
+ * is reachable from this machine only.
  *
  * <pre>
  * &#64;RegisterExtension
@@ -57,24 +50,14 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 	public static final int DEFAULT_PORT = 5433;
 
 	/**
-	 * PostgreSQL image. DSQL is compatible with PostgreSQL 16.
-	 */
-	public static final String IMAGE_NAME = "postgres";
-
-	/**
-	 * PostgreSQL image tag.
-	 */
-	public static final String TAG_NAME = "16";
-
-	/**
 	 * Endpoint of the local database.
 	 */
-	public static final String ENDPOINT = "127.0.0.1";
+	public static final String ENDPOINT = LocalDatabase.HOST;
 
 	/**
-	 * Seconds to wait for the database to be ready.
+	 * Longest to wait for the database to be ready.
 	 */
-	private static final int START_TIMEOUT = 60;
+	private static final Duration START_TIMEOUT = Duration.ofSeconds(60);
 
 	/**
 	 * AWS Emulator, for the keys and Region used to make tokens.
@@ -89,7 +72,7 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 	/**
 	 * Running database.
 	 */
-	private DockerContainerInstance container;
+	private LocalDatabase database;
 
 	/**
 	 * Indicates if run for each test.
@@ -146,8 +129,17 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 	 * @throws Exception If fails to connect.
 	 */
 	public Connection getConnection() throws Exception {
-		return DriverManager.getConnection("jdbc:postgresql://" + ENDPOINT + ":" + this.port + "/"
-				+ DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE, DsqlDataSource.ADMIN_USERNAME, "local");
+		return this.database.getConnection();
+	}
+
+	/**
+	 * Removes all in the database, its tables and Flyway's history, so the
+	 * migrations are applied again from the start.
+	 *
+	 * @throws Exception If fails to clear.
+	 */
+	public void clear() throws Exception {
+		this.database.clear();
 	}
 
 	/**
@@ -162,34 +154,10 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 			return;
 		}
 
-		// Start PostgreSQL, reachable from this machine only
-		final String containerName = "officecloud-postgres-" + this.port;
-		this.container = OfficeFloorDockerUtil.ensureContainerAvailable(containerName, IMAGE_NAME, TAG_NAME,
-				(docker, imageName) -> docker.createContainerCmd(imageName).withName(containerName)
-						.withEnv("POSTGRES_USER=" + DsqlDataSource.ADMIN_USERNAME,
-								"POSTGRES_DB=" + DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE,
-								"POSTGRES_HOST_AUTH_METHOD=trust")
-						.withExposedPorts(ExposedPort.tcp(5432))
-						.withHostConfig(HostConfig.newHostConfig()
-								.withPortBindings(new PortBinding(Binding.bindIpAndPort(ENDPOINT, this.port),
-										ExposedPort.tcp(5432)))
-								.withSecurityOpts(List.of("no-new-privileges"))));
-
-		// Wait for the database to be ready
-		this.container.connectToDockerInstance(() -> {
-			long endTime = System.currentTimeMillis() + (START_TIMEOUT * 1000L);
-			Exception last = null;
-			while (System.currentTimeMillis() < endTime) {
-				try (Connection connection = this.getConnection()) {
-					connection.createStatement().execute("SELECT 1");
-					return null;
-				} catch (Exception ex) {
-					last = ex;
-					Thread.sleep(250);
-				}
-			}
-			throw new IllegalStateException("Local database not ready within " + START_TIMEOUT + " seconds", last);
-		});
+		// Start afresh, so nothing left by another run decides what is tried
+		LocalDatabase.stop(this.port);
+		this.database = LocalDatabase.ensureRunning(LocalDatabase.getConfiguredMode(), this.port, START_TIMEOUT,
+				System.out::println);
 
 		// Make tokens with the emulator's keys
 		DatabaseConnect.setAwsDetails(
@@ -200,29 +168,18 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 		// here, as the emulator's DSQL cannot yet run JPA
 		this.emulator.adjust(DsqlDeployment.CLUSTER_TYPE,
 				(properties) -> properties.put("DeletionProtectionEnabled", false));
-		DatabaseConnect.setTarget(new DatabaseConnect.Target(ENDPOINT, this.port, "disable"));
+		DatabaseConnect.setTarget(this.database.getTarget());
 
 		// No deploy applies the migrations, so the application applies them
 		DatabaseConnect.setLocal(true);
 	}
 
 	/**
-	 * Removes all in the database, its tables and Flyway's history, so the
-	 * migrations are applied again from the start.
-	 *
-	 * @throws Exception If fails to clear.
-	 */
-	public void clear() throws Exception {
-		try (Connection connection = this.getConnection()) {
-			connection.createStatement().execute("DROP SCHEMA public CASCADE");
-			connection.createStatement().execute("CREATE SCHEMA public");
-		}
-	}
-
-	/**
 	 * Stops the database.
+	 *
+	 * @throws Exception If fails to stop.
 	 */
-	protected void stop() {
+	protected void stop() throws Exception {
 
 		// Avoid stopping if emulator skipped
 		if (AbstractAwsEmulatorConnectJunit.isSkipAwsEmulator()) {
@@ -230,11 +187,9 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 		}
 
 		try {
-			if (this.container != null) {
-				this.container.close();
-			}
+			LocalDatabase.stop(this.port);
 		} finally {
-			this.container = null;
+			this.database = null;
 			DatabaseConnect.setAwsDetails(null);
 			DatabaseConnect.setTarget(null);
 			DatabaseConnect.setLocal(false);

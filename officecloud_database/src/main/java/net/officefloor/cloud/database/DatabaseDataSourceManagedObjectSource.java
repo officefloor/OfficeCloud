@@ -192,6 +192,7 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 					MigrateDeploymentType.describe(this.deployment.getTemplate(), this.cluster, this.username,
 							this.migrations);
 				}
+				DatabaseSeedType.describe(this.deployment.getTemplate(), this.cluster);
 			}
 		}
 
