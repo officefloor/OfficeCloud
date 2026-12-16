@@ -167,6 +167,40 @@ public class DatabaseConnect {
 	}
 
 	/**
+	 * Whether the database is the PostgreSQL standing in for DSQL locally.
+	 */
+	private static final ThreadLocal<Boolean> localOverride = new ThreadLocal<>();
+
+	/**
+	 * <p>
+	 * Marks the database as the PostgreSQL standing in for DSQL locally, for the
+	 * current thread.
+	 * <p>
+	 * The data source then applies the migrations as it starts, refusing what
+	 * DSQL refuses, as there is no deploy to apply them. On AWS they are applied
+	 * once for each deploy, never as the application starts.
+	 *
+	 * @param isLocal <code>true</code> if the local stand in.
+	 */
+	public static void setLocal(boolean isLocal) {
+		if (isLocal) {
+			localOverride.set(Boolean.TRUE);
+		} else {
+			localOverride.remove();
+		}
+	}
+
+	/**
+	 * Indicates whether the database is the PostgreSQL standing in for DSQL
+	 * locally.
+	 *
+	 * @return <code>true</code> if the local stand in.
+	 */
+	public static boolean isLocal() {
+		return Boolean.TRUE.equals(localOverride.get());
+	}
+
+	/**
 	 * Obtains the DSQL endpoint of a cluster on AWS.
 	 *
 	 * @param identifier Cluster identifier.

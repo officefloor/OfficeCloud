@@ -33,6 +33,7 @@ import software.amazon.awssdk.services.dsql.model.GetClusterResponse;
 import software.amazon.awssdk.services.dsql.DsqlClient;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.AfterDeploymentWork;
 import java.util.Set;
 import java.util.Map;
 import java.util.List;
@@ -100,9 +101,9 @@ public class DatabaseJpaTest {
 			assertEquals(new BigDecimal("1.50"), rs.getBigDecimal("amount"), "Should keep decimal scale");
 		}
 
-		// Find through JPA (schema is kept, as only created on start up)
+		// Find through JPA, starting again with the migrations already applied
 		NoteSection.found = null;
-		try (OfficeFloor officeFloor = compile(false)) {
+		try (OfficeFloor officeFloor = compile()) {
 			CompileOfficeFloor.invokeProcess(officeFloor, "SECTION.find", id);
 		}
 		Note found = NoteSection.found;
@@ -149,13 +150,21 @@ public class DatabaseJpaTest {
 		assertEquals(List.of("dsql:DbConnectAdmin"), template.getStatements().get(0).getActions());
 		assertEquals(CloudFormationTemplate.getAtt("ClusterDatabase", "ResourceArn"),
 				template.getStatements().get(0).getResource(), "This cluster only");
+
+		// The migrations are applied once for each deploy, from the deployment
+		AfterDeploymentWork migrate = template.getAfterDeployments().get("MigrateDatabase");
+		assertNotNull(migrate, "Should migrate on deploy");
+		assertEquals(MigrateDeploymentType.TYPE, migrate.getType());
+		assertEquals("database", migrate.getSettings().get(MigrateDeploymentType.SETTING_CLUSTER));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> scripts = (Map<String, Object>) migrate.getSettings()
+				.get(MigrateDeploymentType.SETTING_MIGRATIONS);
+		assertEquals(List.of("V1__create_note.sql", "V2__index_note_created.sql"), List.copyOf(scripts.keySet()));
+		assertTrue(((String) scripts.get("V2__index_note_created.sql")).contains("CREATE INDEX ASYNC"),
+				"Saved as written, for DSQL");
 	}
 
 	private static OfficeFloor compile() throws Exception {
-		return compile(true);
-	}
-
-	private static OfficeFloor compile(boolean isCreateSchema) throws Exception {
 		CompileOfficeFloor compile = new CompileOfficeFloor();
 		compile.office((context) -> {
 
@@ -170,9 +179,6 @@ public class DatabaseJpaTest {
 					HibernateJpaManagedObjectSource.class.getName());
 			jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "test");
 			jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
-			if (!isCreateSchema) {
-				jpa.addProperty("jakarta.persistence.schema-generation.database.action", "none");
-			}
 			jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);
 
 			context.addSection("SECTION", NoteSection.class);

@@ -1,6 +1,7 @@
 package net.officefloor.cloud.database;
 
 import java.time.Duration;
+import java.util.logging.Logger;
 
 import javax.sql.DataSource;
 
@@ -128,6 +129,16 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 	private AwsDeployment deployment;
 
 	/**
+	 * Whether the database is the PostgreSQL standing in for DSQL locally.
+	 */
+	private boolean isLocal;
+
+	/**
+	 * {@link Migrations}.
+	 */
+	private Migrations migrations = Migrations.NONE;
+
+	/**
 	 * Longest life of a connection. DSQL ends a connection after one hour.
 	 */
 	private static final Duration MAX_CONNECTION_LIFE = Duration.ofMinutes(50);
@@ -166,12 +177,21 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 		boolean isOnlyDescribing = (this.deployment != null) && this.deployment.isOnlyCollecting();
 		this.aws = isOnlyDescribing ? null : DatabaseConnect.getAwsDetails(this.region);
 		this.target = DatabaseConnect.getTarget();
+		this.isLocal = DatabaseConnect.isLocal();
 
-		// Managed cluster, described for the deployment (no side effects)
+		// The migrations, read now so one of the wrong kind fails as it compiles
+		this.migrations = Migrations.read(mosContext.getClassLoader());
+
+		// Managed cluster, described for the deployment (no side effects), with
+		// its migrations applied once for each deploy
 		if (this.endpoint == null) {
 			this.cluster = mosContext.getProperty(PROPERTY_CLUSTER, DEFAULT_CLUSTER);
 			if (this.deployment != null) {
 				DsqlDeployment.describe(this.deployment.getTemplate(), this.cluster, this.username);
+				if (!this.migrations.isEmpty()) {
+					MigrateDeploymentType.describe(this.deployment.getTemplate(), this.cluster, this.username,
+							this.migrations);
+				}
 			}
 		}
 
@@ -241,6 +261,19 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 
 		// Create the pool now, so it is ready for start up functions (such as JPA)
 		this.dataSource = new HikariDataSource(config);
+
+		// Locally, no deploy applies the migrations, so apply them before JPA
+		// checks the schema, refusing what DSQL refuses
+		if (this.isLocal && !this.migrations.isEmpty()) {
+			Logger logger = context.getLogger();
+			try {
+				DatabaseMigration.migrate(this.dataSource, this.migrations.forLocalStandIn(), logger::info);
+			} catch (MigrationException ex) {
+				this.dataSource.close();
+				this.dataSource = null;
+				throw ex;
+			}
+		}
 
 		// Close the pool on stop
 		context.addService(new ManagedObjectService<None>() {

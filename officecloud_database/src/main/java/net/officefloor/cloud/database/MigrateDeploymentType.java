@@ -1,0 +1,127 @@
+package net.officefloor.cloud.database;
+
+import java.util.List;
+import java.util.Map;
+
+import org.postgresql.PGProperty;
+import org.postgresql.ds.PGSimpleDataSource;
+
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.AfterDeploymentType;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.services.dsql.DsqlClient;
+import software.amazon.awssdk.services.dsql.DsqlServiceClientConfiguration;
+
+/**
+ * <p>
+ * Applies the database's {@link Migrations} to its DSQL cluster, once for each
+ * deploy.
+ * <p>
+ * The migrations are saved in the work's settings while the application
+ * compiles, so the deployer applies them from the deployment alone. On AWS
+ * Emulator, whose DSQL can not yet run them, nothing is applied: running
+ * locally, the application applies them to the PostgreSQL standing in for DSQL
+ * as it starts.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class MigrateDeploymentType implements AfterDeploymentType {
+
+	/**
+	 * Type of the work.
+	 */
+	public static final String TYPE = "database-migrate";
+
+	/**
+	 * Setting naming the logical name of the cluster.
+	 */
+	public static final String SETTING_CLUSTER = "cluster";
+
+	/**
+	 * Setting naming the database user.
+	 */
+	public static final String SETTING_USERNAME = "username";
+
+	/**
+	 * Setting holding the migrations, by name.
+	 */
+	public static final String SETTING_MIGRATIONS = "migrations";
+
+	/**
+	 * Describes the work.
+	 *
+	 * @param template   {@link CloudFormationTemplate}.
+	 * @param cluster    Logical name of the cluster.
+	 * @param username   Database user.
+	 * @param migrations {@link Migrations}.
+	 */
+	public static void describe(CloudFormationTemplate template, String cluster, String username,
+			Migrations migrations) {
+		template.afterDeployment(CloudFormationTemplate.logicalId("Migrate", cluster), TYPE,
+				Map.of(SETTING_CLUSTER, cluster, SETTING_USERNAME, username, SETTING_MIGRATIONS, migrations.save()));
+	}
+
+	/**
+	 * Applies the migrations, as {@link #run(Map, AfterDeploymentContext)} does,
+	 * giving each applied.
+	 *
+	 * @param settings Settings of the work.
+	 * @param context  {@link AfterDeploymentContext}.
+	 * @return Each migration applied, in order. Empty on AWS Emulator.
+	 * @throws MigrationException If the migrations could not be applied.
+	 */
+	@SuppressWarnings("unchecked")
+	public static List<DatabaseMigration.Applied> migrate(Map<String, Object> settings, AfterDeploymentContext context)
+			throws MigrationException {
+		String cluster = (String) settings.get(SETTING_CLUSTER);
+		String username = (String) settings.getOrDefault(SETTING_USERNAME, DsqlDataSource.ADMIN_USERNAME);
+		Migrations migrations = Migrations
+				.load((Map<String, Object>) settings.getOrDefault(SETTING_MIGRATIONS, Map.of()));
+		if (migrations.isEmpty()) {
+			return List.of();
+		}
+		if (context.getEndpoint().isPresent()) {
+			context.progress("Leaving the migrations to the application as it starts, as AWS Emulator's DSQL"
+					+ " can not yet run them");
+			return List.of();
+		}
+
+		// Connect to the cluster, as the application does
+		String identifier = context.getSetting(DsqlDeployment.clusterSetting(cluster));
+		DsqlServiceClientConfiguration aws;
+		try (DsqlClient dsql = context
+				.configure(DsqlClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build()) {
+			aws = dsql.serviceClientConfiguration();
+		}
+		String endpoint = DatabaseConnect.getAwsEndpoint(identifier, aws.region());
+		PGSimpleDataSource postgres = new PGSimpleDataSource();
+		postgres.setServerNames(new String[] { endpoint });
+		postgres.setPortNumbers(new int[] { DatabaseDataSourceManagedObjectSource.DEFAULT_PORT });
+		postgres.setDatabaseName(DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE);
+		postgres.setProperty(PGProperty.SSL_MODE, DatabaseDataSourceManagedObjectSource.DEFAULT_SSL_MODE);
+		postgres.setProperty(PGProperty.SSL_FACTORY, "org.postgresql.ssl.DefaultJavaSSLFactory");
+		postgres.setApplicationName("OfficeCloud");
+		DsqlDataSource dataSource = new DsqlDataSource(postgres, endpoint, username, aws.credentialsProvider(),
+				aws.region());
+
+		// Apply the migrations
+		context.progress("Applying the database's migrations");
+		return DatabaseMigration.migrate(dataSource, migrations, context::progress);
+	}
+
+	/*
+	 * ===================== AfterDeploymentType =====================
+	 */
+
+	@Override
+	public String getType() {
+		return TYPE;
+	}
+
+	@Override
+	public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
+		migrate(settings, context);
+	}
+
+}

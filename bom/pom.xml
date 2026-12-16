@@ -169,6 +169,9 @@
 		<officefloor-version>4.1.0</officefloor-version>
 		<aws-sdk-version>2.59.10</aws-sdk-version>
 		<postgresql-version>42.7.12</postgresql-version>
+		<!-- The version Redgate's flyway-database-dsql is built against, as OfficeFloor names -->
+		<flyway-version>13.12.2</flyway-version>
+		<flyway-dsql-version>10.26.5</flyway-dsql-version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -252,6 +255,21 @@
 				<groupId>org.postgresql</groupId>
 				<artifactId>postgresql</artifactId>
 				<version>${postgresql-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.flywaydb</groupId>
+				<artifactId>flyway-core</artifactId>
+				<version>${flyway-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.flywaydb</groupId>
+				<artifactId>flyway-database-postgresql</artifactId>
+				<version>${flyway-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.flywaydb</groupId>
+				<artifactId>flyway-database-dsql</artifactId>
+				<version>${flyway-dsql-version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>

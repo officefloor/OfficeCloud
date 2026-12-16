@@ -99,7 +99,7 @@ public class EmulatorDsqlJpaTest {
 
 				OfficeManagedObjectSource jpa = context.getOfficeArchitect().addOfficeManagedObjectSource("JPA",
 						HibernateJpaManagedObjectSource.class.getName());
-				jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "test");
+				jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "create");
 				jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
 				jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);
 

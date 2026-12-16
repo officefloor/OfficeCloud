@@ -201,6 +201,22 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 		this.emulator.adjust(DsqlDeployment.CLUSTER_TYPE,
 				(properties) -> properties.put("DeletionProtectionEnabled", false));
 		DatabaseConnect.setTarget(new DatabaseConnect.Target(ENDPOINT, this.port, "disable"));
+
+		// No deploy applies the migrations, so the application applies them
+		DatabaseConnect.setLocal(true);
+	}
+
+	/**
+	 * Removes all in the database, its tables and Flyway's history, so the
+	 * migrations are applied again from the start.
+	 *
+	 * @throws Exception If fails to clear.
+	 */
+	public void clear() throws Exception {
+		try (Connection connection = this.getConnection()) {
+			connection.createStatement().execute("DROP SCHEMA public CASCADE");
+			connection.createStatement().execute("CREATE SCHEMA public");
+		}
 	}
 
 	/**
@@ -221,6 +237,7 @@ public class LocalDatabaseExtension implements BeforeAllCallback, BeforeEachCall
 			this.container = null;
 			DatabaseConnect.setAwsDetails(null);
 			DatabaseConnect.setTarget(null);
+			DatabaseConnect.setLocal(false);
 		}
 	}
 

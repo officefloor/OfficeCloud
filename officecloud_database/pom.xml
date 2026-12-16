@@ -5,7 +5,7 @@
 	<modelVersion>4.0.0</modelVersion>
 
 	<name>OfficeCloud Database</name>
-	<description>Provides a pooled DataSource for JPA, connecting to Aurora DSQL with an IAM token from the AWS SDK.</description>
+	<description>Provides a pooled DataSource for JPA, connecting to Aurora DSQL with an IAM token from the AWS SDK, with its schema made by Flyway migrations applied once for each deploy.</description>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>
@@ -31,6 +31,19 @@
 		<dependency>
 			<groupId>com.zaxxer</groupId>
 			<artifactId>HikariCP</artifactId>
+		</dependency>
+		<!-- Migrations, applied to DSQL with Redgate's support for it -->
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-dsql</artifactId>
 		</dependency>
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
