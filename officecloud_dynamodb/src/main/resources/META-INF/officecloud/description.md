@@ -69,6 +69,18 @@ answered by:
 
 %{snippet|id=busy|file=src/test/java/net/officefloor/cloud/dynamodb/example/HandleStoreBusy.java}
 
+## Changing what is kept
+
+Once the application is live, its entries are kept in AWS, and every change after must still read them.
+So an entry's shape, the form of its key and the names of its fields, is kept once released:
+
+* Add fields, and keys of a new kind. Never rename or remove a field, never change the form of a key, and never change what a field holds, such as a total from dollars to cents.
+* Read a field added later with its default, as an entry kept before it has none. `Order` added `delivery` after its first release, so reads it as `standard` when missing:
+
+%{snippet|id=default|file=src/test/java/net/officefloor/cloud/dynamodb/example/Order.java}
+
+* When a field must truly change, add the new field beside the old one, and read the old one while the new one is missing. Each entry then moves to the new field as it is saved again, so no data is moved all at once.
+
 ## Seed data
 
 The seed data for a table is `seed/store/<table>.json`, each key with its fields, all text. So `seed/store/data.json`:
@@ -82,4 +94,4 @@ The seed data for a table is `seed/store/<table>.json`, each key with its fields
 * The store finds entries only by key. It can not search or list. To list, such as a person's orders, keep an entry holding their keys, such as `orders-of-<person>`, and update it with `replace`.
 * Every field is text. Turn numbers and dates into text and back in the class, as `Order` does.
 * Any call may throw `StoreBusyException`, from `net.officefloor.cloud.store`, when the table is busy for the moment. Handle it once for the whole application, as below.
-* Keep the seed data in `seed/store` up to date with the fields the application keeps.
+* Keep the seed data in `seed/store` up to date with the fields the application keeps. Never remove a field or key already released from it, so it shows the shape that is live, and keep an entry without each field added later, as `order-1` is, so its default is tried.

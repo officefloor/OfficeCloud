@@ -14,12 +14,17 @@ public class ApplyOrder {
 	public static class OrderRequest {
 		public String status;
 		public String total;
+
+		public String delivery;
 	}
 
 	public void apply(OrderRequest request, Out<Order> orderOut) {
 		Order order = new Order();
 		order.status = request.status;
 		order.total = request.total;
+		if (request.delivery != null) {
+			order.delivery = request.delivery;
+		}
 		orderOut.set(order);
 	}
 }
