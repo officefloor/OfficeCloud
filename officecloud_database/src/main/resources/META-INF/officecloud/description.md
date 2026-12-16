@@ -3,6 +3,7 @@
 Keeps the application's data in tables, in Amazon Aurora DSQL, which speaks PostgreSQL.
 Steps read and write it through JPA, with Hibernate, using an `EntityManager`.
 The tables are made only by migrations, SQL files applied in order once for each deploy, never by Hibernate.
+Hibernate checks the entities match the tables, with `validate`: in the tests and running locally as the application starts, and in the release pipeline once it has migrated the database, before it deploys the code. A release whose entities do not match goes no further, as `schema_not_valid`. So in AWS the application starts without checking, which keeps its first request quick.
 
 Running locally, PostgreSQL stands in for DSQL, and the migrations are applied as the application starts.
 
@@ -25,7 +26,7 @@ The whole of `Application.java` is then:
 
 %{snippet|id=application|file=src/test/java/net/officefloor/cloud/database/example/Application.java}
 
-Name every entity in `app/src/main/resources/META-INF/persistence.xml`, in the unit `app`, with Hibernate only checking the tables match, `validate`:
+Name every entity in `app/src/main/resources/META-INF/persistence.xml`, in the unit `app`, with Hibernate only checking the tables match, `validate`. Use `DatabaseJpaManagedObjectSource`, never Hibernate's own, as only it leaves the check to the release pipeline in AWS:
 
 %{snippet|file=src/test/example/META-INF/persistence.xml}
 
@@ -108,6 +109,6 @@ The seed data is `seed/database/*.sql`, loaded after the migrations in the order
 * Never start or end a transaction in a migration, and give it no settings file of its own.
 * Make each index with `CREATE INDEX ASYNC`, in a migration of its own.
 * Give each entity a UUID id, made with `@GeneratedValue(strategy = GenerationType.UUID)`.
-* Name each entity in `persistence.xml`.
+* Name each entity in `persistence.xml`, and keep `hibernate.hbm2ddl.auto` as `validate`.
 * Query with JPA, naming the columns through the entities. Never `SELECT *`, as a column added later would then reach the code that is live.
 * Keep the seed data in `seed/database` matching the migrations, and keep a row without each column added later, as Ann is, so its default is tried.

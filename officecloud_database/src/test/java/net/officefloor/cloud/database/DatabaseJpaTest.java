@@ -27,7 +27,6 @@ import net.officefloor.frame.api.manage.OfficeFloor;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.jpa.JpaManagedObjectSource;
 import net.officefloor.jpa.JpaManagedObjectSource.DependencyType;
-import net.officefloor.jpa.hibernate.HibernateJpaManagedObjectSource;
 import net.officefloor.plugin.section.clazz.Parameter;
 import software.amazon.awssdk.services.dsql.model.GetClusterResponse;
 import software.amazon.awssdk.services.dsql.DsqlClient;
@@ -176,7 +175,7 @@ public class DatabaseJpaTest {
 
 			// JPA, using the data source
 			OfficeManagedObjectSource jpa = context.getOfficeArchitect().addOfficeManagedObjectSource("JPA",
-					HibernateJpaManagedObjectSource.class.getName());
+					DatabaseJpaManagedObjectSource.class.getName());
 			jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "test");
 			jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
 			jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);

@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,7 +34,9 @@ import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
 import net.officefloor.cloud.database.DatabaseMigration;
 import net.officefloor.cloud.database.DatabaseSeedType;
 import net.officefloor.cloud.database.DsqlDataSource;
+import net.officefloor.cloud.database.MigrationException;
 import net.officefloor.cloud.database.Migrations;
+import net.officefloor.cloud.database.SchemaValidation;
 import net.officefloor.cloud.database.test.LocalDatabaseExtension;
 import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
 import software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder;
@@ -119,10 +124,53 @@ public class CustomerExampleTest {
 		}
 	}
 
-	private List<DatabaseMigration.Applied> migrate() throws Exception {
+	/**
+	 * Ensures the release pipeline's check finds an entity mapping a column no
+	 * migration made, and passes once one does.
+	 */
+	@UsesAwsEmulatorTest
+	public void checkedAfterMigrating() throws Exception {
+		try (URLClassLoader application = applicationClassLoader()) {
+
+			// newsletter mapped, but its migration not yet written
+			this.migrate("V1__create_customer.sql", "V2__index_customer_name.sql");
+			MigrationException ex = assertThrows(MigrationException.class,
+					() -> SchemaValidation.validate(dataSource(), application, this.progress::add));
+			assertEquals("schema_not_valid", ex.getReason().getStatus());
+			assertTrue(ex.getMessage().startsWith("The entities of app do not match the database: "),
+					ex.getMessage());
+			assertTrue(ex.getMessage().contains("newsletter"), ex.getMessage());
+
+			// Once written
+			this.migrate();
+			assertEquals(List.of("app"), SchemaValidation.validate(dataSource(), application, this.progress::add));
+			assertTrue(this.progress.contains("Checking the entities of app match the database"),
+					this.progress.toString());
+		}
+	}
+
+	/**
+	 * The application's class path, holding only the example's persistence unit.
+	 */
+	private static URLClassLoader applicationClassLoader() throws Exception {
+		return new URLClassLoader(new URL[] { EXAMPLE.toUri().toURL() }, CustomerExampleTest.class.getClassLoader()) {
+			@Override
+			public Enumeration<URL> getResources(String name) throws IOException {
+				return SchemaValidation.PERSISTENCE_XML.equals(name) ? this.findResources(name)
+						: super.getResources(name);
+			}
+		};
+	}
+
+	private List<DatabaseMigration.Applied> migrate(String... only) throws Exception {
 		Migrations migrations;
 		try (URLClassLoader loader = new URLClassLoader(new URL[] { EXAMPLE.toUri().toURL() }, null)) {
 			migrations = Migrations.read(loader);
+		}
+		if (only.length > 0) {
+			Map<String, Object> saved = new LinkedHashMap<>(migrations.save());
+			saved.keySet().retainAll(List.of(only));
+			migrations = Migrations.load(saved);
 		}
 		return DatabaseMigration.migrate(dataSource(), migrations.forLocalStandIn(), this.progress::add);
 	}

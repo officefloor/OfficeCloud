@@ -16,7 +16,8 @@ import software.amazon.awssdk.services.dsql.DsqlServiceClientConfiguration;
 /**
  * <p>
  * Applies the database's {@link Migrations} to its DSQL cluster, once for each
- * deploy.
+ * deploy, then checks the application's entities match the tables, as the
+ * application does not check them in AWS.
  * <p>
  * The migrations are saved in the work's settings while the application
  * compiles, so the deployer applies them from the deployment alone. On AWS
@@ -69,7 +70,8 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 	 * @param settings Settings of the work.
 	 * @param context  {@link AfterDeploymentContext}.
 	 * @return Each migration applied, in order. Empty on AWS Emulator.
-	 * @throws MigrationException If the migrations could not be applied.
+	 * @throws MigrationException If the migrations could not be applied, or the
+	 *                            entities do not match the tables.
 	 */
 	@SuppressWarnings("unchecked")
 	public static List<DatabaseMigration.Applied> migrate(Map<String, Object> settings, AfterDeploymentContext context)
@@ -115,7 +117,21 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 
 		// Apply the migrations
 		context.progress("Applying the database's migrations");
-		return DatabaseMigration.migrate(dataSource, migrations, context::progress);
+		List<DatabaseMigration.Applied> applied = DatabaseMigration.migrate(dataSource, migrations,
+				context::progress);
+
+		// Check the code matches, before it is deployed, as it does not check in AWS
+		try {
+			SchemaValidation.validate(dataSource, Thread.currentThread().getContextClassLoader(),
+					context::progress);
+		} catch (MigrationException ex) {
+			throw ex;
+		} catch (Exception ex) {
+			throw new MigrationException(MigrationException.Reason.SCHEMA_NOT_VALID, null,
+					"Could not check the entities match the database: " + ex.getMessage(), ex);
+		}
+		context.progress("The entities match the database");
+		return applied;
 	}
 
 	/**

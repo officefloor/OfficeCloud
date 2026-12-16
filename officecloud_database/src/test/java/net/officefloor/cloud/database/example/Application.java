@@ -2,13 +2,13 @@ package net.officefloor.cloud.database.example;
 
 // START SNIPPET: application
 import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
+import net.officefloor.cloud.database.DatabaseJpaManagedObjectSource;
 import net.officefloor.compile.spi.office.OfficeArchitect;
 import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
 import net.officefloor.frame.api.source.ServiceContext;
 import net.officefloor.frame.internal.structure.ManagedObjectScope;
 import net.officefloor.jpa.JpaManagedObjectSource;
 import net.officefloor.jpa.JpaManagedObjectSource.DependencyType;
-import net.officefloor.jpa.hibernate.HibernateJpaManagedObjectSource;
 import net.officefloor.woof.WoofContext;
 import net.officefloor.woof.WoofExtensionService;
 import net.officefloor.woof.WoofExtensionServiceFactory;
@@ -35,7 +35,7 @@ public class Application implements WoofExtensionServiceFactory, WoofExtensionSe
 
 		// JPA on the database, giving steps an EntityManager
 		OfficeManagedObjectSource jpa = office.addOfficeManagedObjectSource("JPA",
-				HibernateJpaManagedObjectSource.class.getName());
+				DatabaseJpaManagedObjectSource.class.getName());
 		jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "app");
 		jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
 		jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);

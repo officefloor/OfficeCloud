@@ -49,7 +49,13 @@ public class MigrationException extends Exception {
 		 * A migration does what DSQL refuses, or is not of the one kind allowed.
 		 * Checked before anything is applied.
 		 */
-		MIGRATION_REFUSED;
+		MIGRATION_REFUSED,
+
+		/**
+		 * The application's entities do not match the tables, found once the
+		 * migrations were applied, so the code is not deployed.
+		 */
+		SCHEMA_NOT_VALID;
 
 		/**
 		 * Obtains the status, as given to tools and the AI.
