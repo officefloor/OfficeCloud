@@ -1,6 +1,9 @@
 package net.officefloor.cloud.database;
 
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import javax.sql.DataSource;
@@ -229,6 +232,10 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 		config.setMaximumPoolSize(this.poolSize);
 		config.setMinimumIdle(0);
 		config.setMaxLifetime(MAX_CONNECTION_LIFE.toMillis());
+		if (DatabaseJpaManagedObjectSource.isLambda()) {
+			// No connection as it starts, so none is in SnapStart's snapshot
+			config.setInitializationFailTimeout(-1);
+		}
 		return config;
 	}
 
@@ -263,6 +270,12 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 		// Create the pool now, so it is ready for start up functions (such as JPA)
 		this.dataSource = new HikariDataSource(config);
 
+		// In Lambda, connect once and close, so SnapStart's snapshot holds the
+		// code connecting but no connection, and each copy's first query is quick
+		if (DatabaseJpaManagedObjectSource.isLambda()) {
+			prime(config.getDataSource(), context.getLogger());
+		}
+
 		// Locally, no deploy applies the migrations, so apply them before JPA
 		// checks the schema, refusing what DSQL refuses
 		if (this.isLocal && !this.migrations.isEmpty()) {
@@ -293,6 +306,23 @@ public class DatabaseDataSourceManagedObjectSource extends AbstractManagedObject
 				source.dataSource = null;
 			}
 		});
+	}
+
+	/**
+	 * Connects once and closes the connection, so the code to connect is loaded
+	 * and run before Lambda's SnapStart takes its snapshot. A failure is only
+	 * logged, as the first query connects anyway.
+	 *
+	 * @param dataSource {@link DataSource} making each connection, not the pool,
+	 *                   so the connection is closed at once.
+	 * @param logger     {@link Logger}.
+	 */
+	static void prime(DataSource dataSource, Logger logger) {
+		try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+			statement.execute("SELECT 1");
+		} catch (Exception ex) {
+			logger.log(Level.WARNING, "Could not connect to the database before the snapshot: " + ex.getMessage());
+		}
 	}
 
 	@Override

@@ -205,6 +205,25 @@ public class OfficeCloudLambdaTest {
 	}
 
 	@Test
+	public void scheduledToKeepSnapshot() throws Exception {
+		this.open(Echo.class);
+		assertEquals(204, invoke("{\"source\":\"aws.events\",\"detail-type\":\"Scheduled Event\",\"detail\":{}}")
+				.path("statusCode").asInt());
+	}
+
+	@Test
+	public void openedBeforeSnapshot() throws Exception {
+		// SnapStart calls the hook before taking the snapshot
+		ExternalServerRunner.startExternalServer("SERVICE", "service", null, (architect, context) -> {
+			architect.enableAutoWireObjects();
+			architect.addOfficeSection("SERVICE", ClassSectionSource.class.getName(), Echo.class.getName());
+		}, () -> OfficeCloudLambda.SNAPSHOT.beforeCheckpoint(null));
+
+		// Resumed, it serves at once, as already open
+		assertEquals(200, invoke(event("GET", "/resumed", "").toString()).path("statusCode").asInt());
+	}
+
+	@Test
 	public void plainServerWhenNotOnLambda() throws Exception {
 		int port = freePort();
 		OfficeFloor[] officeFloor = new OfficeFloor[1];

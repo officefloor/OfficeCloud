@@ -1,6 +1,7 @@
 package net.officefloor.cloud.lambda;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -147,8 +148,8 @@ public class LambdaDeploymentTest {
 		local.removeAll(template.getNotRunLocally());
 		assertEquals(java.util.Set.of(LambdaDeployment.logGroupId("app"), LambdaDeployment.roleId("app"),
 				"TableLambdaItems", "BucketFiles", "BucketFilesPolicy"), local);
-		assertTrue(template.getNotRunLocally().containsAll(java.util.List.of("FunctionApp", "UrlApp",
-				"PermissionUrlApp", "PermissionInvokeApp", "OriginAccessApp", "Distribution")));
+		assertTrue(template.getNotRunLocally().containsAll(java.util.List.of("FunctionApp", "VersionApp", "AliasApp", "KeepApp", "PermissionKeepApp",
+				"UrlApp", "PermissionUrlApp", "PermissionInvokeApp", "OriginAccessApp", "Distribution")));
 
 		// Stacks in us-east-1 are all hosting
 		for (CloudFormationTemplate stack : template.getStacks().values()) {
@@ -164,6 +165,7 @@ public class LambdaDeploymentTest {
 		for (String permission : new String[] { "PermissionUrlApp", "PermissionInvokeApp" }) {
 			JsonNode properties = resources.path(permission).path("Properties");
 			assertEquals("cloudfront.amazonaws.com", properties.path("Principal").asString(), permission);
+			assertEquals("AliasApp", properties.path("FunctionName").path("Ref").asString(), "On the alias");
 			assertEquals("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}",
 					properties.path("SourceArn").path("Fn::Sub").asString(), permission);
 		}
@@ -174,6 +176,59 @@ public class LambdaDeploymentTest {
 		JsonNode access = resources.path("OriginAccessApp").path("Properties").path("OriginAccessControlConfig");
 		assertEquals("lambda", access.path("OriginAccessControlOriginType").asString());
 		assertEquals("always", access.path("SigningBehavior").asString());
+	}
+
+	@Test
+	public void resumedFromSnapshot() {
+		JsonNode resources = json(compile()).path("Resources");
+		assertEquals("PublishedVersions", resources.path("FunctionApp").path("Properties").path("SnapStart")
+				.path("ApplyOn").asString());
+
+		// Version, published with its snapshot
+		JsonNode version = resources.path("VersionApp");
+		assertEquals("AWS::Lambda::Version", version.path("Type").asString());
+		assertEquals("FunctionApp", version.path("Properties").path("FunctionName").path("Ref").asString());
+		JsonNode description = version.path("Properties").path("Description").path("Fn::Join").path(1);
+		assertEquals(16, description.path(0).asString().length(), "Hash of the function's properties");
+		java.util.List<String> named = new java.util.ArrayList<>();
+		for (int i = 1; i < description.size(); i++) {
+			named.add(description.path(i).path("Ref").asString());
+		}
+		assertTrue(named.contains(LambdaDeployment.codeKeyParameter("app")), "Changes with the code: " + named);
+
+		// Alias that is live, on the version, called by CloudFront through its URL
+		JsonNode alias = resources.path("AliasApp").path("Properties");
+		assertEquals(LambdaDeployment.ALIAS, alias.path("Name").asString());
+		assertEquals("VersionApp", alias.path("FunctionVersion").path("Fn::GetAtt").path(0).asString());
+		assertEquals("Version", alias.path("FunctionVersion").path("Fn::GetAtt").path(1).asString());
+		JsonNode url = resources.path("UrlApp");
+		assertEquals(LambdaDeployment.ALIAS, url.path("Properties").path("Qualifier").asString());
+		assertEquals("AliasApp", url.path("DependsOn").path(0).asString());
+	}
+
+	@Test
+	public void snapshotKept() {
+		JsonNode resources = json(compile()).path("Resources");
+		JsonNode rule = resources.path("KeepApp");
+		assertEquals("AWS::Events::Rule", rule.path("Type").asString());
+		assertEquals(LambdaDeployment.KEEP_SCHEDULE, rule.path("Properties").path("ScheduleExpression").asString());
+		assertEquals("AliasApp",
+				rule.path("Properties").path("Targets").path(0).path("Arn").path("Ref").asString(), "Calls the alias");
+		JsonNode permission = resources.path("PermissionKeepApp").path("Properties");
+		assertEquals("events.amazonaws.com", permission.path("Principal").asString());
+		assertEquals("AliasApp", permission.path("FunctionName").path("Ref").asString());
+		assertEquals("KeepApp", permission.path("SourceArn").path("Fn::GetAtt").path(0).asString());
+	}
+
+	@Test
+	public void versionChangesWithSettings() {
+		String first = json(compile()).path("Resources").path("VersionApp").path("Properties").path("Description")
+				.toString();
+		assertEquals(first, json(compile()).path("Resources").path("VersionApp").path("Properties")
+				.path("Description").toString(), "Same settings, same version");
+		String changed = json(compile(LambdaDeployment.PROPERTY_MEMORY, "1024")).path("Resources").path("VersionApp")
+				.path("Properties").path("Description").toString();
+		assertNotEquals(first, changed, "New version for new settings");
 	}
 
 	@Test

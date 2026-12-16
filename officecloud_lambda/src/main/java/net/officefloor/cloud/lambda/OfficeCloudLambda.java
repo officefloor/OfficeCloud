@@ -27,6 +27,10 @@ import net.officefloor.server.stream.StreamBufferPool;
 import net.officefloor.server.stream.impl.ByteSequence;
 import net.officefloor.server.stream.impl.ThreadLocalStreamBufferPool;
 import tools.jackson.databind.JsonNode;
+import org.crac.Context;
+import org.crac.Core;
+import org.crac.Resource;
+
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -41,6 +45,9 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>
  * Nothing about a request is logged, as headers, cookies and bodies may hold
  * secrets. Stack traces are never sent in a response.
+ * <p>
+ * With Lambda's SnapStart, OfficeFloor is opened before the snapshot is taken
+ * instead, so a copy resumed from it serves its first request at once.
  *
  * @author Daniel Sagenschneider
  */
@@ -62,6 +69,43 @@ public class OfficeCloudLambda {
 	 * {@link Logger}.
 	 */
 	private static final Logger LOGGER = Logger.getLogger(OfficeCloudLambda.class.getName());
+
+	/**
+	 * Source of the event when called on a schedule, to keep the snapshot.
+	 */
+	static final String SCHEDULED_SOURCE = "aws.events";
+
+	/**
+	 * Detail type of the event when called on a schedule.
+	 */
+	static final String SCHEDULED_DETAIL_TYPE = "Scheduled Event";
+
+	/**
+	 * Opens OfficeFloor before Lambda's SnapStart takes the function's snapshot,
+	 * so each copy resumes with it open, and its first request is quick. Without
+	 * SnapStart, such as on AWS Emulator, it is never called, and OfficeFloor
+	 * opens on the first request. Held here, as CRaC keeps only a weak reference.
+	 */
+	static final Resource SNAPSHOT = new Resource() {
+
+		@Override
+		public void beforeCheckpoint(Context<? extends Resource> context) {
+			try {
+				open();
+			} catch (Exception ex) {
+				LOGGER.log(Level.WARNING, "Failed to open before the snapshot, so opening on the first request", ex);
+			}
+		}
+
+		@Override
+		public void afterRestore(Context<? extends Resource> context) {
+			// Connections are made as requests need them
+		}
+	};
+
+	static {
+		Core.getGlobalContext().register(SNAPSHOT);
+	}
 
 	/**
 	 * {@link ObjectMapper}.
@@ -177,6 +221,13 @@ public class OfficeCloudLambda {
 			LOGGER.warning("Event is not JSON");
 			return errorResponse(400);
 		}
+
+		// Called on a schedule, only to keep the snapshot
+		if (SCHEDULED_SOURCE.equals(event.path("source").asString(null))
+				&& SCHEDULED_DETAIL_TYPE.equals(event.path("detail-type").asString(null))) {
+			return errorResponse(204);
+		}
+
 		JsonNode http = event.path("requestContext").path("http");
 		String method = http.path("method").asString(null);
 		String rawPath = event.path("rawPath").asString(null);

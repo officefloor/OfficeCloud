@@ -172,6 +172,8 @@
 		<!-- The version Redgate's flyway-database-dsql is built against, as OfficeFloor names -->
 		<flyway-version>13.12.2</flyway-version>
 		<flyway-dsql-version>10.26.5</flyway-dsql-version>
+		<!-- Hooks of Lambda's SnapStart, BSD 2 clause -->
+		<crac-version>1.5.0</crac-version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -265,6 +267,11 @@
 				<groupId>org.flywaydb</groupId>
 				<artifactId>flyway-database-postgresql</artifactId>
 				<version>${flyway-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.crac</groupId>
+				<artifactId>crac</artifactId>
+				<version>${crac-version}</version>
 			</dependency>
 			<dependency>
 				<groupId>org.flywaydb</groupId>

@@ -318,7 +318,7 @@ Each tutorial is a runnable project in `tutorials`, tested in the build, so the 
 | 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented | Built and described for the AI. Locally PostgreSQL stands in for the emulator's DSQL, open question 52 |
 | 5 | Sign in | Current user from Cognito access tokens, locally and on AWS. Hosted sign in pages once the emulator supports them | Done |
 | 6 | File storage and email | S3 and SES | Done |
-| 7 | Cold start | Applications run on Lambda in AWS | Done, by deploying through OfficeAssistant. SnapStart only if needed, open question 7 |
+| 7 | Cold start | Applications run on Lambda in AWS | Done, by deploying through OfficeAssistant. SnapStart built on 17 December 2026, a first request taking about 2.7 seconds at 512 MB in place of 25, open question 7 |
 | 8 | First release | Site live at cloud.officefloor.net with tutorials. Version 1.0.0 on Maven Central | Not started |
 
 Deployment and Lambda come early, because every capability adds its infrastructure to the model.
