@@ -89,7 +89,7 @@ The seed data for a table is `seed/store/<table>.json`, each key with its fields
 
 ## Rules
 
-* Add the store once, with the table `data`, and keep all the application's data in it. A second store would be offered to steps beside the first, which fails the build, and each table takes 5 of the 25 reads and writes a second DynamoDB gives free.
+* Add the store once, with the table `data`, and keep all the data the application keeps in the store in it. A second store would be offered to steps beside the first, which fails the build, and each table takes 5 of the 25 reads and writes a second DynamoDB gives free.
 * Start each key with its kind, such as `order-1` or `customer-7`, so kinds of data never clash in the one table.
 * The store finds entries only by key. It can not search or list. To list, such as a person's orders, keep an entry holding their keys, such as `orders-of-<person>`, and update it with `replace`.
 * Every field is text. Turn numbers and dates into text and back in the class, as `Order` does.

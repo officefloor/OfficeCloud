@@ -1,0 +1,5 @@
+add:
+  class: net.officefloor.cloud.database.example.AddCustomer
+  next: respond
+respond:
+  class: net.officefloor.cloud.database.example.RespondWithCustomer

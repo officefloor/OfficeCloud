@@ -315,7 +315,7 @@ Each tutorial is a runnable project in `tutorials`, tested in the build, so the 
 | 1 | Emulator spike | Answers: does Java work with the emulator certificate, is DSQL emulated, how well is Cognito emulated, how well does the emulator handle CloudFormation. The answers shape everything after | Done |
 | 2 | Deployment and Lambda | The CloudFormation model filled in while compiling, the test extension creating it in AWS Emulator, the template writer, bootstrap stack, change set deployment and the Lambda HTTP server. A hello world application deploys to AWS from configuration, and runs locally as a plain server, with no code change | Done. Assembling and deploying moved to OfficeBuild |
 | 3 | Configuration and secrets | Both interfaces, AWS implementations, their part of the model and conformance tests. Every later capability uses them | Secrets done. Configuration and the conformance tests not built |
-| 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented | Built. Waits on the emulator's DSQL, open question 52 |
+| 4 | Database | DSQL through JDBC and JPA with IAM token sign in. Locally PostgreSQL 16 until AWS Emulator's DSQL runs JPA. Known DSQL gaps documented | Built and described for the AI. Locally PostgreSQL stands in for the emulator's DSQL, open question 52 |
 | 5 | Sign in | Current user from Cognito access tokens, locally and on AWS. Hosted sign in pages once the emulator supports them | Done |
 | 6 | File storage and email | S3 and SES | Done |
 | 7 | Cold start | Applications run on Lambda in AWS | Done, by deploying through OfficeAssistant. SnapStart only if needed, open question 7 |
