@@ -119,6 +119,25 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 		return TYPE;
 	}
 
+	/**
+	 * Migrates before the stacks once the cluster exists, so a stack that fails
+	 * leaves the code that is live running on a schema it ignores the additions
+	 * of. On the first deploy the stack makes the cluster, so it migrates just
+	 * after, before anyone uses the application.
+	 */
+	@Override
+	public boolean isBeforeStacks(Map<String, Object> settings, AfterDeploymentContext deployed) {
+		if (deployed.getEndpoint().isPresent()) {
+			return false; // nothing applied on AWS Emulator
+		}
+		try {
+			deployed.getSetting(DsqlDeployment.clusterSetting((String) settings.get(SETTING_CLUSTER)));
+			return true;
+		} catch (IllegalStateException ex) {
+			return false; // cluster added in this deploy
+		}
+	}
+
 	@Override
 	public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
 		migrate(settings, context);

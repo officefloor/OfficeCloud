@@ -175,6 +175,19 @@ public final class AfterDeploymentWork {
 	}
 
 	/**
+	 * Indicates whether the work runs before the stacks are deployed.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is already
+	 *                 deployed, or <code>null</code> if not yet deployed, when
+	 *                 the work always runs after the stacks.
+	 * @return <code>true</code> to run before the stacks.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public boolean isBeforeStacks(AfterDeploymentContext deployed) throws Exception {
+		return (deployed != null) && find(this.type, this.id).isBeforeStacks(this.settings, deployed);
+	}
+
+	/**
 	 * Creates this work with further settings, such as to run it again for
 	 * another purpose.
 	 *

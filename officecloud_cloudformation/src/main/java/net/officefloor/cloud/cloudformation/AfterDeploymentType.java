@@ -14,7 +14,9 @@ import java.util.Map;
  * found through {@link java.util.ServiceLoader}, so it is listed in
  * <code>META-INF/services/net.officefloor.cloud.cloudformation.AfterDeploymentType</code>.
  * <p>
- * It runs after every deployment, so it must be safe to run again.
+ * It runs on every deployment, after the stacks unless
+ * {@link #isBeforeStacks(Map, AfterDeploymentContext)}, so it must be safe to
+ * run again.
  *
  * @author Daniel Sagenschneider
  */
@@ -43,6 +45,26 @@ public interface AfterDeploymentType {
 	default List<AfterDeploymentAsk> getAsks(Map<String, Object> settings, AfterDeploymentContext deployed)
 			throws Exception {
 		return List.of();
+	}
+
+	/**
+	 * <p>
+	 * Indicates whether the work runs before the stacks are deployed, rather
+	 * than after. Such as migrating a database, so a stack that fails leaves the
+	 * code that is live running on a schema it ignores the additions of.
+	 * <p>
+	 * Asked only when the application is already deployed. On its first deploy
+	 * the work always runs after the stacks, which make what it works on. After
+	 * by default.
+	 *
+	 * @param settings Settings of the work, as described.
+	 * @param deployed {@link AfterDeploymentContext} of what is already
+	 *                 deployed.
+	 * @return <code>true</code> to run before the stacks.
+	 * @throws Exception If fails to find what is needed.
+	 */
+	default boolean isBeforeStacks(Map<String, Object> settings, AfterDeploymentContext deployed) throws Exception {
+		return false;
 	}
 
 	/**
