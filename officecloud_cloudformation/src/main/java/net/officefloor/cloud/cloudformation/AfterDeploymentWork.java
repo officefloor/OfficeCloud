@@ -175,6 +175,18 @@ public final class AfterDeploymentWork {
 	}
 
 	/**
+	 * Reads what the work keeps in AWS, only reading.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return What is kept, or <code>null</code> when the work keeps nothing to
+	 *         read.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public Map<String, Object> read(AfterDeploymentContext deployed) throws Exception {
+		return find(this.type, this.id).read(this.settings, deployed);
+	}
+
+	/**
 	 * Indicates whether the work runs before the stacks are deployed.
 	 *
 	 * @param deployed {@link AfterDeploymentContext} of what is already

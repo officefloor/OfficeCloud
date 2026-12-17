@@ -98,22 +98,7 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 		}
 
 		// Connect to the cluster, as the application does
-		String identifier = context.getSetting(DsqlDeployment.clusterSetting(cluster));
-		DsqlServiceClientConfiguration aws;
-		try (DsqlClient dsql = context
-				.configure(DsqlClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build()) {
-			aws = dsql.serviceClientConfiguration();
-		}
-		String endpoint = DatabaseConnect.getAwsEndpoint(identifier, aws.region());
-		PGSimpleDataSource postgres = new PGSimpleDataSource();
-		postgres.setServerNames(new String[] { endpoint });
-		postgres.setPortNumbers(new int[] { DatabaseDataSourceManagedObjectSource.DEFAULT_PORT });
-		postgres.setDatabaseName(DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE);
-		postgres.setProperty(PGProperty.SSL_MODE, DatabaseDataSourceManagedObjectSource.DEFAULT_SSL_MODE);
-		postgres.setProperty(PGProperty.SSL_FACTORY, "org.postgresql.ssl.DefaultJavaSSLFactory");
-		postgres.setApplicationName("OfficeCloud");
-		DsqlDataSource dataSource = new DsqlDataSource(postgres, endpoint, username, aws.credentialsProvider(),
-				aws.region());
+		DsqlDataSource dataSource = awsDataSource(cluster, username, context);
 
 		// Apply the migrations
 		context.progress("Applying the database's migrations");
@@ -141,6 +126,95 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 	 * @param target {@link DatabaseConnect.Target}.
 	 * @return {@link javax.sql.DataSource}.
 	 */
+	/**
+	 * Key of the migrations applied, in what {@link #read(Map, AfterDeploymentContext)}
+	 * answers: each with its <code>version</code>, <code>script</code> and
+	 * <code>checksum</code>.
+	 */
+	public static final String READ_APPLIED = "applied";
+
+	/**
+	 * Key of the logical name of the cluster, in what
+	 * {@link #read(Map, AfterDeploymentContext)} answers.
+	 */
+	public static final String READ_CLUSTER = "cluster";
+
+	/**
+	 * Reads the migrations applied to the cluster, from Flyway's history, only
+	 * reading, so a release's migrations are checked against what is live.
+	 *
+	 * @param settings Settings of the work.
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return The cluster and the migrations applied, none when the cluster is
+	 *         not yet made, or <code>null</code> on AWS Emulator, whose DSQL
+	 *         can not run them.
+	 * @throws MigrationException If the history could not be read.
+	 */
+	public static Map<String, Object> history(Map<String, Object> settings, AfterDeploymentContext deployed)
+			throws MigrationException {
+		String cluster = (String) settings.get(SETTING_CLUSTER);
+		String username = (String) settings.getOrDefault(SETTING_USERNAME, DsqlDataSource.ADMIN_USERNAME);
+		List<DatabaseMigration.History> history;
+		if (deployed.getEndpoint().isPresent()) {
+			DatabaseConnect.Target local = DatabaseConnect.isLocal() ? DatabaseConnect.getTarget() : null;
+			if (local == null) {
+				return null;
+			}
+			history = DatabaseMigration.history(localDataSource(local));
+		} else {
+			try {
+				deployed.getSetting(DsqlDeployment.clusterSetting(cluster));
+			} catch (IllegalStateException ex) {
+				history = List.of(); // cluster added in this release, so nothing applied yet
+				return answer(cluster, history);
+			}
+			history = DatabaseMigration.history(awsDataSource(cluster, username, deployed));
+		}
+		return answer(cluster, history);
+	}
+
+	/**
+	 * Answers the cluster and its migrations applied, as data.
+	 */
+	private static Map<String, Object> answer(String cluster, List<DatabaseMigration.History> history) {
+		List<Object> applied = new java.util.ArrayList<>();
+		for (DatabaseMigration.History each : history) {
+			Map<String, Object> migration = new java.util.LinkedHashMap<>();
+			migration.put("version", each.version());
+			migration.put("script", each.script());
+			if (each.checksum() != null) {
+				migration.put("checksum", each.checksum());
+			}
+			applied.add(migration);
+		}
+		Map<String, Object> answer = new java.util.LinkedHashMap<>();
+		answer.put(READ_CLUSTER, cluster);
+		answer.put(READ_APPLIED, applied);
+		return answer;
+	}
+
+	/**
+	 * Obtains the {@link DsqlDataSource} to the cluster in AWS, as the
+	 * application connects.
+	 */
+	private static DsqlDataSource awsDataSource(String cluster, String username, AfterDeploymentContext context) {
+		String identifier = context.getSetting(DsqlDeployment.clusterSetting(cluster));
+		DsqlServiceClientConfiguration aws;
+		try (DsqlClient dsql = context
+				.configure(DsqlClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build()) {
+			aws = dsql.serviceClientConfiguration();
+		}
+		String endpoint = DatabaseConnect.getAwsEndpoint(identifier, aws.region());
+		PGSimpleDataSource postgres = new PGSimpleDataSource();
+		postgres.setServerNames(new String[] { endpoint });
+		postgres.setPortNumbers(new int[] { DatabaseDataSourceManagedObjectSource.DEFAULT_PORT });
+		postgres.setDatabaseName(DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE);
+		postgres.setProperty(PGProperty.SSL_MODE, DatabaseDataSourceManagedObjectSource.DEFAULT_SSL_MODE);
+		postgres.setProperty(PGProperty.SSL_FACTORY, "org.postgresql.ssl.DefaultJavaSSLFactory");
+		postgres.setApplicationName("OfficeCloud");
+		return new DsqlDataSource(postgres, endpoint, username, aws.credentialsProvider(), aws.region());
+	}
+
 	static javax.sql.DataSource localDataSource(DatabaseConnect.Target target) {
 		PGSimpleDataSource postgres = new PGSimpleDataSource();
 		postgres.setServerNames(new String[] { target.getHost() });
@@ -179,6 +253,11 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 		} catch (IllegalStateException ex) {
 			return false; // cluster added in this deploy
 		}
+	}
+
+	@Override
+	public Map<String, Object> read(Map<String, Object> settings, AfterDeploymentContext deployed) throws Exception {
+		return history(settings, deployed);
 	}
 
 	@Override

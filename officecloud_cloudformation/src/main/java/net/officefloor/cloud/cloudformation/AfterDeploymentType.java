@@ -68,6 +68,22 @@ public interface AfterDeploymentType {
 	}
 
 	/**
+	 * Reads what the work keeps in AWS, only reading, such as the migrations
+	 * applied to a database, so what is deployed can be checked against.
+	 * Nothing by default.
+	 *
+	 * @param settings Settings of the work, as described.
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return What is kept, as data, or <code>null</code> when the work keeps
+	 *         nothing to read.
+	 * @throws Exception If fails to read.
+	 */
+	default Map<String, Object> read(Map<String, Object> settings, AfterDeploymentContext deployed)
+			throws Exception {
+		return null;
+	}
+
+	/**
 	 * Does the work.
 	 *
 	 * @param settings Settings of the work, as described.

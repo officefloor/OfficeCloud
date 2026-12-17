@@ -35,7 +35,9 @@ import net.officefloor.cloud.database.DatabaseMigration;
 import net.officefloor.cloud.database.DatabaseSeedType;
 import net.officefloor.cloud.database.DsqlDataSource;
 import net.officefloor.cloud.database.MigrationException;
+import net.officefloor.cloud.database.MigrateDeploymentType;
 import net.officefloor.cloud.database.Migrations;
+import net.officefloor.cloud.database.SchemaPath;
 import net.officefloor.cloud.database.SchemaValidation;
 import net.officefloor.cloud.database.test.LocalDatabaseExtension;
 import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
@@ -80,6 +82,42 @@ public class CustomerExampleTest {
 		List<DatabaseMigration.Applied> applied = this.migrate();
 		assertEquals(List.of("V1__create_customer.sql", "V2__index_customer_name.sql",
 				"V3__add_customer_newsletter.sql"), applied.stream().map(DatabaseMigration.Applied::file).toList());
+	}
+
+	/**
+	 * Ensures the migrations applied are read back from the history, only
+	 * reading, and the path from them passes, though the stand in applied its
+	 * own text of the index.
+	 */
+	@UsesAwsEmulatorTest
+	public void readApplied() throws Exception {
+		Migrations migrations = this.example();
+		Map<String, Object> settings = Map.of(MigrateDeploymentType.SETTING_CLUSTER, "database",
+				MigrateDeploymentType.SETTING_MIGRATIONS, migrations.save());
+		MigrateDeploymentType type = new MigrateDeploymentType();
+		assertEquals(Map.of(MigrateDeploymentType.READ_CLUSTER, "database", MigrateDeploymentType.READ_APPLIED,
+				List.of()), type.read(settings, this.context()));
+		MigrateDeploymentType.migrate(settings, this.context());
+
+		// Read back
+		Map<String, Object> read = type.read(settings, this.context());
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> applied = (List<Map<String, Object>>) read.get(MigrateDeploymentType.READ_APPLIED);
+		assertEquals(List.of("1", "2", "3"), applied.stream().map((each) -> each.get("version")).toList());
+		assertEquals(List.of("V1__create_customer.sql", "V2__index_customer_name.sql",
+				"V3__add_customer_newsletter.sql"), applied.stream().map((each) -> each.get("script")).toList());
+		List<DatabaseMigration.History> history = new ArrayList<>();
+		for (Map<String, Object> each : applied) {
+			assertTrue(each.get("checksum") instanceof Integer, "Should have checksum: " + each);
+			history.add(new DatabaseMigration.History((String) each.get("version"), (String) each.get("script"),
+					(Integer) each.get("checksum")));
+		}
+
+		// The path from what is applied, with nothing new
+		try (URLClassLoader application = applicationClassLoader()) {
+			assertEquals(List.of(), SchemaPath.check(dataSource(), database::clear, migrations, history, migrations,
+					application, this.progress::add));
+		}
 	}
 
 	/**
@@ -162,11 +200,14 @@ public class CustomerExampleTest {
 		};
 	}
 
-	private List<DatabaseMigration.Applied> migrate(String... only) throws Exception {
-		Migrations migrations;
+	private Migrations example() throws Exception {
 		try (URLClassLoader loader = new URLClassLoader(new URL[] { EXAMPLE.toUri().toURL() }, null)) {
-			migrations = Migrations.read(loader);
+			return Migrations.read(loader);
 		}
+	}
+
+	private List<DatabaseMigration.Applied> migrate(String... only) throws Exception {
+		Migrations migrations = this.example();
 		if (only.length > 0) {
 			Map<String, Object> saved = new LinkedHashMap<>(migrations.save());
 			saved.keySet().retainAll(List.of(only));

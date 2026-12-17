@@ -19,6 +19,8 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.CoreErrorCode;
 import org.flywaydb.core.api.ErrorCode;
 import org.flywaydb.core.api.FlywayException;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.ResourceProvider;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.flywaydb.core.api.output.MigrateOutput;
@@ -68,6 +70,116 @@ public class DatabaseMigration {
 	}
 
 	/**
+	 * A migration in Flyway's history of a database, applied there.
+	 *
+	 * @param version  Version, as Flyway writes it, such as <code>3</code>.
+	 * @param script   File of the migration, such as
+	 *                 <code>V3__add_price.sql</code>.
+	 * @param checksum Flyway's checksum of the file, or <code>null</code> when
+	 *                 not known.
+	 */
+	public static record History(String version, String script, Integer checksum) {
+	}
+
+	/**
+	 * Configures Flyway, from the migrations given, never scanning.
+	 */
+	static Flyway flyway(DataSource dataSource, Migrations migrations) {
+		FluentConfiguration configuration = Flyway.configure(DatabaseMigration.class.getClassLoader())
+				.dataSource(dataSource).table(HISTORY_TABLE).resourceProvider(new Provider(migrations))
+				.locations("classpath:" + Migrations.LOCATION).cleanDisabled(true).validateOnMigrate(false)
+				.outOfOrder(false).ignoreMigrationPatterns("*:pending").failOnMissingLocations(false);
+		DSQLConfigurationExtension dsql = configuration.getConfigurationExtension(DSQLConfigurationExtension.class);
+		dsql.setOccMaxRetries(CONFLICT_RETRIES);
+		dsql.setAwaitAsyncIndexes(true);
+		return configuration.load();
+	}
+
+	/**
+	 * Reads the migrations applied to the database, from Flyway's history, only
+	 * reading. Those that failed are left out, as DSQL rolled each back whole.
+	 *
+	 * @param dataSource {@link DataSource} to the database.
+	 * @return Each migration applied, in the order applied, or none when nothing
+	 *         is applied yet.
+	 * @throws MigrationException If the history could not be read.
+	 */
+	public static List<History> history(DataSource dataSource) throws MigrationException {
+		List<History> history = new ArrayList<>();
+		try (Connection connection = dataSource.getConnection()) {
+			if (!isHistory(connection)) {
+				return history;
+			}
+			try (PreparedStatement select = connection.prepareStatement("SELECT version, script, checksum FROM "
+					+ HISTORY_TABLE + " WHERE success = true AND version IS NOT NULL ORDER BY installed_rank");
+					ResultSet rows = select.executeQuery()) {
+				while (rows.next()) {
+					int checksum = rows.getInt("checksum");
+					history.add(new History(rows.getString("version"), rows.getString("script"),
+							rows.wasNull() ? null : checksum));
+				}
+			}
+		} catch (Exception ex) {
+			throw new MigrationException(Reason.MIGRATION_FAILED, null,
+					"Could not read the migrations already applied: " + ex.getMessage(), ex);
+		}
+		return history;
+	}
+
+	/**
+	 * Works out Flyway's checksum of each migration, as Flyway writes it in its
+	 * history once applied. Only reads the database, which must hold no history,
+	 * such as one just cleared.
+	 *
+	 * @param dataSource {@link DataSource} to a database without history.
+	 * @param migrations {@link Migrations}, as written, never as the local stand
+	 *                   in runs them.
+	 * @return Checksum by version.
+	 * @throws MigrationException If they could not be worked out.
+	 */
+	public static Map<String, Integer> checksums(DataSource dataSource, Migrations migrations)
+			throws MigrationException {
+		Map<String, Integer> checksums = new java.util.TreeMap<>();
+		try {
+			for (MigrationInfo info : flyway(dataSource, migrations).info().all()) {
+				if (info.getVersion() != null) {
+					checksums.put(info.getVersion().getVersion(), info.getChecksum());
+				}
+			}
+		} catch (FlywayException ex) {
+			throw new MigrationException(Reason.MIGRATION_FAILED, null,
+					"The migrations could not be read: " + ex.getMessage(), ex);
+		}
+		return checksums;
+	}
+
+	/**
+	 * Obtains the version of a migration from its file name, as Flyway writes
+	 * it, such as <code>3</code> for <code>V3__add_price.sql</code>.
+	 *
+	 * @param file File name of the migration.
+	 * @return Version.
+	 */
+	public static String version(String file) {
+		String name = fileName(file);
+		int end = name.indexOf("__");
+		return MigrationVersion.fromVersion(name.substring(1, (end < 0) ? name.length() : end)).getVersion();
+	}
+
+	/**
+	 * Indicates whether Flyway's history table is in the database.
+	 */
+	private static boolean isHistory(Connection connection) throws Exception {
+		try (PreparedStatement exists = connection.prepareStatement(
+				"SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?")) {
+			exists.setString(1, HISTORY_TABLE);
+			try (ResultSet found = exists.executeQuery()) {
+				return found.next();
+			}
+		}
+	}
+
+	/**
 	 * Applies the migrations.
 	 *
 	 * @param dataSource {@link DataSource} to the database.
@@ -80,14 +192,7 @@ public class DatabaseMigration {
 			throws MigrationException {
 
 		// Configure Flyway, from the migrations given, never scanning
-		FluentConfiguration configuration = Flyway.configure(DatabaseMigration.class.getClassLoader())
-				.dataSource(dataSource).table(HISTORY_TABLE).resourceProvider(new Provider(migrations))
-				.locations("classpath:" + Migrations.LOCATION).cleanDisabled(true).validateOnMigrate(false)
-				.outOfOrder(false).ignoreMigrationPatterns("*:pending").failOnMissingLocations(false);
-		DSQLConfigurationExtension dsql = configuration.getConfigurationExtension(DSQLConfigurationExtension.class);
-		dsql.setOccMaxRetries(CONFLICT_RETRIES);
-		dsql.setAwaitAsyncIndexes(true);
-		Flyway flyway = configuration.load();
+		Flyway flyway = flyway(dataSource, migrations);
 
 		// Remove the rows of migrations that failed, as DSQL rolled each back whole
 		int removed = removeFailed(dataSource);
@@ -139,14 +244,8 @@ public class DatabaseMigration {
 	 */
 	private static int removeFailed(DataSource dataSource) throws MigrationException {
 		try (Connection connection = dataSource.getConnection()) {
-			try (PreparedStatement exists = connection.prepareStatement(
-					"SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?")) {
-				exists.setString(1, HISTORY_TABLE);
-				try (ResultSet found = exists.executeQuery()) {
-					if (!found.next()) {
-						return 0; // nothing applied yet
-					}
-				}
+			if (!isHistory(connection)) {
+				return 0; // nothing applied yet
 			}
 			try (PreparedStatement remove = connection
 					.prepareStatement("DELETE FROM " + HISTORY_TABLE + " WHERE success = false")) {

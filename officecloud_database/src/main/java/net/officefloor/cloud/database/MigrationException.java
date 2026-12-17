@@ -55,7 +55,22 @@ public class MigrationException extends Exception {
 		 * The application's entities do not match the tables, found once the
 		 * migrations were applied, so the code is not deployed.
 		 */
-		SCHEMA_NOT_VALID;
+		SCHEMA_NOT_VALID,
+
+		/**
+		 * Part way along the path from the application's version to a release's
+		 * migrations, the code that is live no longer matches the tables, so a
+		 * table or column it maps would be removed before a release no longer
+		 * mapping it is live.
+		 */
+		SCHEMA_CLEANED_TOO_SOON,
+
+		/**
+		 * The tables made along the path from the application's version differ
+		 * from those made by all a release's migrations from empty, so the end
+		 * hangs on the path taken.
+		 */
+		SCHEMA_PATH_DIFFERS;
 
 		/**
 		 * Obtains the status, as given to tools and the AI.

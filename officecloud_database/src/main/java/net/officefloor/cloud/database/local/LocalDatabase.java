@@ -14,6 +14,11 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
 
+import javax.sql.DataSource;
+
+import org.postgresql.PGProperty;
+import org.postgresql.ds.PGSimpleDataSource;
+
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.PortBinding;
@@ -322,6 +327,23 @@ public class LocalDatabase {
 	public Connection getConnection() throws Exception {
 		return DriverManager.getConnection("jdbc:postgresql://" + HOST + ":" + this.port + "/"
 				+ DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE, DsqlDataSource.ADMIN_USERNAME, "local");
+	}
+
+	/**
+	 * Obtains a {@link DataSource} to the database, as DSQL's administrator.
+	 *
+	 * @return {@link DataSource}.
+	 */
+	public DataSource getDataSource() {
+		PGSimpleDataSource postgres = new PGSimpleDataSource();
+		postgres.setServerNames(new String[] { HOST });
+		postgres.setPortNumbers(new int[] { this.port });
+		postgres.setDatabaseName(DatabaseDataSourceManagedObjectSource.DEFAULT_DATABASE);
+		postgres.setProperty(PGProperty.SSL_MODE, "disable");
+		postgres.setUser(DsqlDataSource.ADMIN_USERNAME);
+		postgres.setPassword("local");
+		postgres.setApplicationName("OfficeCloud");
+		return postgres;
 	}
 
 	/**
