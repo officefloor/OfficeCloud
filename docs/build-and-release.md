@@ -75,7 +75,7 @@ Facts from Sonatype, checked 26 November 2026.
 
 **Granted on 16 December 2026,** as an open source exemption, Sonatype's request 132785: `net.officefloor` may publish 7 releases, 100 MB and 4,160 files a month. Set from the namespace's past publishing. Ask Sonatype support again if releases change.
 
-The namespace holds OfficeFloor, OfficeCloud, OfficeBuild and the template, so they share it. Publishing everything, step 18.1 of OfficeAssistant's `docs/lifecycle.md`, is 4 of the 7 releases, if each upload counts as one.
+The namespace holds OfficeFloor, OfficeCloud, OfficeBuild and the template, so they share it. Publishing everything, step 20.1 of OfficeAssistant's `docs/lifecycle.md`, is 4 of the 7 releases, if each upload counts as one.
 
 So:
 
