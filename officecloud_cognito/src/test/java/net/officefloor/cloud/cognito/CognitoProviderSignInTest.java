@@ -127,6 +127,21 @@ public class CognitoProviderSignInTest {
 	}
 
 	@UsesAwsEmulatorTest
+	public void waysToMakeAnAdministrator() {
+		Map<String, net.officefloor.cloud.cloudformation.AdministratorWay> ways = emulator.getDeployment()
+				.getTemplate().getAdministratorWays();
+		for (SignInProvider provider : List.of(new TestProviderSignIn(), new SignInProviderTest.SocialSignIn())) {
+			net.officefloor.cloud.cloudformation.AdministratorWay way = ways.get(provider.getId());
+			assertNotNull(way, provider.getId());
+			assertEquals(provider.getLabel(), way.getLabel());
+			assertEquals("/auth/login/" + provider.getId(), way.getSignInPath(), "Signed in in the web window");
+			assertEquals(CognitoUsersDeployment.TYPE, way.getWork());
+			assertEquals(Map.of(CognitoUsersDeployment.MODE, CognitoUsersDeployment.MODE_SIGNED_IN), way.getSettings());
+		}
+		assertEquals(2, ways.size(), "No password, as only the tests' stand in signs in by one");
+	}
+
+	@UsesAwsEmulatorTest
 	public void providersInUserPool() {
 		for (SignInProvider provider : List.of(new TestProviderSignIn(), new SignInProviderTest.SocialSignIn())) {
 			IdentityProviderType stored = cognito.getClient().describeIdentityProvider(

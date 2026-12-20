@@ -183,6 +183,56 @@ public class CognitoUsersTest {
 		this.users.run(settings(false), context(Map.of(), new java.util.ArrayList<>()));
 	}
 
+	private static Map<String, Object> mode(String mode) {
+		Map<String, Object> settings = settings(false);
+		settings.put(CognitoUsersDeployment.MODE, mode);
+		return settings;
+	}
+
+	@UsesAwsEmulatorTest
+	public void administratorByPassword() throws Exception {
+		String username = "keeper-" + System.nanoTime();
+
+		// Asks only the user name and password, whether or not there is one
+		List<AfterDeploymentAsk> asks = this.users.getAsks(mode(CognitoUsersDeployment.MODE_ADMINISTRATOR),
+				context(Map.of(), List.of()));
+		assertEquals(List.of(CognitoUsersDeployment.USER_USERNAME, CognitoUsersDeployment.USER_PASSWORD),
+				asks.stream().map(AfterDeploymentAsk::getName).toList());
+		assertTrue(asks.get(1).isSecret(), "Never shown");
+
+		// Made, an administrator, signing in with the password given
+		List<String> progress = new java.util.ArrayList<>();
+		this.users.run(mode(CognitoUsersDeployment.MODE_ADMINISTRATOR), context(
+				Map.of(CognitoUsersDeployment.USER_USERNAME, username, CognitoUsersDeployment.USER_PASSWORD, PASSWORD),
+				progress));
+		signIn(username, PASSWORD);
+		assertTrue(isAdministrator(username));
+		assertEquals(List.of("Created user " + username + ", an administrator"), progress);
+	}
+
+	@UsesAwsEmulatorTest
+	public void administratorSignedIn() throws Exception {
+		String username = "google_" + System.nanoTime();
+		cognito.getClient().adminCreateUser((request) -> request.userPoolId(cognito.getUserPoolId()).username(username)
+				.messageAction(software.amazon.awssdk.services.cognitoidentityprovider.model.MessageActionType.SUPPRESS));
+		assertFalse(isAdministrator(username));
+
+		// Asks nothing, as the person signed in
+		assertEquals(List.of(), this.users.getAsks(mode(CognitoUsersDeployment.MODE_SIGNED_IN),
+				context(Map.of(), List.of())));
+
+		// The user signed in made an administrator
+		List<String> progress = new java.util.ArrayList<>();
+		this.users.run(mode(CognitoUsersDeployment.MODE_SIGNED_IN),
+				context(Map.of(net.officefloor.cloud.cloudformation.AdministratorWay.SIGNED_IN_ANSWER, username), progress));
+		assertTrue(isAdministrator(username));
+		assertEquals(List.of("Made " + username + " an administrator"), progress);
+
+		// No one signed in, nothing made
+		assertThrows(IllegalStateException.class, () -> this.users.run(mode(CognitoUsersDeployment.MODE_SIGNED_IN),
+				context(Map.of(), new java.util.ArrayList<>())));
+	}
+
 	@UsesAwsEmulatorTest
 	public void addUsersAfter() throws Exception {
 		String tester = "tester-" + System.nanoTime();

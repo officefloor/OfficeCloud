@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.cloud.cloudformation.AdministratorWay;
 import net.officefloor.cloud.cloudformation.AfterDeploymentAsk;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AfterDeploymentType;
@@ -63,6 +64,18 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	 * {@link #MODE} adding a user or setting a new password for one.
 	 */
 	public static final String MODE_USER = "user";
+
+	/**
+	 * {@link #MODE} making an administrator with a user name and password, made
+	 * if missing.
+	 */
+	public static final String MODE_ADMINISTRATOR = "administrator";
+
+	/**
+	 * {@link #MODE} making the user signed in an administrator, as found by
+	 * their session, given as {@link AdministratorWay#SIGNED_IN_ANSWER}.
+	 */
+	public static final String MODE_SIGNED_IN = "signed-in";
 
 	/**
 	 * Answer of the first administrator's user name.
@@ -196,6 +209,16 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 		int minimumLength = ((Number) settings.getOrDefault(MINIMUM_PASSWORD_LENGTH,
 				CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH)).intValue();
 
+		// An administrator, from their sign in or a user name and password
+		if (MODE_SIGNED_IN.equals(settings.get(MODE))) {
+			return List.of();
+		}
+		if (MODE_ADMINISTRATOR.equals(settings.get(MODE))) {
+			return List.of(new AfterDeploymentAsk(USER_USERNAME, "User name", false, null, (answer) -> checkUsername(answer)),
+					new AfterDeploymentAsk(USER_PASSWORD, "Password, at least " + minimumLength + " characters", true,
+							null, (answer) -> checkPassword(answer, minimumLength)));
+		}
+
 		// Adding a user, or setting a new password
 		if (MODE_USER.equals(settings.get(MODE))) {
 			return List.of(new AfterDeploymentAsk(USER_USERNAME, "User name", false, null, (answer) -> checkUsername(answer)),
@@ -225,13 +248,28 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	public void run(Map<String, Object> settings, AfterDeploymentContext context) throws Exception {
 		String adminRole = (String) settings.get(ADMIN_ROLE);
 
+		// The user signed in, already in the pool from their sign in
+		if (MODE_SIGNED_IN.equals(settings.get(MODE))) {
+			String username = context.getAnswer(AdministratorWay.SIGNED_IN_ANSWER)
+					.orElseThrow(() -> new IllegalStateException("No one is signed in"));
+			String poolId = poolId(settings, context);
+			try (CognitoIdentityProviderClient cognito = cognito(context)) {
+				cognito.adminAddUserToGroup(
+						(request) -> request.userPoolId(poolId).username(username).groupName(adminRole));
+				context.progress("Made " + username + " an administrator");
+			}
+			return;
+		}
+
 		// Adding a user, or setting a new password
-		if (MODE_USER.equals(settings.get(MODE))) {
+		boolean isAdministratorWay = MODE_ADMINISTRATOR.equals(settings.get(MODE));
+		if (isAdministratorWay || MODE_USER.equals(settings.get(MODE))) {
 			String username = context.getAnswer(USER_USERNAME)
 					.orElseThrow(() -> new IllegalStateException("No user name given"));
 			String password = context.getAnswer(USER_PASSWORD)
 					.orElseThrow(() -> new IllegalStateException("No password given for " + username));
-			boolean isAdministrator = context.getAnswer(USER_ADMINISTRATOR).orElse("no").equalsIgnoreCase("yes");
+			boolean isAdministrator = isAdministratorWay
+					|| context.getAnswer(USER_ADMINISTRATOR).orElse("no").equalsIgnoreCase("yes");
 			String poolId = poolId(settings, context);
 			try (CognitoIdentityProviderClient cognito = cognito(context)) {
 				boolean isCreated = createIfMissing(cognito, poolId, username);

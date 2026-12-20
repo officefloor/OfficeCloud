@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.WebAcl;
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
 import net.officefloor.cloud.cognito.captcha.AltchaCaptchaManagedObjectSource;
@@ -189,8 +190,33 @@ public class CognitoHttpSecurity {
 
 		// Shared by every way of signing in, then each on the class path
 		baseEndpoints(endpoints);
-		for (SignInPlugIn plugIn : SignInPlugIns.load(classLoader())) {
+		List<SignInPlugIn> plugIns = SignInPlugIns.load(classLoader());
+		for (SignInPlugIn plugIn : plugIns) {
 			plugIn.endpoints(endpoints);
+		}
+
+		// Each way an administrator of the live application is made
+		AwsDeployment.getCurrent().ifPresent((deployment) -> administratorWays(deployment.getTemplate(), base, plugIns));
+	}
+
+	/**
+	 * Declares each way an administrator of the live application is made, from
+	 * the plug ins: a user name and password, and a sign in through each
+	 * provider, found by the session it makes.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @param base     Base path of the sign in endpoints.
+	 * @param plugIns  {@link SignInPlugIn} instances.
+	 */
+	public static void administratorWays(CloudFormationTemplate template, String base, List<SignInPlugIn> plugIns) {
+		for (SignInPlugIn plugIn : plugIns) {
+			if (plugIn.isAdministratorByPassword()) {
+				template.administratorWay(plugIn.getId(), "User name and password", null, CognitoUsersDeployment.TYPE,
+						Map.of(CognitoUsersDeployment.MODE, CognitoUsersDeployment.MODE_ADMINISTRATOR));
+			}
+			plugIn.getSignInProvider().ifPresent((provider) -> template.administratorWay(provider.getId(),
+					provider.getLabel(), base + "/login/" + provider.getId(), CognitoUsersDeployment.TYPE,
+					Map.of(CognitoUsersDeployment.MODE, CognitoUsersDeployment.MODE_SIGNED_IN)));
 		}
 	}
 

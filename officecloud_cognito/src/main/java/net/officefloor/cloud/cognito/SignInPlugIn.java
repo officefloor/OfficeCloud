@@ -65,6 +65,18 @@ public interface SignInPlugIn {
 	}
 
 	/**
+	 * Indicates whether an administrator of the live application may be made
+	 * with a user name and password typed on OfficeAssistant's page, as the
+	 * password's plug in allows. An administrator signing in through a
+	 * {@link SignInProvider} is made from their sign in, so needs nothing here.
+	 *
+	 * @return <code>true</code> if made with a user name and password.
+	 */
+	default boolean isAdministratorByPassword() {
+		return false;
+	}
+
+	/**
 	 * Adds the plug in's settings to the user pool, such as its password policy.
 	 * The settings fixed once a pool exists are the base's, so adding a plug in
 	 * later never needs another pool.

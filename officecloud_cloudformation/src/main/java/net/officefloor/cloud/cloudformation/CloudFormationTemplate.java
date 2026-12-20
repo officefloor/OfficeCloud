@@ -362,6 +362,11 @@ public class CloudFormationTemplate {
 	private final Map<String, LocalStandIn> localStandIns = new LinkedHashMap<>();
 
 	/**
+	 * Ways an administrator of the live application is made, by id.
+	 */
+	private final Map<String, AdministratorWay> administratorWays = new LinkedHashMap<>();
+
+	/**
 	 * Where sessions are looked in when run locally, by id.
 	 */
 	private final Map<String, SessionLookup> sessionLookups = new LinkedHashMap<>();
@@ -936,6 +941,43 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds a way an administrator of the live application is made, as data.
+	 * Added once for each id.
+	 *
+	 * @param id         Id, such as <code>google</code>.
+	 * @param label      What the person reads, such as <code>Google</code>.
+	 * @param signInPath Path to sign in at in the web window, or <code>null</code>
+	 *                   for the fields of its work.
+	 * @param work       Type of the work after deployment making the
+	 *                   administrator.
+	 * @param settings   Settings given the work, over its own.
+	 */
+	public synchronized void administratorWay(String id, String label, String signInPath, String work,
+			Map<String, Object> settings) {
+		this.administratorWay(new AdministratorWay(id, label, signInPath, work, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds a way an administrator is made. Added once for each id.
+	 *
+	 * @param way {@link AdministratorWay}.
+	 */
+	public synchronized void administratorWay(AdministratorWay way) {
+		if (this.administratorWays.putIfAbsent(way.getId(), way) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains the ways an administrator is made, in the order added.
+	 *
+	 * @return {@link AdministratorWay} by id.
+	 */
+	public synchronized Map<String, AdministratorWay> getAdministratorWays() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.administratorWays));
+	}
+
+	/**
 	 * Adds where a part keeps its sessions, as data, looked in by the
 	 * {@link SessionLookupType} of its type when the application runs locally.
 	 * Added once for each id.
@@ -1351,6 +1393,7 @@ public class CloudFormationTemplate {
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.seeds.putAll(this.seeds);
 		copy.localStandIns.putAll(this.localStandIns);
+		copy.administratorWays.putAll(this.administratorWays);
 		copy.sessionLookups.putAll(this.sessionLookups);
 		copy.signIns.putAll(this.signIns);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);

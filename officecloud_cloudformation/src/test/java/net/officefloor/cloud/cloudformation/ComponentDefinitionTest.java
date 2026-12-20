@@ -125,6 +125,34 @@ public class ComponentDefinitionTest {
 	}
 
 	@Test
+	public void keepsTheWaysAnAdministratorIsMade() {
+		CloudFormationTemplate template = described();
+		template.administratorWay("password", "User name and password", null, "cognito-users",
+				Map.of("Mode", "administrator"));
+		template.administratorWay("google", "Google", "/api/auth/login/google", "cognito-users",
+				Map.of("Mode", "signed-in"));
+		template.administratorWay("google", "Other", null, "other", Map.of()); // once
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
+
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		assertEquals(java.util.List.of("password", "google"),
+				java.util.List.copyOf(loaded.getAdministratorWays().keySet()), "In the order added");
+		AdministratorWay google = loaded.getAdministratorWays().get("google");
+		assertEquals("Google", google.getLabel());
+		assertEquals("/api/auth/login/google", google.getSignInPath());
+		assertEquals("cognito-users", google.getWork());
+		assertEquals(Map.of("Mode", "signed-in"), google.getSettings());
+		assertEquals("app", google.getComponent(), "Recorded as the component's");
+		assertEquals(null, loaded.getAdministratorWays().get("password").getSignInPath());
+		assertEquals(loaded.getAdministratorWays(), loaded.copy().getAdministratorWays(), "Kept for AWS Emulator");
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("Bad", "x", null, "w", null, null));
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("id", " ", null, "w", null, null));
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("id", "x", "login", "w", null, null));
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("id", "x", null, "", null, null));
+	}
+
+	@Test
 	public void signInsAreValid() {
 		assertThrows(IllegalArgumentException.class, () -> new SignIn("", "/login", null));
 		assertThrows(IllegalArgumentException.class, () -> new SignIn("id", "login", null));

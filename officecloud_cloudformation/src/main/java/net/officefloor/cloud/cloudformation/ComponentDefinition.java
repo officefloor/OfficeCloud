@@ -183,6 +183,15 @@ public class ComponentDefinition {
 		}
 		definition.put("LocalStandIns", standIns);
 
+		// Ways an administrator of the live application is made, as data
+		List<Object> ways = new ArrayList<>();
+		for (AdministratorWay way : template.getAdministratorWays().values()) {
+			Map<String, Object> saved = way.save();
+			saved.remove("Component"); // the definition's own
+			ways.add(saved);
+		}
+		definition.put("AdministratorWays", ways);
+
 		// Where sessions are looked in when run locally, as data
 		List<Object> lookups = new ArrayList<>();
 		for (SessionLookup lookup : template.getSessionLookups().values()) {
@@ -374,6 +383,9 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("LocalStandIns", List.of())) {
 				template.localStandIn(LocalStandIn.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("AdministratorWays", List.of())) {
+				template.administratorWay(AdministratorWay.load((Map<String, Object>) saved, this.component));
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("SessionLookups", List.of())) {
 				template.sessionLookup(SessionLookup.load((Map<String, Object>) saved, this.component));

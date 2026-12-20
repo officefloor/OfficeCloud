@@ -188,6 +188,11 @@ public class ApplicationAssembly {
 			standIns.add(standIn.save());
 		}
 		manifest.put("LocalStandIns", standIns);
+		List<Object> ways = new ArrayList<>();
+		for (AdministratorWay way : template.getAdministratorWays().values()) {
+			ways.add(way.save());
+		}
+		manifest.put("AdministratorWays", ways);
 		List<Object> lookups = new ArrayList<>();
 		for (SessionLookup lookup : template.getSessionLookups().values()) {
 			lookups.add(lookup.save());
