@@ -1,0 +1,183 @@
+package net.officefloor.cloud.cognito;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+
+import net.officefloor.cloud.awsemulator.AwsEmulatorExtension;
+import net.officefloor.cloud.awsemulator.UsesAwsEmulatorTest;
+import net.officefloor.cloud.awsemulator.lambda.LocalFunctionUrl;
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.LocalStandInType;
+import net.officefloor.cloud.cognito.test.CognitoExtension;
+import net.officefloor.cloud.cognito.test.CognitoLocalSignIn;
+import net.officefloor.cloud.dynamodb.test.DynamoDbExtension;
+import net.officefloor.cloud.secrets.test.SecretsExtension;
+import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
+import software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder;
+
+/**
+ * Tests {@link CognitoLocalSignIn}, standing in for Cognito's hosted sign in
+ * and the provider while the application runs locally: its page of the seed
+ * users, served on the application's origin, and its token endpoint, which the
+ * application's own {@link CognitoHostedLoginImpl} exchanges the code at, as
+ * it does with Cognito.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class CognitoLocalSignInTest {
+
+	private static final String USER = "local-user";
+
+	private static final String PASSWORD = "Local-Passw0rd!";
+
+	private static final String CALLBACK = "https://app.example.com/api/auth/callback";
+
+	@RegisterExtension
+	@Order(1)
+	static final AwsEmulatorExtension emulator = new AwsEmulatorExtension().adjust(DynamoDbExtension.TABLE_TYPE,
+			DynamoDbExtension.capacity(DynamoDbExtension.TEST_CAPACITY_UNITS, DynamoDbExtension.TEST_CAPACITY_UNITS));
+
+	@RegisterExtension
+	@Order(2)
+	static final SecretsExtension secrets = new SecretsExtension(emulator);
+
+	@RegisterExtension
+	@Order(3)
+	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(USER, PASSWORD)
+			.callbackUrl(CALLBACK).signInProvider(new TestProviderSignIn());
+
+	@UsesAwsEmulatorTest
+	public void signsInAsSeedUser(@TempDir Path seed) throws Exception {
+		Files.createDirectories(seed.resolve("users"));
+		Files.writeString(seed.resolve("users").resolve(CognitoUserPoolDeployment.DEFAULT_USER_POOL + ".json"),
+				"{\"" + USER + "\":{\"password\":\"" + PASSWORD + "\",\"groups\":[]}}");
+		TestProviderSignIn provider = new TestProviderSignIn();
+		String[] origin = new String[1];
+		AfterDeploymentContext context = new AfterDeploymentContext() {
+
+			@Override
+			public String getSetting(String name) {
+				if (FrontDoor.ORIGIN_SETTING.equals(name)) {
+					return origin[0];
+				}
+				assertEquals(CognitoUserPoolDeployment.clientIdSetting(CognitoUserPoolDeployment.DEFAULT_USER_POOL),
+						name);
+				return cognito.getClientId();
+			}
+
+			@Override
+			public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder) {
+				return emulator.configure(builder);
+			}
+
+			@Override
+			public Optional<URI> getEndpoint() {
+				return Optional.of(emulator.getEndpoint());
+			}
+
+			@Override
+			public String readSecret(String name) {
+				throw new UnsupportedOperationException();
+			}
+
+			@Override
+			public void writeSecret(String name, String value) {
+				throw new UnsupportedOperationException();
+			}
+
+			@Override
+			public Optional<String> getAnswer(String name) {
+				return Optional.empty();
+			}
+
+			@Override
+			public void progress(String message) {
+			}
+		};
+
+		// Served on the application's origin, as the local run does
+		java.util.concurrent.atomic.AtomicReference<LocalStandInType.Started> standIn = new java.util.concurrent.atomic.AtomicReference<>();
+		LocalFunctionUrl.Configuration configuration = new LocalFunctionUrl.Configuration(
+				(event) -> "{\"statusCode\":404}").port(0);
+		configuration.route(CognitoLocalSignIn.PATH, (exchange) -> standIn.get().getRoutes()
+				.get(CognitoLocalSignIn.PATH).handle(exchange));
+		try (LocalFunctionUrl url = new LocalFunctionUrl(configuration)) {
+			origin[0] = url.getUrl().toString().replaceAll("/$", "");
+			standIn.set(new CognitoLocalSignIn().start(Map.of(CognitoLocalSignIn.USER_POOL,
+					CognitoUserPoolDeployment.DEFAULT_USER_POOL, CognitoLocalSignIn.CALLBACK_URL, CALLBACK,
+					CognitoLocalSignIn.PROVIDERS,
+					List.of(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label", provider.getLabel()))),
+					seed, context));
+			try {
+				String domainUrl = CognitoLocalSignIn.domainUrl(origin[0]);
+				assertEquals(Map.of(CognitoLoginManagedObjectSource.LOCAL_SIGN_IN_VARIABLE, domainUrl),
+						standIn.get().getEnvironment());
+
+				// The application's own sign in, pointed at the stand in
+				CognitoHostedLoginImpl login = new CognitoHostedLoginImpl(new CognitoHostedLogin.Details(domainUrl,
+						cognito.getClientId(), CALLBACK, url.getSslContext()));
+				String verifier = "local-verifier-of-enough-length-for-pkce-0123456789";
+				String authorize = login.authorizeUrl(provider.getName(), "state-1",
+						CognitoSessions.codeChallenge(verifier));
+				assertTrue(authorize.startsWith(domainUrl + "/oauth2/authorize?"), authorize);
+
+				// The page lists the seed users, saying it stands in for the provider
+				HttpClient client = HttpClient.newBuilder().sslContext(url.getSslContext()).build();
+				HttpResponse<String> page = client.send(HttpRequest.newBuilder(URI.create(authorize)).GET().build(),
+						HttpResponse.BodyHandlers.ofString());
+				assertEquals(200, page.statusCode(), page.body());
+				assertTrue(page.body().contains("This page stands in for " + provider.getLabel()), page.body());
+				assertTrue(page.body().contains("Continue as " + USER), page.body());
+
+				// Choosing the user returns to the application with a code
+				String form = "username=" + URLEncoder.encode(USER, StandardCharsets.UTF_8) + "&authorize="
+						+ URLEncoder.encode(authorize, StandardCharsets.UTF_8);
+				HttpResponse<String> chosen = client.send(
+						HttpRequest.newBuilder(URI.create(authorize)).header("Content-Type",
+								"application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(form))
+								.build(),
+						HttpResponse.BodyHandlers.ofString());
+				assertEquals(303, chosen.statusCode());
+				String location = chosen.headers().firstValue("Location").orElseThrow();
+				assertTrue(location.startsWith(CALLBACK + "?code="), location);
+				assertTrue(location.endsWith("&state=state-1"), location);
+				String code = java.net.URLDecoder.decode(location.substring((CALLBACK + "?code=").length(),
+						location.indexOf("&state=")), StandardCharsets.UTF_8);
+
+				// Exchanged for the user's tokens, as at Cognito
+				String clientSecret = cognito.getClient()
+						.describeUserPoolClient((request) -> request.userPoolId(cognito.getUserPoolId())
+								.clientId(cognito.getClientId()))
+						.userPoolClient().clientSecret();
+				LoginTokens tokens = login.exchange(code, verifier, clientSecret);
+				assertNotNull(tokens.getIdToken());
+				assertNotNull(tokens.getRefreshToken());
+
+				// A code is used once only
+				assertThrows(LoginFailedException.class, () -> login.exchange(code, verifier, clientSecret));
+			} finally {
+				standIn.get().close();
+			}
+		}
+	}
+
+}

@@ -35,16 +35,21 @@ public class LocalSignInPage implements HttpHandler {
 	 */
 	private static final int MAX_FORM_BYTES = 16 * 1024;
 
-	private final CognitoExtension cognito;
+	/**
+	 * Signs in as a test user, given the address the browser was sent to and the
+	 * user, answering where the browser returns to.
+	 */
+	private final java.util.function.BinaryOperator<String> signIn;
 
 	private final String authorizeEndpoint;
 
 	private final List<String> usernames;
 
 	/**
-	 * {@link SignInProvider} instances that may be signed in with.
+	 * Label of each provider that may be signed in with, by its name in the user
+	 * pool.
 	 */
-	private final List<SignInProvider> providers;
+	private final Map<String, String> labels;
 
 	/**
 	 * Instantiate.
@@ -57,10 +62,35 @@ public class LocalSignInPage implements HttpHandler {
 	 */
 	public LocalSignInPage(CognitoExtension cognito, String authorizeEndpoint, List<String> usernames,
 			List<SignInProvider> providers) {
-		this.cognito = cognito;
+		this(cognito::signInAt, authorizeEndpoint, usernames, labels(providers));
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param signIn            Signs in as a test user, given the address the
+	 *                          browser was sent to and the user, answering where
+	 *                          the browser returns to, such as
+	 *                          {@link LocalHostedLogin#signInAt(String, String)}.
+	 * @param authorizeEndpoint Address the browser is sent to, to sign in.
+	 * @param usernames         Test users to offer.
+	 * @param labels            Label of each provider, by its name in the user
+	 *                          pool, as its plug in names it.
+	 */
+	public LocalSignInPage(java.util.function.BinaryOperator<String> signIn, String authorizeEndpoint,
+			List<String> usernames, Map<String, String> labels) {
+		this.signIn = signIn;
 		this.authorizeEndpoint = authorizeEndpoint;
 		this.usernames = List.copyOf(usernames);
-		this.providers = List.copyOf(providers);
+		this.labels = Map.copyOf(labels);
+	}
+
+	private static Map<String, String> labels(List<SignInProvider> providers) {
+		Map<String, String> labels = new HashMap<>();
+		for (SignInProvider provider : providers) {
+			labels.put(provider.getName(), provider.getLabel());
+		}
+		return labels;
 	}
 
 	@Override
@@ -93,9 +123,10 @@ public class LocalSignInPage implements HttpHandler {
 		}
 		String authorizeUrl = this.authorizeEndpoint + "?" + query;
 		String name = LocalHostedLogin.queryParameters(authorizeUrl).getOrDefault("identity_provider", "");
-		String provider = this.providers.stream().filter((candidate) -> candidate.getName().equals(name))
-				.map(SignInProvider::getLabel).findFirst()
-				.orElseThrow(() -> new IllegalArgumentException("Not a provider of the application"));
+		String provider = this.labels.get(name);
+		if (provider == null) {
+			throw new IllegalArgumentException("Not a provider of the application");
+		}
 		String action = exchange.getRequestURI().getRawPath();
 		StringBuilder html = new StringBuilder();
 		html.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
@@ -105,7 +136,8 @@ public class LocalSignInPage implements HttpHandler {
 		html.append("<p>This page stands in for ").append(escape(provider))
 				.append(" while the application is tried on this computer. Once released, people sign in with ")
 				.append(escape(provider)).append(" itself.</p>");
-		html.append("<p>Choose the test user to sign in as.</p>");
+		html.append(this.usernames.isEmpty() ? "<p>There are no test users yet. They are in the seed data.</p>"
+				: "<p>Choose the test user to sign in as.</p>");
 		html.append("<form method=\"post\" action=\"").append(escape(action)).append("\">");
 		html.append("<input type=\"hidden\" name=\"authorize\" value=\"").append(escape(authorizeUrl)).append("\">");
 		for (String username : this.usernames) {
@@ -126,13 +158,13 @@ public class LocalSignInPage implements HttpHandler {
 		if ((username == null) || !this.usernames.contains(username) || (authorizeUrl == null)) {
 			throw new IllegalArgumentException("Not a valid sign in");
 		}
-		String returnTo = this.cognito.signInAt(authorizeUrl, username);
+		String returnTo = this.signIn.apply(authorizeUrl, username);
 		exchange.getResponseHeaders().set("Location", returnTo);
 		exchange.getResponseHeaders().set("Cache-Control", "no-store");
 		exchange.sendResponseHeaders(303, -1);
 	}
 
-	private static Map<String, String> readForm(HttpExchange exchange) throws IOException {
+	static Map<String, String> readForm(HttpExchange exchange) throws IOException {
 		byte[] body;
 		try (InputStream input = exchange.getRequestBody()) {
 			body = input.readNBytes(MAX_FORM_BYTES + 1);
@@ -151,7 +183,7 @@ public class LocalSignInPage implements HttpHandler {
 		return form;
 	}
 
-	private static void send(HttpExchange exchange, int status, String contentType, String content)
+	static void send(HttpExchange exchange, int status, String contentType, String content)
 			throws IOException {
 		byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", contentType);

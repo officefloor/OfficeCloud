@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cognito.SignInPlugIn;
 import net.officefloor.cloud.secrets.Secrets;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.IdentityProviderTypeType;
@@ -203,6 +204,20 @@ public abstract class SignInProvider implements SignInPlugIn {
 	 */
 	public List<String> getSecretDetails() {
 		return List.of(CLIENT_ID, CLIENT_SECRET);
+	}
+
+	/**
+	 * Obtains how a made up value of a detail is made for running locally, where
+	 * the sign in page of this computer stands in for the provider, so nothing
+	 * real is needed until released. By default an elliptic curve private key for
+	 * {@link #PRIVATE_KEY}, and random text for any other.
+	 *
+	 * @param detail Detail, one of {@link #getSecretDetails()}.
+	 * @return {@link CloudFormationTemplate.LocalSecret}.
+	 */
+	public CloudFormationTemplate.LocalSecret getLocalSecret(String detail) {
+		return PRIVATE_KEY.equals(detail) ? CloudFormationTemplate.LocalSecret.EC_PRIVATE_KEY
+				: CloudFormationTemplate.LocalSecret.TEXT;
 	}
 
 	/**

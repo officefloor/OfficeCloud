@@ -100,6 +100,15 @@ public class CognitoLoginManagedObjectSource
 	public static final String PROPERTY_DOMAIN_URL = "domain.url";
 
 	/**
+	 * Environment variable giving the address standing in for the user pool's
+	 * domain, set only when the application runs locally, so signing in through
+	 * a provider shows a page of this computer's listing the seed users, never
+	 * the provider itself. See
+	 * {@link net.officefloor.cloud.cognito.test.CognitoLocalSignIn}.
+	 */
+	public static final String LOCAL_SIGN_IN_VARIABLE = "OFFICECLOUD_COGNITO_LOCAL_SIGN_IN";
+
+	/**
 	 * Property for the address Cognito returns the browser to after signing in
 	 * through a provider, such as <code>https://app.example.com/auth/callback</code>.
 	 * Required with providers. A path, such as <code>/auth/callback</code>, is on
@@ -227,7 +236,8 @@ public class CognitoLoginManagedObjectSource
 				for (String detail : provider.getSecretDetails()) {
 					this.deployment.getTemplate().requireSecret(provider.getSecretName(detail),
 							CloudFormationTemplate.SecretSource.PROVIDED,
-							provider.getName() + " " + detail + ", issued by " + provider.getName());
+							provider.getName() + " " + detail + ", issued by " + provider.getName(),
+							provider.getLocalSecret(detail));
 				}
 			}
 		}
@@ -238,6 +248,20 @@ public class CognitoLoginManagedObjectSource
 			String domain = this.setting(PROPERTY_DOMAIN, null);
 			if ((this.providers.size() > 0) && (domain == null) && (this.domainUrl == null)) {
 				throw new IllegalArgumentException(PROPERTY_DOMAIN + " is needed for sign in providers");
+			}
+			if ((this.deployment != null) && (this.providers.size() > 0)) {
+
+				// Running locally signs in through a page of the seed users
+				List<Object> described = new java.util.ArrayList<>();
+				for (SignInProvider provider : this.providers) {
+					described.add(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label",
+							provider.getLabel()));
+				}
+				this.deployment.getTemplate().localStandIn(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.TYPE,
+						net.officefloor.cloud.cognito.test.CognitoLocalSignIn.TYPE,
+						Map.of(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.USER_POOL, this.userPool,
+								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.CALLBACK_URL, this.callbackUrl,
+								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.PROVIDERS, described));
 			}
 			if (this.deployment != null) {
 				CognitoUserPoolDeployment.describe(this.deployment.getTemplate(),
@@ -294,7 +318,9 @@ public class CognitoLoginManagedObjectSource
 		// Hosted sign in, for third party providers
 		this.hostedLogin = null;
 		if (this.providers.size() > 0) {
-			String domain = this.domainUrl.replace("${region}", CognitoLogin.getRegion(poolId));
+			String local = System.getenv(LOCAL_SIGN_IN_VARIABLE);
+			String domain = ((local != null) && !local.isBlank()) ? local
+					: this.domainUrl.replace("${region}", CognitoLogin.getRegion(poolId));
 			String callback = this.callbackUrl.startsWith("/")
 					? FrontDoor.runningOrigin().orElse(FrontDoor.UNKNOWN_ORIGIN) + this.callbackUrl
 					: this.callbackUrl;

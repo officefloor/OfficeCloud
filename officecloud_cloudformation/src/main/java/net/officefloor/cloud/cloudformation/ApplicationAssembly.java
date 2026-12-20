@@ -163,8 +163,14 @@ public class ApplicationAssembly {
 		}
 		List<Object> secrets = new ArrayList<>();
 		for (CloudFormationTemplate.SecretRequirement secret : template.getSecrets()) {
-			secrets.add(Map.of("Name", secret.getName(), "Source", secret.getSource().name(), "Description",
-					secret.getDescription()));
+			Map<String, Object> entry = new LinkedHashMap<>();
+			entry.put("Name", secret.getName());
+			entry.put("Source", secret.getSource().name());
+			entry.put("Description", secret.getDescription());
+			if (secret.getLocal() != null) {
+				entry.put("Local", secret.getLocal().name());
+			}
+			secrets.add(entry);
 		}
 		manifest.put("Secrets", secrets);
 		List<Object> work = new ArrayList<>();
@@ -177,6 +183,11 @@ public class ApplicationAssembly {
 			seeds.add(seed.save());
 		}
 		manifest.put("Seeds", seeds);
+		List<Object> standIns = new ArrayList<>();
+		for (LocalStandIn standIn : template.getLocalStandIns().values()) {
+			standIns.add(standIn.save());
+		}
+		manifest.put("LocalStandIns", standIns);
 		List<Object> lookups = new ArrayList<>();
 		for (SessionLookup lookup : template.getSessionLookups().values()) {
 			lookups.add(lookup.save());

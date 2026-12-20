@@ -115,6 +115,18 @@ public class CognitoProviderSignInTest {
 	 */
 
 	@UsesAwsEmulatorTest
+	@SuppressWarnings("unchecked")
+	public void standsInLocally() {
+		net.officefloor.cloud.cloudformation.LocalStandIn standIn = emulator.getDeployment().getTemplate()
+				.getLocalStandIns().get(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.TYPE);
+		assertNotNull(standIn, "Running locally signs in through the page of seed users");
+		assertEquals("https://app.example.com/auth/callback", standIn.getSettings().get("CallbackUrl"));
+		List<Map<String, Object>> providers = (List<Map<String, Object>>) standIn.getSettings().get("Providers");
+		assertEquals(List.of("Social", "Test Provider"),
+				providers.stream().map((provider) -> provider.get("Label")).toList());
+	}
+
+	@UsesAwsEmulatorTest
 	public void providersInUserPool() {
 		for (SignInProvider provider : List.of(new TestProviderSignIn(), new SignInProviderTest.SocialSignIn())) {
 			IdentityProviderType stored = cognito.getClient().describeIdentityProvider(

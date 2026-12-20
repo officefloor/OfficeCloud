@@ -174,6 +174,15 @@ public class ComponentDefinition {
 		}
 		definition.put("Seeds", seeds);
 
+		// Stand ins started when run locally, as data
+		List<Object> standIns = new ArrayList<>();
+		for (LocalStandIn standIn : template.getLocalStandIns().values()) {
+			Map<String, Object> saved = standIn.save();
+			saved.remove("Component"); // the definition's own
+			standIns.add(saved);
+		}
+		definition.put("LocalStandIns", standIns);
+
 		// Where sessions are looked in when run locally, as data
 		List<Object> lookups = new ArrayList<>();
 		for (SessionLookup lookup : template.getSessionLookups().values()) {
@@ -362,6 +371,9 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("Seeds", List.of())) {
 				template.seed(Seed.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("LocalStandIns", List.of())) {
+				template.localStandIn(LocalStandIn.load((Map<String, Object>) saved, this.component));
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("SessionLookups", List.of())) {
 				template.sessionLookup(SessionLookup.load((Map<String, Object>) saved, this.component));

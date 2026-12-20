@@ -1,10 +1,7 @@
 package net.officefloor.cloud.cognito.test;
 
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -391,11 +388,9 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 		// Made up details for the third party providers, as a developer provides
 		for (SignInProvider provider : this.providers) {
 			for (String detail : provider.getSecretDetails()) {
-				String value = SignInProvider.PRIVATE_KEY.equals(detail) ? privateKeyPem()
-						: "test-" + provider.getId() + "-" + detail;
-				this.emulator.provideSecret(provider.getSecretName(detail), value);
+				this.emulator.provideSecret(provider.getSecretName(detail), provider.getLocalSecret(detail).make());
 				template.requireSecret(provider.getSecretName(detail), CloudFormationTemplate.SecretSource.PROVIDED,
-						provider.getName() + " " + detail);
+						provider.getName() + " " + detail, provider.getLocalSecret(detail));
 			}
 		}
 
@@ -477,23 +472,6 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 			this.clientId = null;
 			CognitoConnect.setConnection(null);
 			SignInPlugIns.setOverride(null);
-		}
-	}
-
-	/**
-	 * Creates a made up Apple private key, in PEM form.
-	 *
-	 * @return Private key in PEM form.
-	 */
-	private static String privateKeyPem() {
-		try {
-			KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-			generator.initialize(new ECGenParameterSpec("secp256r1"));
-			byte[] encoded = generator.generateKeyPair().getPrivate().getEncoded();
-			return "-----BEGIN PRIVATE KEY-----\n" + Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(encoded)
-					+ "\n-----END PRIVATE KEY-----";
-		} catch (Exception ex) {
-			throw new IllegalStateException("Unable to create test private key", ex);
 		}
 	}
 

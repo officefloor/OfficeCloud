@@ -233,6 +233,56 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * How a made up value of a {@link SecretSource#PROVIDED} secret is made for
+	 * running locally on AWS Emulator, so nothing real is needed until released.
+	 * A component says which its secret needs, and a new one is made for each
+	 * local run, so nothing is kept between runs.
+	 */
+	public static enum LocalSecret {
+
+		/**
+		 * Random text, such as for a client id or client secret a provider issues.
+		 */
+		TEXT,
+
+		/**
+		 * A P-256 elliptic curve private key in PEM form, such as the key Apple
+		 * issues.
+		 */
+		EC_PRIVATE_KEY;
+
+		private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+		/**
+		 * Makes a new made up value.
+		 *
+		 * @return Made up value, never a real secret.
+		 */
+		public String make() {
+			switch (this) {
+			case TEXT:
+				byte[] bytes = new byte[24];
+				RANDOM.nextBytes(bytes);
+				return "local-" + java.util.HexFormat.of().formatHex(bytes);
+			case EC_PRIVATE_KEY:
+				try {
+					java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+					generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"), RANDOM);
+					byte[] encoded = generator.generateKeyPair().getPrivate().getEncoded();
+					return "-----BEGIN PRIVATE KEY-----\n"
+							+ java.util.Base64.getMimeEncoder(64, "\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+									.encodeToString(encoded)
+							+ "\n-----END PRIVATE KEY-----";
+				} catch (java.security.GeneralSecurityException ex) {
+					throw new IllegalStateException("Unable to make a local private key", ex);
+				}
+			default:
+				throw new IllegalStateException("Unknown local secret " + this);
+			}
+		}
+	}
+
+	/**
 	 * A secret the running application needs.
 	 */
 	public static class SecretRequirement {
@@ -243,10 +293,22 @@ public class CloudFormationTemplate {
 
 		private final String description;
 
-		private SecretRequirement(String name, SecretSource source, String description) {
+		private final LocalSecret local;
+
+		private SecretRequirement(String name, SecretSource source, String description, LocalSecret local) {
 			this.name = name;
 			this.source = source;
 			this.description = description;
+			this.local = local;
+		}
+
+		/**
+		 * Obtains how a made up value is made for running locally.
+		 *
+		 * @return {@link LocalSecret}, or <code>null</code> when none is made.
+		 */
+		public LocalSecret getLocal() {
+			return this.local;
 		}
 
 		/**
@@ -296,6 +358,8 @@ public class CloudFormationTemplate {
 	 * Seed data loaded when run locally, by id.
 	 */
 	private final Map<String, Seed> seeds = new LinkedHashMap<>();
+
+	private final Map<String, LocalStandIn> localStandIns = new LinkedHashMap<>();
 
 	/**
 	 * Where sessions are looked in when run locally, by id.
@@ -633,6 +697,27 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized void requireSecret(String name, SecretSource source, String description)
 			throws IllegalStateException {
+		this.requireSecret(name, source, description, null);
+	}
+
+	/**
+	 * Declares a secret the running application needs, with how a made up value
+	 * is made for it when running locally. Never its value.
+	 *
+	 * @param name        Name, under the secrets path.
+	 * @param source      {@link SecretSource}.
+	 * @param description What the secret is, in plain words.
+	 * @param local       {@link LocalSecret} for a
+	 *                    {@link SecretSource#PROVIDED} secret, or
+	 *                    <code>null</code> for none.
+	 * @throws IllegalStateException If the secret is declared with a different
+	 *                               source.
+	 */
+	public synchronized void requireSecret(String name, SecretSource source, String description, LocalSecret local)
+			throws IllegalStateException {
+		if ((local != null) && (source != SecretSource.PROVIDED)) {
+			throw new IllegalStateException("Only a provided secret is made up locally, not " + name);
+		}
 		SecretRequirement existing = this.secrets.get(name);
 		if (existing != null) {
 			if (existing.source != source) {
@@ -641,7 +726,7 @@ public class CloudFormationTemplate {
 			}
 			return;
 		}
-		this.secrets.put(name, new SecretRequirement(name, source, description));
+		this.secrets.put(name, new SecretRequirement(name, source, description, local));
 		this.changed();
 	}
 
@@ -814,6 +899,40 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized Map<String, Seed> getSeeds() {
 		return Collections.unmodifiableMap(new LinkedHashMap<>(this.seeds));
+	}
+
+	/**
+	 * Adds a stand in a part needs when the application runs locally, for a
+	 * service AWS Emulator does not serve, as data, started by the
+	 * {@link LocalStandInType} of its type. Added once for each id.
+	 *
+	 * @param id       Id, so the same stand in is not added twice.
+	 * @param type     Type of the stand in, such as <code>cognito-sign-in</code>.
+	 * @param settings Settings of the stand in: text, numbers, true or false, and
+	 *                 lists and maps of these.
+	 */
+	public synchronized void localStandIn(String id, String type, Map<String, Object> settings) {
+		this.localStandIn(new LocalStandIn(id, type, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds a stand in for running locally. Added once for each id.
+	 *
+	 * @param standIn {@link LocalStandIn}.
+	 */
+	public synchronized void localStandIn(LocalStandIn standIn) {
+		if (this.localStandIns.putIfAbsent(standIn.getId(), standIn) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains the stands in for running locally, in the order added.
+	 *
+	 * @return {@link LocalStandIn} by id.
+	 */
+	public synchronized Map<String, LocalStandIn> getLocalStandIns() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.localStandIns));
 	}
 
 	/**
@@ -1231,6 +1350,7 @@ public class CloudFormationTemplate {
 		copy.component = this.component;
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.seeds.putAll(this.seeds);
+		copy.localStandIns.putAll(this.localStandIns);
 		copy.sessionLookups.putAll(this.sessionLookups);
 		copy.signIns.putAll(this.signIns);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
