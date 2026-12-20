@@ -89,7 +89,7 @@ Checked by trying, on 1.0.825: a signed upload or download address from S3 is re
 So `LocalFunctionUrl.Configuration.storage` serves the emulator's S3 on the application's own origin, under `/.local/s3/`, and points the addresses the function gives out there. It passes on only the method, path, query, body and S3's own headers, never cookies. The browser then needs to trust only the local certificate. CORS and the content security policy for S3 are only checked in AWS.
 
 **Signing in through Google and others, in a browser.**
-The emulator does not serve Cognito's hosted sign in. `CognitoExtension.signInPage` sends the browser to a `LocalSignInPage` instead, served on the application's own origin through `LocalFunctionUrl.Configuration.route`. It lists the test users, and choosing one returns the browser to the application's callback with a real code for that user, as Cognito would.
+The emulator does not serve Cognito's hosted sign in. `CognitoExtension.signInPage` sends the browser to a `LocalSignInPage` instead, served on the application's own origin through `LocalFunctionUrl.Configuration.route`. It names the provider as its plug in does, by `SignInProvider.getLabel()`, such as Apple, lists the test users, and choosing one returns the browser to the application's callback with a real code for that user, as Cognito would. It is the same for every provider, so it is the base's, and a provider's plug in brings no stand in of its own.
 
 Still to check: the base image carries no licence label. If its terms matter, an image can be built from Corretto with the two Apache 2.0 parts.
 

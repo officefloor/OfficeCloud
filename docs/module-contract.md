@@ -77,7 +77,7 @@ OfficeAssistant's AI coding model wires modules in. Each module provides:
 * Any rules the generator must follow, such as "use the common interface unless the feature needs this vendor specific call".
 * The rules every generated application follows are in [rules for generated applications](#13-rules-for-generated-applications).
 
-How, as `officecloud_authentication` does:
+How, as `officecloud_cognito` does:
 
 * Write `src/main/resources/META-INF/officecloud/description.json`, with `name`, `summary`, `useWhen`, `configuration` and `guide`, and the guide, `description.md`, beside it.
 * Write the worked examples as an example application in the test sources, its back end written as the template's `Application` is, and its API paths in `src/test/example/officefloor/rest`.

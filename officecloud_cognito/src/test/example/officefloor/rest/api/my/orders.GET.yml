@@ -1,0 +1,5 @@
+load:
+  class: net.officefloor.cloud.cognito.example.LoadMyOrders
+  next: respond
+respond:
+  class: net.officefloor.cloud.cognito.example.RespondWithMyOrders

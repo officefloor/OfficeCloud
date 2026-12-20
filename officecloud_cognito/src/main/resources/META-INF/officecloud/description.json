@@ -1,0 +1,12 @@
+{
+	"name": "cognito",
+	"summary": "The base of signing people in to the application with Amazon Cognito, keeping them signed in with a session held on the server. Add at least one way of signing in with it, each a component of its own.",
+	"useWhen": "Some pages or data are only for some people, such as a customer's own orders or an administrator's pages. Use it for every sign in, never a sign in of the application's own.",
+	"configuration": [
+		{ "property": "admin.role", "description": "The role an administrator has, which can invite people. admin by default." },
+		{ "property": "user.pool", "description": "The name of the user pool holding the application's people. officecloud by default. Applications naming the same user pool share their people." },
+		{ "property": "domain", "description": "The start of the user pool's own sign in address, such as my-application. Needed once a way of signing in goes through a provider." },
+		{ "property": "callback.url", "description": "Where the browser returns after signing in through a provider: /api/auth/callback." }
+	],
+	"guide": "description.md"
+}

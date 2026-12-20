@@ -26,10 +26,20 @@ import org.apache.maven.doxia.macro.snippet.SnippetReader;
  * and <code>END SNIPPET: signin</code>, read by Doxia's {@link SnippetReader}.
  * Without an <code>id</code>, the whole file is taken. The file is relative to
  * the component's folder.
+ * <p>
+ * A line holding only <code>%{include|resource=META-INF/.../shared.md}</code>
+ * becomes the text of that file, found on the component's class path, such as
+ * in a dependency. So a guide shared by several components, such as what every
+ * sign in provider needs, is written once and is whole in each guide.
  *
  * @author Daniel Sagenschneider
  */
 public class GuideSnippets {
+
+	/**
+	 * A line including a shared file from the class path.
+	 */
+	private static final Pattern INCLUDE = Pattern.compile("^\\s*%\\{include\\|resource=([^|}]+)\\}\\s*$");
 
 	/**
 	 * A line naming a snippet.
@@ -63,6 +73,24 @@ public class GuideSnippets {
 	 * @throws IOException              If fails to read a file.
 	 */
 	public static GuideSnippets expand(String guide, Path folder) throws IllegalArgumentException, IOException {
+		return expand(guide, folder, null);
+	}
+
+	/**
+	 * Puts the snippets and the included files into a guide.
+	 *
+	 * @param guide     Guide, as written.
+	 * @param folder    Folder of the component.
+	 * @param classPath {@link ClassLoader} of the component's class path, for
+	 *                  the files it includes. May be <code>null</code> if it
+	 *                  includes none.
+	 * @return {@link GuideSnippets}.
+	 * @throws IllegalArgumentException If a snippet or included file is not
+	 *                                  valid or not found, saying which.
+	 * @throws IOException              If fails to read a file.
+	 */
+	public static GuideSnippets expand(String guide, Path folder, ClassLoader classPath)
+			throws IllegalArgumentException, IOException {
 		StringBuilder expanded = new StringBuilder();
 		List<String> files = new ArrayList<>();
 		int lineNumber = 0;
@@ -70,6 +98,10 @@ public class GuideSnippets {
 			lineNumber++;
 			if (lineNumber > 1) {
 				expanded.append('\n');
+			}
+			if (line.contains("%{include")) {
+				expanded.append(include(line, lineNumber, classPath));
+				continue;
 			}
 			if (!line.contains("%{snippet")) {
 				expanded.append(line);
@@ -145,6 +177,41 @@ public class GuideSnippets {
 			}
 		}
 		return new GuideSnippets(expanded.toString(), files);
+	}
+
+	/**
+	 * Obtains the text of a shared file the guide includes.
+	 */
+	private static String include(String line, int lineNumber, ClassLoader classPath)
+			throws IllegalArgumentException, IOException {
+		Matcher matcher = INCLUDE.matcher(line);
+		if (!matcher.matches()) {
+			throw new IllegalArgumentException(
+					"Line " + lineNumber + " of the guide must hold only %{include|resource=<file on the class path>}");
+		}
+		String resource = matcher.group(1).trim();
+		if (!resource.endsWith(".md")) {
+			throw new IllegalArgumentException(
+					"Line " + lineNumber + " of the guide includes " + resource + ", which is not markdown");
+		}
+		byte[] content;
+		try (java.io.InputStream input = (classPath == null) ? null : classPath.getResourceAsStream(resource)) {
+			if (input == null) {
+				throw new IllegalArgumentException("Line " + lineNumber + " of the guide includes " + resource
+						+ ", which is not on the class path. Add the dependency holding it");
+			}
+			content = input.readAllBytes();
+		}
+		String text = new String(content, StandardCharsets.UTF_8).replace("\r\n", "\n").strip();
+		if (text.isEmpty()) {
+			throw new IllegalArgumentException("Line " + lineNumber + " of the guide includes " + resource
+					+ ", which is empty");
+		}
+		if (text.contains("%{")) {
+			throw new IllegalArgumentException("Line " + lineNumber + " of the guide includes " + resource
+					+ ", which itself names a snippet or include, which is not taken");
+		}
+		return text;
 	}
 
 	/**
