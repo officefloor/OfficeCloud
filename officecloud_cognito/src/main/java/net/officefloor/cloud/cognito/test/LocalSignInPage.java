@@ -102,8 +102,10 @@ public class LocalSignInPage implements HttpHandler {
 				.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
 				.append("<title>Local sign in</title></head><body>");
 		html.append("<h1>Sign in with ").append(escape(provider)).append("</h1>");
-		html.append("<p>Local stand in for Cognito and ").append(escape(provider))
-				.append(". Choose the user to sign in as.</p>");
+		html.append("<p>This page stands in for ").append(escape(provider))
+				.append(" while the application is tried on this computer. Once released, people sign in with ")
+				.append(escape(provider)).append(" itself.</p>");
+		html.append("<p>Choose the test user to sign in as.</p>");
 		html.append("<form method=\"post\" action=\"").append(escape(action)).append("\">");
 		html.append("<input type=\"hidden\" name=\"authorize\" value=\"").append(escape(authorizeUrl)).append("\">");
 		for (String username : this.usernames) {

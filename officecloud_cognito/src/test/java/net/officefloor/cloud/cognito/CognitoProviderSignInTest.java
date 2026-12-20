@@ -205,6 +205,8 @@ public class CognitoProviderSignInTest {
 			assertEquals(200, named.statusCode());
 			assertTrue(named.body().contains("<h1>Sign in with Test Provider</h1>"), named.body());
 			assertTrue(named.body().contains("Continue as " + USER), "Offers each test user");
+			assertTrue(named.body().contains("This page stands in for Test Provider while the application is tried on"
+					+ " this computer. Once released, people sign in with Test Provider itself."), named.body());
 			java.net.http.HttpResponse<String> unknown = client.send(
 					java.net.http.HttpRequest.newBuilder(java.net.URI.create(address + "GitHub")).build(),
 					java.net.http.HttpResponse.BodyHandlers.ofString());
