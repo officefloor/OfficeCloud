@@ -100,6 +100,9 @@ public class ComponentDefinition {
 			if (!entry.getValue().isRunLocally()) {
 				resource.put("Local", false);
 			}
+			if (entry.getValue().isKept()) {
+				resource.put("Kept", true);
+			}
 			resources.put(entry.getKey(), resource);
 		}
 		definition.put("Resources", resources);
@@ -338,6 +341,9 @@ public class ComponentDefinition {
 				}
 				if (Boolean.FALSE.equals(resource.get("Local"))) {
 					added.notRunLocally();
+				}
+				if (Boolean.TRUE.equals(resource.get("Kept"))) {
+					added.kept();
 				}
 			}
 			for (Object item : (List<Object>) this.definition.getOrDefault("Statements", List.of())) {

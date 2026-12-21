@@ -1,6 +1,7 @@
 package net.officefloor.cloud.cloudformation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,6 +62,7 @@ public class ComponentDefinitionTest {
 	public void keepsWhatRunsLocallyAndSeeds() {
 		CloudFormationTemplate template = described();
 		template.addResource("Function", "AWS::Lambda::Function", Map.of()).notRunLocally();
+		template.addResource("Pool", "AWS::Cognito::UserPool", Map.of()).kept();
 		template.seed("store-items", "store", Map.of("table", "items"));
 		template.seed("store-items", "store", Map.of("table", "other")); // once for each id
 		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
@@ -69,6 +71,8 @@ public class ComponentDefinitionTest {
 		definition.load(loaded);
 		assertEquals(List.of("Function"), loaded.getNotRunLocally());
 		assertTrue(loaded.getResources().get("Table").isRunLocally());
+		assertTrue(loaded.getResources().get("Pool").isKept());
+		assertFalse(loaded.getResources().get("Table").isKept());
 		Seed seed = loaded.getSeeds().get("store-items");
 		assertEquals("store", seed.getType());
 		assertEquals(Map.of("table", "items"), seed.getSettings());
@@ -77,6 +81,7 @@ public class ComponentDefinitionTest {
 		// A copy, as made for AWS Emulator, keeps both
 		CloudFormationTemplate copy = loaded.copy();
 		assertEquals(List.of("Function"), copy.getNotRunLocally());
+		assertTrue(copy.getResources().get("Pool").isKept());
 		assertEquals(loaded.getSeeds(), copy.getSeeds());
 	}
 

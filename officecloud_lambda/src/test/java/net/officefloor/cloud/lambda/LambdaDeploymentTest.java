@@ -325,6 +325,74 @@ public class LambdaDeploymentTest {
 	}
 
 	@Test
+	public void atItsOwnDomain() {
+		CloudFormationTemplate template = compile(FrontDoor.PROPERTY_DOMAIN, "Bloom-Shop.com",
+				FrontDoor.PROPERTY_HOSTED_ZONE, "/hostedzone/Z0123456789ABCDEFGHIJ");
+
+		// Its certificate from us-east-1, checked through the domain's hosted zone
+		JsonNode first = stack(template, FrontDoor.EDGE_FIRST_STACK);
+		JsonNode certificate = first.path("Resources").path(FrontDoor.CERTIFICATE);
+		assertEquals("AWS::CertificateManager::Certificate", certificate.path("Type").asString());
+		assertEquals("bloom-shop.com", certificate.path("Properties").path("DomainName").asString());
+		assertEquals("DNS", certificate.path("Properties").path("ValidationMethod").asString());
+		assertEquals("Z0123456789ABCDEFGHIJ", certificate.path("Properties").path("DomainValidationOptions").path(0)
+				.path("HostedZoneId").asString());
+		assertEquals(FrontDoor.CERTIFICATE, first.path("Outputs").path(FrontDoor.CERTIFICATE_ARN_OUTPUT).path("Value")
+				.path("Ref").asString());
+
+		// The distribution answering at it, with the records sending it there
+		JsonNode main = json(template);
+		JsonNode config = main.path("Resources").path(FrontDoor.DISTRIBUTION).path("Properties")
+				.path("DistributionConfig");
+		assertEquals("bloom-shop.com", config.path("Aliases").path(0).asString());
+		assertEquals("sni-only", config.path("ViewerCertificate").path("SslSupportMethod").asString());
+		assertTrue(config.path("ViewerCertificate").path("AcmCertificateArn").has("Ref"),
+				config.path("ViewerCertificate").toString());
+		for (String[] record : new String[][] { { FrontDoor.DOMAIN_RECORD, "A" }, { FrontDoor.DOMAIN_RECORD_IPV6, "AAAA" } }) {
+			JsonNode properties = main.path("Resources").path(record[0]).path("Properties");
+			assertEquals(record[1], properties.path("Type").asString());
+			assertEquals("Z0123456789ABCDEFGHIJ", properties.path("HostedZoneId").asString());
+			assertEquals(FrontDoor.CLOUDFRONT_HOSTED_ZONE, properties.path("AliasTarget").path("HostedZoneId").asString());
+		}
+		assertEquals("https://bloom-shop.com",
+				main.path("Outputs").path(FrontDoor.ADDRESS_OUTPUT).path("Value").asString());
+
+		// All hosting, so left out when run locally
+		for (String id : new String[] { FrontDoor.DOMAIN_RECORD, FrontDoor.DOMAIN_RECORD_IPV6 }) {
+			assertFalse(template.getResources().get(id).isRunLocally(), id);
+		}
+		assertFalse(template.getStacks().get(FrontDoor.EDGE_FIRST_STACK).getResources().get(FrontDoor.CERTIFICATE)
+				.isRunLocally());
+	}
+
+	@Test
+	public void domainKeptInItsSettingsFile() {
+		Map<String, String> file = Map.of(LambdaDeployment.DOMAIN_SETTING, "bloom-shop.com",
+				LambdaDeployment.HOSTED_ZONE_SETTING, "Z0123456789ABCDEFGHIJ");
+		assertEquals("officecloud/lambda.properties", LambdaDeployment.SETTINGS_FILE);
+		assertEquals(new FrontDoor.Domain("bloom-shop.com", "Z0123456789ABCDEFGHIJ"), new LambdaDeployment.Configuration(
+				new net.officefloor.frame.impl.construct.source.SourcePropertiesImpl(), file).domain);
+
+		// A property given overrides it
+		net.officefloor.frame.impl.construct.source.SourcePropertiesImpl properties = new net.officefloor.frame.impl.construct.source.SourcePropertiesImpl();
+		properties.addProperty(FrontDoor.PROPERTY_DOMAIN, "");
+		assertNull(new LambdaDeployment.Configuration(properties, file).domain, "Overridden");
+		assertNull(new LambdaDeployment.Configuration(new net.officefloor.frame.impl.construct.source.SourcePropertiesImpl(),
+				Map.of()).domain, "None");
+	}
+
+	@Test
+	public void domainMustBeValid() {
+		for (String[] given : new String[][] { { "https://bloom-shop.com", "Z0123" }, { "bloom shop", "Z0123" },
+				{ "bloom-shop.com", "" }, { "bloom-shop.com", "not-a-zone" } }) {
+			IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+					() -> FrontDoor.Domain.parse(given[0], given[1]), given[0] + " " + given[1]);
+			assertTrue(failure.getMessage().startsWith("Property officecloud.domain"), failure.getMessage());
+		}
+		assertNull(FrontDoor.Domain.parse(" ", null), "None");
+	}
+
+	@Test
 	public void componentsAddRules() {
 		// Pay as you go, as only then may a rule match the request
 		CloudFormationTemplate template = compile(FrontDoor.PROPERTY_PLAN, "none");

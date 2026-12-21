@@ -144,12 +144,14 @@ public class CognitoUserPoolDeployment {
 		String poolId = userPoolLogicalId(name);
 		Object poolRef = CloudFormationTemplate.ref(poolId);
 
-		// User pool, on Essentials, with MFA turned on after
+		// User pool, on Essentials, with MFA turned on after. Kept with its
+		// people, as the application's data links to them, even once the ways
+		// of signing in are taken away, until the application is removed
 		template.addResource(poolId, "AWS::Cognito::UserPool", SdkProperties.of(
 				CognitoUserPoolSettings
 						.userPool(CreateUserPoolRequest.builder().poolName(name), options.plugIns, options.settings::get)
 						.build(),
-				Map.of("PoolName", "UserPoolName"), Set.of()));
+				Map.of("PoolName", "UserPoolName"), Set.of())).kept();
 
 		// Third party providers, with their secret details set after
 		List<String> providerIds = new ArrayList<>();
@@ -192,9 +194,9 @@ public class CognitoUserPoolDeployment {
 			clientResource.dependsOn(providerId);
 		}
 
-		// Administrator role
+		// Administrator role, kept with who is in it
 		template.addResource(CloudFormationTemplate.logicalId("UserPoolGroup" + poolId, options.adminRole),
-				"AWS::Cognito::UserPoolGroup", Map.of("UserPoolId", poolRef, "GroupName", options.adminRole));
+				"AWS::Cognito::UserPoolGroup", Map.of("UserPoolId", poolRef, "GroupName", options.adminRole)).kept();
 
 		// Running application's ids, and its least access
 		template.setting(userPoolIdSetting(name), poolRef);

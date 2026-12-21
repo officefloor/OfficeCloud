@@ -96,9 +96,16 @@ Checked by trying, on 20 December 2026: the emulator sends no email, and the cod
 
 Still to check: the base image carries no licence label. If its terms matter, an image can be built from Corretto with the two Apache 2.0 parts.
 
+**The application's own domain.**
+Checked by trying, on 20 December 2026. Route 53's hosted zones work: `CreateHostedZone` gives four name servers in its delegation set, and `ChangeResourceRecordSets` keeps records. Route 53 Domains answers `CheckDomainAvailability`, with a price, `RegisterDomain` and `ListDomains`, but registering a domain makes no hosted zone, as AWS does. Certificate Manager's `RequestCertificate` gives the DNS record that checks it, yet the certificate stays `PENDING_VALIDATION` with that record added, so an `AWS::CertificateManager::Certificate` in CloudFormation waits until it runs out, and the stack rolls back. So `FrontDoor` marks the certificate and the domain's records as not run locally, as it does the distribution, and they are proven only in a real account. OfficeBuild's `Domains` finds and makes hosted zones through the emulator. A test stands in for a domain bought through Route 53 by making its hosted zone itself.
+
 **CloudFormation fidelity is low.**
 Third party tests put it at about 20 percent.
 Checked since: the resource types OfficeCloud uses deploy through the emulator's CloudFormation, so tests deploy the same template. Gaps are filled by work after deployment or by stand ins, as in open question 13 in [decisions](decisions.md).
+
+**Keeping a resource once its component is taken away.**
+Checked by trying, on 1.0.1332, 21 December 2026. `DeletionPolicy` `Retain` works: a user pool left out of a later template stays, with its tags, and `ListUserPools` finds it. But taking it back into a stack does not: a change set of type `IMPORT` for `AWS::Cognito::UserPool` wants the identifier `UserPoolName`, where AWS documents `UserPoolId`, and then reports the pool not found.
+So a resource kept, such as the user pool with its people, never leaves its stack. It is marked kept in its `Metadata`, and the deployer carries it forward from the template as deployed while a later template lacks it, so nothing is imported, on the emulator or on AWS. Only removing the application deletes it, with its stack.
 
 **Permissions are not checked.**
 The emulator never refuses a request signed with its own key.

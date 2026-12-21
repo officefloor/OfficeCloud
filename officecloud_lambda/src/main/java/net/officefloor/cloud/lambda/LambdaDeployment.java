@@ -8,6 +8,7 @@ import java.util.Map;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.ComponentSettings;
 import net.officefloor.cloud.cloudformation.EmulatorStandIn;
 import net.officefloor.cloud.cloudformation.Upload;
 import net.officefloor.cloud.cloudformation.FrontDoor;
@@ -155,8 +156,26 @@ public class LambdaDeployment {
 
 		final FrontDoor.Plan plan;
 
+		final FrontDoor.Domain domain;
+
 		Configuration(SourceProperties properties) {
+			this(properties, Map.of());
+		}
+
+		/**
+		 * Instantiate.
+		 *
+		 * @param properties {@link SourceProperties}.
+		 * @param settings   Settings of its own file, {@link #SETTINGS_FILE}, such
+		 *                   as the application's domain, which a property
+		 *                   overrides.
+		 */
+		Configuration(SourceProperties properties, Map<String, String> settings) {
 			this.plan = FrontDoor.Plan.parse(properties.getProperty(FrontDoor.PROPERTY_PLAN, "free"));
+			this.domain = FrontDoor.Domain.parse(
+					properties.getProperty(FrontDoor.PROPERTY_DOMAIN, settings.getOrDefault(DOMAIN_SETTING, "")),
+					properties.getProperty(FrontDoor.PROPERTY_HOSTED_ZONE,
+							settings.getOrDefault(HOSTED_ZONE_SETTING, "")));
 			this.name = properties.getProperty(PROPERTY_NAME,
 					defaultName(properties.getProperty(AwsDeployment.PROPERTY_COMPONENT, null))).trim();
 			if (!this.name.matches("[a-z][a-z0-9-]{0,19}")) {
@@ -274,6 +293,33 @@ public class LambdaDeployment {
 		AwsDeployment.getCurrent().ifPresent((deployment) -> describe(deployment.getTemplate(),
 				new Configuration(properties)));
 	}
+
+	/**
+	 * Describes the hosting of the application, if compiling for a deployment,
+	 * with the settings of its own file.
+	 *
+	 * @param properties {@link net.officefloor.frame.api.source.SourceContext}
+	 *                   of the OfficeFloor.
+	 */
+	static void describe(net.officefloor.frame.api.source.SourceContext properties) {
+		AwsDeployment.getCurrent().ifPresent((deployment) -> describe(deployment.getTemplate(), new Configuration(
+				properties, ComponentSettings.read(properties.getClassLoader(), SETTINGS_FILE))));
+	}
+
+	/**
+	 * Settings file of the hosting, {@link FrontDoor#SETTINGS_FILE}.
+	 */
+	public static final String SETTINGS_FILE = FrontDoor.SETTINGS_FILE;
+
+	/**
+	 * {@link FrontDoor#DOMAIN_SETTING}.
+	 */
+	public static final String DOMAIN_SETTING = FrontDoor.DOMAIN_SETTING;
+
+	/**
+	 * {@link FrontDoor#HOSTED_ZONE_SETTING}.
+	 */
+	public static final String HOSTED_ZONE_SETTING = FrontDoor.HOSTED_ZONE_SETTING;
 
 	/**
 	 * Describes the hosting of the application.
@@ -409,6 +455,9 @@ public class LambdaDeployment {
 
 		// Behind WAF, on the chosen plan
 		frontDoor.plan(configuration.plan);
+
+		// At the application's own domain, when it has one
+		frontDoor.domain(configuration.domain);
 
 		// Role and settings completed once every module has described itself
 		Workloads.of(template).lambda(template.getComponent(), roleId, List.of(logsPolicy(logGroupId)), functionId,

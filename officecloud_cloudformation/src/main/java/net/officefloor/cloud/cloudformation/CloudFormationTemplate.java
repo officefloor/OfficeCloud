@@ -89,6 +89,8 @@ public class CloudFormationTemplate {
 
 		private boolean runLocally = true;
 
+		private boolean kept = false;
+
 		private Resource(String type, Map<String, Object> properties, String component) {
 			this.type = type;
 			this.properties = properties;
@@ -119,6 +121,32 @@ public class CloudFormationTemplate {
 		 */
 		public boolean isRunLocally() {
 			return this.runLocally;
+		}
+
+		/**
+		 * <p>
+		 * Keeps this resource, with what it holds, once deployed, even when a
+		 * later template no longer has it, such as the user pool once the way of
+		 * signing in is taken away. The deployer carries it forward from the
+		 * stack as deployed. Only removing the whole application deletes it.
+		 * <p>
+		 * For what holds the person's data that other data is linked to, such as
+		 * the people signed in.
+		 *
+		 * @return <code>this</code>.
+		 */
+		public Resource kept() {
+			this.kept = true;
+			return this;
+		}
+
+		/**
+		 * Indicates whether this resource is kept once deployed.
+		 *
+		 * @return <code>true</code> if kept.
+		 */
+		public boolean isKept() {
+			return this.kept;
 		}
 
 		/**
@@ -417,6 +445,12 @@ public class CloudFormationTemplate {
 	 * Key of the application's own stack, in the application's Region.
 	 */
 	public static final String MAIN_STACK = "Main";
+
+	/**
+	 * Key of a resource's <code>Metadata</code> marking it kept, so the deployer
+	 * carries it forward from the stack as deployed. See {@link Resource#kept()}.
+	 */
+	public static final String KEPT_METADATA = "OfficeCloud::Kept";
 
 	/**
 	 * Region of resources AWS creates only there, such as a web ACL for
@@ -1443,6 +1477,7 @@ public class CloudFormationTemplate {
 					entry.getValue().component);
 			resource.dependsOn.addAll(entry.getValue().dependsOn);
 			resource.runLocally = entry.getValue().runLocally;
+			resource.kept = entry.getValue().kept;
 			copy.resources.put(entry.getKey(), resource);
 		}
 		copy.statements.addAll(this.statements);
@@ -1548,6 +1583,9 @@ public class CloudFormationTemplate {
 			resource.put("Type", entry.getValue().type);
 			if (!entry.getValue().dependsOn.isEmpty()) {
 				resource.put("DependsOn", entry.getValue().dependsOn);
+			}
+			if (entry.getValue().kept) {
+				resource.put("Metadata", Map.of(KEPT_METADATA, true));
 			}
 			resource.put("Properties", entry.getValue().properties);
 			resources.put(entry.getKey(), resource);

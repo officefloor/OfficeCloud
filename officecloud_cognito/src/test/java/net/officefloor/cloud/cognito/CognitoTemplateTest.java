@@ -1,6 +1,7 @@
 package net.officefloor.cloud.cognito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -116,6 +117,13 @@ public class CognitoTemplateTest {
 		assertEquals(List.of("https://app.example.com/auth/callback"), client.getProperties().get("CallbackURLs"));
 		assertEquals("example-app", resources.get("UserPoolDomainOfficecloud").getProperties().get("Domain"));
 		assertEquals("admin", resources.get("UserPoolGroupUserPoolOfficecloudAdmin").getProperties().get("GroupName"));
+
+		// The people, and who is an administrator, kept once deployed, even
+		// once signing in is taken away. Only how they sign in is not
+		assertTrue(pool.isKept(), "People kept");
+		assertTrue(resources.get("UserPoolGroupUserPoolOfficecloudAdmin").isKept(), "Administrators kept");
+		assertFalse(client.isKept());
+		assertFalse(resources.get("UserPoolDomainOfficecloud").isKept());
 		CloudFormationTemplate.Resource provider = resources.get("UserPoolProviderUserPoolOfficecloudTest");
 		@SuppressWarnings("unchecked")
 		Map<String, Object> providerDetails = (Map<String, Object>) provider.getProperties().get("ProviderDetails");
@@ -123,6 +131,7 @@ public class CognitoTemplateTest {
 				"Never a secret in the template");
 		assertTrue(template.toJson().contains("\"DependsOn\":[\"UserPoolProviderUserPoolOfficecloudTest\"]"),
 				"Client after its provider");
+		assertFalse(provider.isKept());
 
 		// Ids the running application reads
 		assertEquals(Set.of(CognitoUserPoolDeployment.userPoolIdSetting("officecloud"),

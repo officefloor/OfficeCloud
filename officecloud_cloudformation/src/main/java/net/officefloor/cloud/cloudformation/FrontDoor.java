@@ -110,6 +110,107 @@ public class FrontDoor implements ModelPart {
 	public static final String PROPERTY_PLAN = "officecloud.cloudfront.plan";
 
 	/**
+	 * Property giving the application's own domain, such as
+	 * <code>bloom-shop.com</code>, in place of the address CloudFront gives.
+	 */
+	public static final String PROPERTY_DOMAIN = "officecloud.domain";
+
+	/**
+	 * Property giving the Route 53 hosted zone of {@link #PROPERTY_DOMAIN}, such
+	 * as <code>Z0123456789ABCDEFGHIJ</code>, which its records are kept in.
+	 */
+	public static final String PROPERTY_HOSTED_ZONE = "officecloud.domain.zone";
+
+	/**
+	 * Logical id of the domain's certificate, in {@link #EDGE_FIRST_STACK}, as
+	 * CloudFront takes certificates only from <code>us-east-1</code>.
+	 */
+	public static final String CERTIFICATE = "Certificate";
+
+	/**
+	 * Output of {@link #EDGE_FIRST_STACK} giving the certificate's ARN.
+	 */
+	public static final String CERTIFICATE_ARN_OUTPUT = "CertificateArn";
+
+	/**
+	 * Logical ids of the records sending the domain to the distribution.
+	 */
+	public static final String DOMAIN_RECORD = "DomainRecord";
+
+	public static final String DOMAIN_RECORD_IPV6 = "DomainRecordIpv6";
+
+	/**
+	 * Hosted zone of every CloudFront distribution, which an alias record names.
+	 */
+	public static final String CLOUDFRONT_HOSTED_ZONE = "Z2FDTNDATAQYW2";
+
+	/**
+	 * Settings file of the hosting, in the application's
+	 * <code>src/main/resources</code>, as {@link ComponentSettings} names it,
+	 * keeping the application's own domain with its code.
+	 */
+	public static final String SETTINGS_FILE = ComponentSettings.file("officecloud", "lambda");
+
+	/**
+	 * Setting of {@link #SETTINGS_FILE} giving the application's own domain, as
+	 * {@link #PROPERTY_DOMAIN}. Left blank once AWS's own address is chosen.
+	 */
+	public static final String DOMAIN_SETTING = "domain";
+
+	/**
+	 * Setting of {@link #SETTINGS_FILE} giving the domain's hosted zone, as
+	 * {@link #PROPERTY_HOSTED_ZONE}.
+	 */
+	public static final String HOSTED_ZONE_SETTING = "domain.zone";
+
+	/**
+	 * Obtains the application's own domain kept with its code, so another
+	 * component, such as email, knows its hosted zone is in Route 53.
+	 *
+	 * @param classLoader {@link ClassLoader} of the application.
+	 * @return Domain, if one is kept.
+	 */
+	public static java.util.Optional<String> keptDomain(ClassLoader classLoader) {
+		String domain = ComponentSettings.read(classLoader, SETTINGS_FILE).getOrDefault(DOMAIN_SETTING, "").trim();
+		return domain.isEmpty() ? java.util.Optional.empty()
+				: java.util.Optional.of(domain.toLowerCase(java.util.Locale.ROOT));
+	}
+
+	/**
+	 * The application's own domain, with the hosted zone keeping its records.
+	 *
+	 * @param name       Domain, such as <code>bloom-shop.com</code>.
+	 * @param hostedZone Route 53 hosted zone id.
+	 */
+	public static record Domain(String name, String hostedZone) {
+
+		/**
+		 * Obtains the {@link Domain} from its properties.
+		 *
+		 * @param name       {@link FrontDoor#PROPERTY_DOMAIN}, or blank for none.
+		 * @param hostedZone {@link FrontDoor#PROPERTY_HOSTED_ZONE}.
+		 * @return {@link Domain}, or <code>null</code> when none is given.
+		 * @throws IllegalArgumentException If either is not valid.
+		 */
+		public static Domain parse(String name, String hostedZone) throws IllegalArgumentException {
+			if ((name == null) || name.isBlank()) {
+				return null;
+			}
+			String domain = name.trim().toLowerCase(java.util.Locale.ROOT);
+			if (!domain.matches("(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")) {
+				throw new IllegalArgumentException("Property " + PROPERTY_DOMAIN
+						+ " must be a domain name, such as bloom-shop.com, without https:// or a path");
+			}
+			String zone = (hostedZone == null) ? "" : hostedZone.trim().replaceFirst("^/hostedzone/", "");
+			if (!zone.matches("Z[A-Z0-9]{1,31}")) {
+				throw new IllegalArgumentException("Property " + PROPERTY_HOSTED_ZONE
+						+ " must be the Route 53 hosted zone id of " + domain + ", such as Z0123456789ABCDEFGHIJ");
+			}
+			return new Domain(domain, zone);
+		}
+	}
+
+	/**
 	 * Key of the related stack deployed first, in <code>us-east-1</code>, holding
 	 * the web ACL.
 	 */
@@ -306,7 +407,6 @@ public class FrontDoor implements ModelPart {
 		FrontDoor frontDoor = template.part(FrontDoor.class, FrontDoor::new);
 		frontDoor.setComponent(template.getComponent());
 		template.beforeWrite("front-door", (complete) -> complete.part(FrontDoor.class, FrontDoor::new).write(complete));
-		template.output(ADDRESS_OUTPUT, CloudFormationTemplate.sub("https://${" + DISTRIBUTION + ".DomainName}"));
 		template.parameter(ORIGIN_PARAMETER, "Address of the application, given once CloudFront has given it",
 				UNKNOWN_ORIGIN);
 		return frontDoor;
@@ -340,6 +440,8 @@ public class FrontDoor implements ModelPart {
 	private Map<String, Object> defaultBehaviour = null;
 
 	private Plan plan = null;
+
+	private Domain domain = null;
 
 	private String defaultId = null;
 
@@ -429,6 +531,34 @@ public class FrontDoor implements ModelPart {
 					+ plan.property);
 		}
 		this.plan = plan;
+	}
+
+	/**
+	 * Specifies the application's own domain.
+	 *
+	 * @param domain {@link Domain}, or <code>null</code> for the address
+	 *               CloudFront gives.
+	 * @throws IllegalStateException If a different domain is already given.
+	 */
+	public synchronized void domain(Domain domain) throws IllegalStateException {
+		if (domain == null) {
+			return;
+		}
+		if ((this.domain != null) && !this.domain.equals(domain)) {
+			throw new IllegalStateException(
+					"The domain is given as both " + this.domain.name() + " and " + domain.name());
+		}
+		this.domain = domain;
+	}
+
+	/**
+	 * Obtains the application's own domain.
+	 *
+	 * @return {@link Domain}, or <code>null</code> for the address CloudFront
+	 *         gives.
+	 */
+	public synchronized Domain getDomain() {
+		return this.domain;
 	}
 
 	/**
@@ -559,6 +689,36 @@ public class FrontDoor implements ModelPart {
 		if (!behaviours.isEmpty()) {
 			config.put("CacheBehaviors", behaviours);
 		}
+		// The application's own domain, with its certificate from us-east-1,
+		// checked by a record Certificate Manager adds to its hosted zone
+		if (this.domain != null) {
+			Map<String, Object> certificate = new LinkedHashMap<>();
+			certificate.put("DomainName", this.domain.name());
+			certificate.put("ValidationMethod", "DNS");
+			certificate.put("DomainValidationOptions",
+					List.of(Map.of("DomainName", this.domain.name(), "HostedZoneId", this.domain.hostedZone())));
+			set(first, CERTIFICATE, "AWS::CertificateManager::Certificate", certificate);
+			first.output(CERTIFICATE_ARN_OUTPUT, CloudFormationTemplate.ref(CERTIFICATE));
+			config.put("Aliases", List.of(this.domain.name()));
+			Map<String, Object> viewer = new LinkedHashMap<>();
+			viewer.put("AcmCertificateArn", template.input(EDGE_FIRST_STACK, CERTIFICATE_ARN_OUTPUT));
+			viewer.put("SslSupportMethod", "sni-only");
+			viewer.put("MinimumProtocolVersion", "TLSv1.2_2021");
+			config.put("ViewerCertificate", viewer);
+			for (String[] record : new String[][] { { DOMAIN_RECORD, "A" }, { DOMAIN_RECORD_IPV6, "AAAA" } }) {
+				Map<String, Object> alias = new LinkedHashMap<>();
+				alias.put("HostedZoneId", this.domain.hostedZone());
+				alias.put("Name", this.domain.name());
+				alias.put("Type", record[1]);
+				alias.put("AliasTarget", Map.of("DNSName", CloudFormationTemplate.getAtt(DISTRIBUTION, "DomainName"),
+						"HostedZoneId", CLOUDFRONT_HOSTED_ZONE));
+				set(template, record[0], "AWS::Route53::RecordSet", alias);
+			}
+			template.output(ADDRESS_OUTPUT, "https://" + this.domain.name());
+		} else {
+			template.output(ADDRESS_OUTPUT, CloudFormationTemplate.sub("https://${" + DISTRIBUTION + ".DomainName}"));
+		}
+
 		Map<String, Object> properties = new LinkedHashMap<>();
 		properties.put("DistributionConfig", config);
 
@@ -705,6 +865,9 @@ public class FrontDoor implements ModelPart {
 		if (this.plan != null) {
 			saved.put("Plan", this.plan.property);
 		}
+		if (this.domain != null) {
+			saved.put("Domain", Map.of("Name", this.domain.name(), "HostedZone", this.domain.hostedZone()));
+		}
 		return saved;
 	}
 
@@ -730,6 +893,10 @@ public class FrontDoor implements ModelPart {
 		Object plan = data.get("Plan");
 		if (plan != null) {
 			frontDoor.plan(Plan.parse((String) plan));
+		}
+		Map<String, Object> domain = (Map<String, Object>) data.get("Domain");
+		if (domain != null) {
+			frontDoor.domain(Domain.parse((String) domain.get("Name"), (String) domain.get("HostedZone")));
 		}
 	}
 

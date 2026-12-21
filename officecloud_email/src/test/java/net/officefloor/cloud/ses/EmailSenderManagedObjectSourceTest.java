@@ -105,6 +105,35 @@ public class EmailSenderManagedObjectSourceTest {
 	}
 
 	@Test
+	public void publishesDkimForTheApplicationsOwnDomain() throws Exception {
+		// The hosting keeps own-shop.org, in src/test/resources, so its zone is in Route 53
+		assertEquals(Set.of("ses-suppression", "ses-dkim:own-shop.org"),
+				describeFrom("Shop <hello@Own-Shop.org>").getAfterDeployments().keySet());
+		assertEquals(Set.of("ses-suppression"),
+				describeFrom("Shop <hello@elsewhere.org>").getAfterDeployments().keySet(), "Not in Route 53");
+	}
+
+	private static CloudFormationTemplate describeFrom(String from) throws Exception {
+		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
+		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
+		AwsDeployment.setCurrent(collect);
+		try {
+			CompileOfficeFloor compiler = new CompileOfficeFloor();
+			compiler.office((context) -> {
+				OfficeManagedObjectSource mos = context.getOfficeArchitect()
+						.addOfficeManagedObjectSource("EMAIL", EmailSenderManagedObjectSource.class.getName());
+				mos.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, from);
+				mos.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
+				context.addSection("SECTION", SendSection.class);
+			});
+			compiler.compileOfficeFloor();
+		} finally {
+			AwsDeployment.setCurrent(previous);
+		}
+		return collect.getTemplate();
+	}
+
+	@Test
 	public void describesVerifiedAddressWhileCompiling() throws Exception {
 		AwsDeployment previous = AwsDeployment.getCurrent().orElse(null);
 		AwsDeployment collect = new AwsDeployment(null, null); // only collect, no AWS
