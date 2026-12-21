@@ -215,6 +215,27 @@ public class MigrateDeploymentType implements AfterDeploymentType {
 		return new DsqlDataSource(postgres, endpoint, username, aws.credentialsProvider(), aws.region());
 	}
 
+	/**
+	 * Obtains a {@link javax.sql.DataSource} to the cluster deployed: on AWS
+	 * Emulator the PostgreSQL standing in for it, otherwise the cluster in AWS.
+	 *
+	 * @param cluster  Logical name of the cluster.
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return {@link javax.sql.DataSource}.
+	 * @throws IllegalStateException If on AWS Emulator with no PostgreSQL
+	 *                               standing in for the cluster.
+	 */
+	static javax.sql.DataSource deployedDataSource(String cluster, AfterDeploymentContext deployed) {
+		if (deployed.getEndpoint().isPresent()) {
+			DatabaseConnect.Target local = DatabaseConnect.isLocal() ? DatabaseConnect.getTarget() : null;
+			if (local == null) {
+				throw new IllegalStateException("No PostgreSQL stands in for the database " + cluster);
+			}
+			return localDataSource(local);
+		}
+		return awsDataSource(cluster, DsqlDataSource.ADMIN_USERNAME, deployed);
+	}
+
 	static javax.sql.DataSource localDataSource(DatabaseConnect.Target target) {
 		PGSimpleDataSource postgres = new PGSimpleDataSource();
 		postgres.setServerNames(new String[] { target.getHost() });

@@ -49,6 +49,71 @@ public class DatabaseSeedTypeTest {
 		database.clear();
 	}
 
+	private static final Map<String, Object> MIGRATED = Map.of(MigrateDeploymentType.SETTING_CLUSTER, "database",
+			MigrateDeploymentType.SETTING_MIGRATIONS,
+			Map.of("V1__create_item.sql", "CREATE TABLE item (id UUID PRIMARY KEY, name TEXT, price NUMERIC(10, 2));",
+					"V2__create_note.sql", "CREATE TABLE note (id SERIAL PRIMARY KEY, text TEXT);"));
+
+	@UsesAwsEmulatorTest
+	public void savesThenRestoresIntoAFreshDatabase(@TempDir Path saved, @TempDir Path again) throws Exception {
+		new MigrateDeploymentType().run(MIGRATED, this.emulatorContext());
+		try (Connection connection = database.getConnection()) {
+			connection.createStatement().execute("INSERT INTO item (id, name, price) VALUES"
+					+ " ('00000000-0000-0000-0000-000000000001', 'Baker''s tea', 4.50),"
+					+ " ('00000000-0000-0000-0000-000000000002', 'Coffee', NULL)");
+			connection.createStatement().execute("INSERT INTO note (text) VALUES ('First'), ('Second')");
+		}
+		DatabaseSeedType type = new DatabaseSeedType();
+		Map<String, Object> settings = Map.of(DatabaseSeedType.SETTING_CLUSTER, "database");
+		type.save(settings, saved, this.emulatorContext());
+		Path folder = DatabaseSeedType.seedFolder(saved, "database");
+		assertEquals(List.of("V1__create_item.sql", "V2__create_note.sql"),
+				Files.readAllLines(folder.resolve(DatabaseSeedType.HISTORY_FILE)).stream()
+						.map((line) -> line.split(" ")[0]).toList());
+		assertTrue(!Files.readString(folder.resolve("item.sql")).contains("CREATE"), "Only the data");
+
+		// A fresh database, made by the migrations, then the rows restored
+		database.clear();
+		new MigrateDeploymentType().run(MIGRATED, this.emulatorContext());
+		type.restore(settings, saved, this.emulatorContext());
+		try (Connection connection = database.getConnection()) {
+			ResultSet rs = connection.createStatement().executeQuery("SELECT name, price FROM item ORDER BY name");
+			assertTrue(rs.next());
+			assertEquals("Baker's tea", rs.getString("name"));
+			assertEquals(new java.math.BigDecimal("4.50"), rs.getBigDecimal("price"));
+			assertTrue(rs.next());
+			assertEquals(null, rs.getString("price"));
+
+			// Its counter moved past the rows restored
+			ResultSet next = connection.createStatement().executeQuery("INSERT INTO note (text) VALUES ('Third') RETURNING id");
+			assertTrue(next.next());
+			assertEquals(3, next.getInt(1));
+			connection.createStatement().execute("DELETE FROM note WHERE id = 3");
+		}
+		type.save(settings, again, this.emulatorContext());
+		Path folderAgain = DatabaseSeedType.seedFolder(again, "database");
+		for (String file : new String[] { DatabaseSeedType.HISTORY_FILE, "item.sql", "note.sql" }) {
+			assertEquals(Files.readString(folder.resolve(file)), Files.readString(folderAgain.resolve(file)),
+					"Saved again the same: " + file);
+		}
+	}
+
+	@UsesAwsEmulatorTest
+	public void restoresOnlyWithTheMigrationsSaved(@TempDir Path saved) throws Exception {
+		new MigrateDeploymentType().run(MIGRATED, this.emulatorContext());
+		DatabaseSeedType type = new DatabaseSeedType();
+		Map<String, Object> settings = Map.of(DatabaseSeedType.SETTING_CLUSTER, "database");
+		type.save(settings, saved, this.emulatorContext());
+		database.clear();
+		new MigrateDeploymentType().run(Map.of(MigrateDeploymentType.SETTING_CLUSTER, "database",
+				MigrateDeploymentType.SETTING_MIGRATIONS, Map.of("V1__create_item.sql",
+						"CREATE TABLE item (id UUID PRIMARY KEY, name TEXT, price NUMERIC(10, 2));")),
+				this.emulatorContext());
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> type.restore(settings, saved, this.emulatorContext()));
+		assertTrue(failure.getMessage().contains("did not apply the migrations saved"), failure.getMessage());
+	}
+
 	@UsesAwsEmulatorTest
 	public void migrateThenSeed(@TempDir Path seed) throws Exception {
 		Files.createDirectories(seed.resolve("database"));

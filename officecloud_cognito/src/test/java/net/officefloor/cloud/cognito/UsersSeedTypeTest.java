@@ -54,7 +54,19 @@ public class UsersSeedTypeTest {
 	 * Context of the deployed user pool.
 	 */
 	private static AfterDeploymentContext context() {
+		return context(Map.of());
+	}
+
+	/**
+	 * Context of the deployed user pool, giving answers.
+	 */
+	private static AfterDeploymentContext context(Map<String, String> answers) {
 		return new AfterDeploymentContext() {
+
+			@Override
+			public Optional<String> getAnswer(String name) {
+				return Optional.ofNullable(answers.get(name));
+			}
 
 			@Override
 			public String getSetting(String name) {
@@ -163,6 +175,72 @@ public class UsersSeedTypeTest {
 		assertEquals("Seed users " + POOL + ".json user " + carol
 				+ " has group manager, which is not a role of the application. Its roles are [admin]",
 				failure.getMessage());
+	}
+
+	@UsesAwsEmulatorTest
+	public void savesThenRestoresIntoAFreshUserPool(@TempDir Path seed, @TempDir Path saved, @TempDir Path again)
+			throws Exception {
+		removeUsers();
+		String google = "Google";
+		if (cognito.getClient().listIdentityProviders((request) -> request.userPoolId(cognito.getUserPoolId()))
+				.providers().stream().noneMatch((provider) -> google.equals(provider.providerName()))) {
+			cognito.getClient().createIdentityProvider((request) -> request.userPoolId(cognito.getUserPoolId())
+					.providerName(google).providerType("Google").providerDetails(Map.of("client_id", "id",
+							"client_secret", "not-a-secret", "authorize_scopes", "openid email"))
+					.attributeMapping(Map.of("email", "email", "username", "sub")));
+		}
+		write(seed, "{ \"alice\": { \"password\": \"try-it-locally\", \"groups\": [ \"admin\" ],"
+				+ " \"email\": \"alice@example.com\" }, \"bob\": { \"password\": \"try-it-locally-too\" } }");
+		load(seed);
+		Map<String, Object> settings = Map.of(UsersSeedType.USER_POOL_SETTING, POOL);
+		UsersSeedType type = new UsersSeedType();
+		type.save(settings, saved, context());
+		String file = Files.readString(UsersSeedType.seedFile(saved, POOL));
+		assertFalse(file.contains("try-it-locally"), "Never a password");
+		assertEquals(List.of(new UsersSeedType.User("alice", null, List.of("admin"), "alice@example.com"),
+				new UsersSeedType.User("bob", null, List.of(), null)),
+				UsersSeedType.readSaved(UsersSeedType.seedFile(saved, POOL)));
+
+		// Restored into a user pool with none, the password given again
+		removeUsers();
+		type.restore(settings, saved, context(Map.of(UsersSeedType.passwordAnswer(POOL, "alice"), "given-again-now")));
+		signIn("alice", "given-again-now");
+		assertEquals(List.of("admin"), groups("alice"));
+		assertEquals("FORCE_CHANGE_PASSWORD", cognito.getClient()
+				.adminGetUser((request) -> request.userPoolId(cognito.getUserPoolId()).username("bob"))
+				.userStatusAsString(), "No password given, so sets a new one");
+		type.save(settings, again, context());
+		assertEquals(file, Files.readString(UsersSeedType.seedFile(again, POOL)), "Saved again the same");
+
+		// One signing in through Google is linked to the person there again
+		Path provider = saved.resolve("provider");
+		Path providerFile = UsersSeedType.seedFile(provider, POOL);
+		Files.createDirectories(providerFile.getParent());
+		Files.writeString(providerFile, "{ \"google_1234\": { \"groups\": [ \"admin\" ],"
+				+ " \"provider\": { \"name\": \"Google\", \"id\": \"1234\" } } }");
+		removeUsers();
+		type.restore(settings, provider, context());
+		Path linked = saved.resolve("linked");
+		type.save(settings, linked, context());
+		assertEquals(UsersSeedType.readSaved(providerFile), UsersSeedType.readSaved(UsersSeedType.seedFile(linked, POOL)));
+		removeUsers();
+	}
+
+	@UsesAwsEmulatorTest
+	public void savesNothingOfAUserPoolWithNone(@TempDir Path saved) throws Exception {
+		removeUsers();
+		new UsersSeedType().save(Map.of(UsersSeedType.USER_POOL_SETTING, POOL), saved, context());
+		assertFalse(Files.exists(UsersSeedType.seedFile(saved, POOL)));
+	}
+
+	/**
+	 * Removes every user, as the tests share the user pool.
+	 */
+	private static void removeUsers() {
+		String poolId = cognito.getUserPoolId();
+		for (var user : cognito.getClient().listUsersPaginator((request) -> request.userPoolId(poolId)).users()) {
+			cognito.getClient().adminDeleteUser((request) -> request.userPoolId(poolId).username(user.username()));
+		}
 	}
 
 	@Test

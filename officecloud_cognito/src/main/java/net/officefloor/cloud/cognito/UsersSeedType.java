@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
@@ -14,6 +15,7 @@ import net.officefloor.cloud.cloudformation.SeedType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.GroupType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserType;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -70,7 +72,20 @@ public class UsersSeedType implements SeedType {
 	 * @param groups   Groups, being its roles.
 	 * @param email    Email, already confirmed, or <code>null</code> for none.
 	 */
-	public static record User(String username, String password, List<String> groups, String email) {
+	public static record User(String username, String password, List<String> groups, String email,
+			Provider provider) {
+
+		/**
+		 * Instantiate, signing in by password.
+		 *
+		 * @param username User name.
+		 * @param password Password, for trying the application locally only.
+		 * @param groups   Groups, being its roles.
+		 * @param email    Email, already confirmed, or <code>null</code> for none.
+		 */
+		public User(String username, String password, List<String> groups, String email) {
+			this(username, password, groups, email, null);
+		}
 
 		/**
 		 * Instantiate with no email.
@@ -80,13 +95,23 @@ public class UsersSeedType implements SeedType {
 		 * @param groups   Groups, being its roles.
 		 */
 		public User(String username, String password, List<String> groups) {
-			this(username, password, groups, null);
+			this(username, password, groups, null, null);
 		}
 
 		@Override
 		public String toString() {
 			return "User " + this.username + " " + this.groups; // never the password
 		}
+	}
+
+	/**
+	 * Way a saved user signs in through another provider, such as Google.
+	 *
+	 * @param name Name of the provider in the user pool, such as
+	 *             <code>Google</code>.
+	 * @param id   Identifier the provider gives the person.
+	 */
+	public static record Provider(String name, String id) {
 	}
 
 	/**
@@ -109,6 +134,22 @@ public class UsersSeedType implements SeedType {
 	 * @throws Exception                If fails to read.
 	 */
 	public static List<User> read(Path file) throws Exception {
+		return read(file, false);
+	}
+
+	/**
+	 * Reads saved users, each with no password, and those signing in through
+	 * another provider naming it.
+	 *
+	 * @param file File of the users, as saved.
+	 * @return Users.
+	 * @throws Exception If not in the format.
+	 */
+	public static List<User> readSaved(Path file) throws Exception {
+		return read(file, true);
+	}
+
+	private static List<User> read(Path file, boolean isSaved) throws Exception {
 		String name = file.getFileName().toString();
 		JsonNode root;
 		try {
@@ -133,18 +174,22 @@ public class UsersSeedType implements SeedType {
 						+ " must be an object of its password and groups");
 			}
 			for (Map.Entry<String, JsonNode> field : user.properties()) {
-				if (!Set.of("password", "groups", "email").contains(field.getKey())) {
+				if (!(isSaved ? Set.of("groups", "email", "provider") : Set.of("password", "groups", "email"))
+						.contains(field.getKey())) {
 					throw new IllegalArgumentException("Seed users " + name + " user " + username + " has "
 							+ field.getKey() + ", but only password, groups and email");
 				}
 			}
 			JsonNode password = user.get("password");
-			if ((password == null) || !password.isString()) {
+			if (isSaved) {
+				// Passwords are never saved
+			} else if ((password == null) || !password.isString()) {
 				throw new IllegalArgumentException(
 						"Seed users " + name + " user " + username + " needs its password, as text");
 			}
-			problem = CognitoUsersDeployment.checkPassword(password.asString(),
-					CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH);
+			problem = isSaved ? null
+					: CognitoUsersDeployment.checkPassword(password.asString(),
+							CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH);
 			if (problem != null) {
 				throw new IllegalArgumentException(
 						"Seed users " + name + " user " + username + " password: " + problem);
@@ -169,7 +214,17 @@ public class UsersSeedType implements SeedType {
 				throw new IllegalArgumentException(
 						"Seed users " + name + " user " + username + " email must be an email address, as text");
 			}
-			users.add(new User(username, password.asString(), groups, (email == null) ? null : email.asString()));
+			Provider provider = null;
+			JsonNode through = user.get("provider");
+			if (through != null) {
+				if (!through.isObject() || !through.path("name").isString() || !through.path("id").isString()) {
+					throw new IllegalArgumentException("Seed users " + name + " user " + username
+							+ " provider must be an object of its name and id, as text");
+				}
+				provider = new Provider(through.get("name").asString(), through.get("id").asString());
+			}
+			users.add(new User(username, isSaved ? null : password.asString(), groups,
+					(email == null) ? null : email.asString(), provider));
 		}
 		return users;
 	}
@@ -181,6 +236,116 @@ public class UsersSeedType implements SeedType {
 	@Override
 	public String getType() {
 		return TYPE;
+	}
+
+	/**
+	 * Name of the answer giving a restored user's password, which is never
+	 * saved.
+	 *
+	 * @param userPool User pool, as the application names it.
+	 * @param username User name.
+	 * @return Name of the answer.
+	 */
+	public static String passwordAnswer(String userPool, String username) {
+		return "password-" + userPool + "-" + username;
+	}
+
+	/**
+	 * Saves each user with its groups and email, never its password, and one
+	 * signing in through another provider with the provider's name and its
+	 * identifier for the person. A user pool with no users writes nothing.
+	 */
+	@Override
+	public void save(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception {
+		String userPool = userPool(settings);
+		String poolId = CognitoUsersDeployment.poolId(settings, context);
+		Map<String, Object> users = new TreeMap<>();
+		try (CognitoIdentityProviderClient cognito = CognitoUsersDeployment.cognito(context)) {
+			for (UserType user : cognito.listUsersPaginator((request) -> request.userPoolId(poolId)).users()) {
+				Map<String, Object> entry = new LinkedHashMap<>();
+				List<String> groups = cognito
+						.adminListGroupsForUserPaginator(
+								(request) -> request.userPoolId(poolId).username(user.username()))
+						.groups().stream().map(GroupType::groupName).sorted().toList();
+				if (!groups.isEmpty()) {
+					entry.put("groups", groups);
+				}
+				for (AttributeType attribute : user.attributes()) {
+					if ("email".equals(attribute.name())) {
+						entry.put("email", attribute.value());
+					}
+				}
+				for (AttributeType attribute : user.attributes()) {
+					if ("identities".equals(attribute.name())) {
+						JsonNode identities = mapper.readTree(attribute.value());
+						if (identities.isArray() && !identities.isEmpty()) {
+							JsonNode identity = identities.get(0);
+							entry.put("provider", Map.of("name", identity.path("providerName").asString(), "id",
+									identity.path("userId").asString()));
+						}
+					}
+				}
+				users.put(user.username(), entry);
+			}
+		}
+		if (users.isEmpty()) {
+			return;
+		}
+		Path file = seedFile(saved, userPool);
+		Files.createDirectories(file.getParent());
+		Files.writeString(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(users) + "\n");
+	}
+
+	/**
+	 * Restores each saved user, with its groups and email. Its password is the
+	 * answer {@link #passwordAnswer(String, String)}, or without one the user
+	 * sets a new password. One signing in through another provider is linked to
+	 * the person's identity there, so signing in there again finds them as they
+	 * were.
+	 */
+	@Override
+	public void restore(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception {
+		String userPool = userPool(settings);
+		Path file = seedFile(saved, userPool);
+		if (!Files.isRegularFile(file)) {
+			return;
+		}
+		List<User> users = readSaved(file);
+		String poolId = CognitoUsersDeployment.poolId(settings, context);
+		try (CognitoIdentityProviderClient cognito = CognitoUsersDeployment.cognito(context)) {
+			for (User user : users) {
+				CognitoUsersDeployment.createIfMissing(cognito, poolId, user.username());
+				java.util.Optional<String> password = context.getAnswer(passwordAnswer(userPool, user.username()));
+				if (password.isPresent()) {
+					CognitoUsersDeployment.setPassword(cognito, poolId, user.username(), password.get());
+				}
+				if (user.email() != null) {
+					cognito.adminUpdateUserAttributes((request) -> request.userPoolId(poolId).username(user.username())
+							.userAttributes(AttributeType.builder().name("email").value(user.email()).build(),
+									AttributeType.builder().name("email_verified").value("true").build()));
+				}
+				for (String group : user.groups()) {
+					cognito.adminAddUserToGroup(
+							(request) -> request.userPoolId(poolId).username(user.username()).groupName(group));
+				}
+				if (user.provider() != null) {
+					cognito.adminLinkProviderForUser((request) -> request.userPoolId(poolId)
+							.destinationUser((destination) -> destination.providerName("Cognito")
+									.providerAttributeValue(user.username()))
+							.sourceUser((source) -> source.providerName(user.provider().name())
+									.providerAttributeName("Cognito_Subject")
+									.providerAttributeValue(user.provider().id())));
+				}
+			}
+		}
+	}
+
+	private static String userPool(Map<String, Object> settings) {
+		String userPool = (String) settings.get(USER_POOL_SETTING);
+		if ((userPool == null) || userPool.isBlank()) {
+			throw new IllegalArgumentException("Seed of users needs its " + USER_POOL_SETTING);
+		}
+		return userPool;
 	}
 
 	@Override

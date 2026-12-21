@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +13,7 @@ import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.SeedType;
 import net.officefloor.cloud.store.KeyValueStore;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 /**
  * <p>
@@ -110,6 +112,53 @@ public class StoreSeedType implements SeedType {
 	@Override
 	public String getType() {
 		return TYPE;
+	}
+
+	/**
+	 * Saves every item that does not lapse by itself, by its key, as the seed
+	 * data's format holds no expiry. A table with none writes nothing.
+	 */
+	@Override
+	public void save(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception {
+		String tableName = tableSetting(settings);
+		Map<String, Map<String, String>> entries = new TreeMap<>();
+		try (DynamoDbClient client = context.configure(DynamoDbClient.builder()).build()) {
+			String physical = DynamoDbKeyValueStore.tableName(tableName, context);
+			for (Map<String, AttributeValue> item : client.scanPaginator((request) -> request.tableName(physical))
+					.items()) {
+				if (item.containsKey(DynamoDbKeyValueStore.EXPIRES_AT_ATTRIBUTE)) {
+					continue;
+				}
+				Map<String, String> fields = new TreeMap<>();
+				AttributeValue values = item.get(DynamoDbKeyValueStore.VALUES_ATTRIBUTE);
+				if ((values != null) && values.hasM()) {
+					values.m().forEach((field, value) -> fields.put(field, value.s()));
+				}
+				entries.put(item.get(DynamoDbKeyValueStore.KEY_ATTRIBUTE).s(), fields);
+			}
+		}
+		if (entries.isEmpty()) {
+			return;
+		}
+		Path file = seedFile(saved, tableName);
+		Files.createDirectories(file.getParent());
+		Files.writeString(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(entries) + "\n");
+	}
+
+	/**
+	 * Restores as seed data loads, into the table deployed.
+	 */
+	@Override
+	public void restore(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception {
+		this.load(settings, saved, context);
+	}
+
+	private static String tableSetting(Map<String, Object> settings) {
+		String tableName = (String) settings.get(TABLE_SETTING);
+		if ((tableName == null) || tableName.isBlank()) {
+			throw new IllegalArgumentException("Seed of a store needs its " + TABLE_SETTING);
+		}
+		return tableName;
 	}
 
 	@Override

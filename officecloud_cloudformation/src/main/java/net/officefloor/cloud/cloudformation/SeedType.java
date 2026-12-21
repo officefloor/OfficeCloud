@@ -39,4 +39,33 @@ public interface SeedType {
 	 */
 	void load(Map<String, Object> settings, Path seed, AfterDeploymentContext context) throws Exception;
 
+	/**
+	 * <p>
+	 * Saves the data the part holds now, deployed, into a seed folder, in the
+	 * same format {@link #load(Map, Path, AfterDeploymentContext)} reads. So a
+	 * save is a seed of what is live.
+	 * <p>
+	 * Never saves a secret or a password, an identifier AWS makes, or what
+	 * lapses by itself. A part holding no data writes nothing.
+	 *
+	 * @param settings Settings of the seed, as described.
+	 * @param saved    Seed folder to save into.
+	 * @param context  {@link AfterDeploymentContext} of what is deployed.
+	 * @throws Exception If fails.
+	 */
+	void save(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception;
+
+	/**
+	 * Restores what {@link #save(Map, Path, AfterDeploymentContext)} saved
+	 * into the part just deployed, wherever it is deployed. What was never
+	 * saved, such as a password, is taken from the answers of the context, or
+	 * left for the person to set again.
+	 *
+	 * @param settings Settings of the seed, as described.
+	 * @param saved    Seed folder saved into.
+	 * @param context  {@link AfterDeploymentContext} of what was deployed.
+	 * @throws Exception If fails.
+	 */
+	void restore(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception;
+
 }

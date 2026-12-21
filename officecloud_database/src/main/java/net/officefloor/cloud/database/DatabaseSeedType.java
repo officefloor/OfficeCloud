@@ -75,6 +75,161 @@ public class DatabaseSeedType implements SeedType {
 		return TYPE;
 	}
 
+	/**
+	 * File, in the seed folder of a cluster, of the migrations applied when
+	 * saved: a line of each, its script then its checksum, in the order
+	 * applied.
+	 */
+	public static final String HISTORY_FILE = "history.txt";
+
+	/**
+	 * Saves each table's rows as seed data, a file of inserts for each table,
+	 * with the migrations applied in {@link #HISTORY_FILE}. The schema is never
+	 * saved, as it comes only from the migrations. A database with no rows saves
+	 * only its history.
+	 */
+	@Override
+	public void save(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception {
+		String cluster = cluster(settings);
+		javax.sql.DataSource dataSource = MigrateDeploymentType.deployedDataSource(cluster, context);
+		List<DatabaseMigration.History> history = DatabaseMigration.history(dataSource);
+		if (history.isEmpty()) {
+			return; // nothing made yet
+		}
+		Path folder = seedFolder(saved, cluster);
+		Files.createDirectories(folder);
+		Files.writeString(folder.resolve(HISTORY_FILE), String.join("\n", applied(history)) + "\n",
+				StandardCharsets.UTF_8);
+		try (Connection connection = dataSource.getConnection()) {
+			for (String table : tables(connection)) {
+				StringBuilder script = new StringBuilder();
+				List<String> columns = new java.util.ArrayList<>();
+				try (Statement statement = connection.createStatement();
+						java.sql.ResultSet rows = statement.executeQuery("SELECT * FROM " + quoted(table))) {
+					java.sql.ResultSetMetaData meta = rows.getMetaData();
+					for (int i = 1; i <= meta.getColumnCount(); i++) {
+						columns.add(meta.getColumnName(i));
+					}
+					List<String> inserts = new java.util.ArrayList<>();
+					while (rows.next()) {
+						StringBuilder values = new StringBuilder();
+						for (int i = 1; i <= columns.size(); i++) {
+							String value = rows.getString(i);
+							values.append((i > 1) ? ", " : "")
+									.append((value == null) ? "NULL" : "'" + value.replace("'", "''") + "'");
+						}
+						inserts.add("INSERT INTO " + quoted(table) + " ("
+								+ String.join(", ", columns.stream().map(DatabaseSeedType::quoted).toList())
+								+ ") VALUES (" + values + ");\n");
+					}
+					// In the same order every time, so saving again gives the same
+					java.util.Collections.sort(inserts);
+					inserts.forEach(script::append);
+				}
+				if (script.length() > 0) {
+					Files.writeString(folder.resolve(table + ".sql"), script.toString(), StandardCharsets.UTF_8);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Restores the rows saved into the database just deployed, whose
+	 * migrations must be those applied when saved. Each table is emptied first,
+	 * as a migration may have added rows, then all is restored whole or not at
+	 * all, and each counter of a column made by the database moves past the rows
+	 * restored.
+	 */
+	@Override
+	public void restore(Map<String, Object> settings, Path saved, AfterDeploymentContext context) throws Exception {
+		String cluster = cluster(settings);
+		Path folder = seedFolder(saved, cluster);
+		Path historyFile = folder.resolve(HISTORY_FILE);
+		if (!Files.isRegularFile(historyFile)) {
+			return;
+		}
+		javax.sql.DataSource dataSource = MigrateDeploymentType.deployedDataSource(cluster, context);
+		List<String> wanted = Files.readAllLines(historyFile, StandardCharsets.UTF_8).stream()
+				.filter((line) -> !line.isBlank()).toList();
+		List<String> deployed = applied(DatabaseMigration.history(dataSource));
+		if (!wanted.equals(deployed)) {
+			throw new IllegalStateException("The database " + cluster
+					+ " deployed did not apply the migrations saved, so is not restored. Saved " + wanted
+					+ ", deployed " + deployed);
+		}
+		List<Path> files;
+		try (Stream<Path> listed = Files.list(folder)) {
+			files = listed.filter((file) -> file.getFileName().toString().endsWith(".sql")).sorted().toList();
+		}
+		try (Connection connection = dataSource.getConnection()) {
+			connection.setAutoCommit(false);
+			try (Statement statement = connection.createStatement()) {
+				for (String table : tables(connection)) {
+					statement.execute("DELETE FROM " + quoted(table));
+				}
+				for (Path file : files) {
+					String script = Files.readString(file, StandardCharsets.UTF_8);
+					int line = Migrations.firstNotData(script);
+					if (line > 0) {
+						throw new IllegalArgumentException("Saved data " + file.getFileName() + " on line " + line
+								+ " does not only add data");
+					}
+					statement.execute(script);
+				}
+				List<String[]> counters = new java.util.ArrayList<>();
+				try (java.sql.ResultSet columns = statement.executeQuery("SELECT table_name, column_name,"
+						+ " pg_get_serial_sequence(quote_ident(table_name), column_name) FROM information_schema.columns"
+						+ " WHERE table_schema = current_schema() AND table_name <> '" + DatabaseMigration.HISTORY_TABLE
+						+ "' AND pg_get_serial_sequence(quote_ident(table_name), column_name) IS NOT NULL")) {
+					while (columns.next()) {
+						counters.add(new String[] { columns.getString(1), columns.getString(2), columns.getString(3) });
+					}
+				}
+				for (String[] counter : counters) {
+					statement.execute("SELECT setval('" + counter[2].replace("'", "''") + "', COALESCE((SELECT max("
+							+ quoted(counter[1]) + ") FROM " + quoted(counter[0]) + "), 0) + 1, false)");
+				}
+				connection.commit();
+			} catch (SQLException | RuntimeException ex) {
+				connection.rollback();
+				throw ex;
+			}
+		}
+	}
+
+	/**
+	 * Each migration applied, as a line of {@link #HISTORY_FILE}.
+	 */
+	private static List<String> applied(List<DatabaseMigration.History> history) {
+		return history.stream().map((each) -> each.script() + " " + each.checksum()).toList();
+	}
+
+	private static String cluster(Map<String, Object> settings) {
+		return (String) settings.getOrDefault(SETTING_CLUSTER, DatabaseDataSourceManagedObjectSource.DEFAULT_CLUSTER);
+	}
+
+	/**
+	 * Tables holding the application's rows, by name, leaving out Flyway's
+	 * history, which only the migrations write.
+	 */
+	private static List<String> tables(Connection connection) throws SQLException {
+		List<String> tables = new java.util.ArrayList<>();
+		try (Statement statement = connection.createStatement();
+				java.sql.ResultSet rows = statement.executeQuery("SELECT table_name FROM information_schema.tables"
+						+ " WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name")) {
+			while (rows.next()) {
+				if (!DatabaseMigration.HISTORY_TABLE.equals(rows.getString(1))) {
+					tables.add(rows.getString(1));
+				}
+			}
+		}
+		return tables;
+	}
+
+	private static String quoted(String name) {
+		return "\"" + name.replace("\"", "\"\"") + "\"";
+	}
+
 	@Override
 	public void load(Map<String, Object> settings, Path seed, AfterDeploymentContext context) throws Exception {
 		String cluster = (String) settings.getOrDefault(SETTING_CLUSTER, DatabaseDataSourceManagedObjectSource.DEFAULT_CLUSTER);
