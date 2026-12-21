@@ -64,7 +64,7 @@ public class SecretsManagedObjectSourceTest {
 	public void storedAsSecureString() {
 		var parameter = secrets.getSsmClient()
 				.getParameter((request) -> request
-						.name(ParameterStoreSecrets.getParameterName(SecretsManagedObjectSource.DEFAULT_PATH, SECRET_NAME)))
+						.name(ParameterStoreSecrets.getParameterName(secrets.getParameterPath(), SECRET_NAME)))
 				.parameter();
 		assertEquals(ParameterType.SECURE_STRING, parameter.type(), "Should be a secure string");
 		assertFalse(SECRET_VALUE.equals(parameter.value()), "Should not be readable without decryption");

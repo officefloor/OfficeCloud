@@ -40,7 +40,7 @@ public class SecretsMissingTest {
 				&& message.contains("A test app secret"), message);
 		try (SsmClient ssm = emulator.client(SsmClient.builder())) {
 			assertThrows(ParameterNotFoundException.class,
-					() -> ssm.getParameter((request) -> request.name("/officecloud/test.provided")));
+					() -> ssm.getParameter((request) -> request.name("/officecloud/" + emulator.getApplication() + "/test.provided")));
 		}
 	}
 

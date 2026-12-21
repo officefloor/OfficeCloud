@@ -130,13 +130,20 @@ public class UsersSeedTypeTest {
 	@UsesAwsEmulatorTest
 	public void loadsUsersReadyToSignIn(@TempDir Path seed) throws Exception {
 		String alice = "alice-" + System.nanoTime(), bob = "bob-" + System.nanoTime();
-		write(seed, "{ \"" + alice + "\": { \"password\": \"try-it-locally\", \"groups\": [ \"admin\" ] },"
-				+ " \"" + bob + "\": { \"password\": \"try-it-locally-too\" } }");
+		write(seed, "{ \"" + alice + "\": { \"password\": \"try-it-locally\", \"groups\": [ \"admin\" ],"
+				+ " \"email\": \"alice@example.com\" }, \"" + bob + "\": { \"password\": \"try-it-locally-too\" } }");
 		load(seed);
 		signIn(alice, "try-it-locally");
 		signIn(bob, "try-it-locally-too");
 		assertEquals(List.of("admin"), groups(alice));
 		assertEquals(List.of(), groups(bob));
+
+		// The email given, already confirmed, so codes are sent to it
+		Map<String, String> attributes = new java.util.HashMap<>();
+		cognito.getClient().adminGetUser((request) -> request.userPoolId(cognito.getUserPoolId()).username(alice))
+				.userAttributes().forEach((attribute) -> attributes.put(attribute.name(), attribute.value()));
+		assertEquals("alice@example.com", attributes.get("email"));
+		assertEquals("true", attributes.get("email_verified"));
 
 		// Loading again keeps them, as a run loads into what it just deployed
 		load(seed);
@@ -166,7 +173,8 @@ public class UsersSeedTypeTest {
 				{ "{\"a b\":{\"password\":\"try-it-locally\"}}", "user name a b: Use letters, digits and symbols" },
 				{ "{\"alice\":\"try-it-locally\"}", "user alice must be an object of its password and groups" },
 				{ "{\"alice\":{}}", "user alice needs its password, as text" },
-				{ "{\"alice\":{\"password\":\"short-secret\",\"email\":\"a@b\"}}", "has email, but only password and groups" },
+				{ "{\"alice\":{\"password\":\"short-secret\",\"phone\":\"1\"}}", "has phone, but only password, groups and email" },
+				{ "{\"alice\":{\"password\":\"short-secret\",\"email\":\"a@b\"}}", "user alice email must be an email address" },
 				{ "{\"alice\":{\"password\":\"groups\",\"groups\":[]}}", "user alice password: Use at least 12 characters" },
 				{ "{\"alice\":{\"password\":\"try-it-locally\",\"groups\":\"admin\"}}", "groups must be a list of text" },
 				{ "{", "is not JSON" } }) {

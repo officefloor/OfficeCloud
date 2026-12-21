@@ -81,6 +81,13 @@ public class CognitoUserPoolSettingsTest {
 		assertEquals(EmailSendingAccountType.COGNITO_DEFAULT, pool.emailConfiguration().emailSendingAccount(),
 				"Cognito sends email itself, free");
 		assertFalse(pool.usernameConfiguration().caseSensitive(), "User names ignore case");
+
+		// Only its length, so seed users are taken with or without sign in by password
+		assertEquals(CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH, pool.policies().passwordPolicy().minimumLength());
+		assertFalse(pool.policies().passwordPolicy().requireUppercase(), "Not the kinds of characters");
+		assertFalse(pool.policies().passwordPolicy().requireLowercase());
+		assertFalse(pool.policies().passwordPolicy().requireNumbers());
+		assertFalse(pool.policies().passwordPolicy().requireSymbols());
 	}
 
 	@UsesAwsEmulatorTest

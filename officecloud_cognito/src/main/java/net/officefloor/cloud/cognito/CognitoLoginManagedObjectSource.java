@@ -262,6 +262,17 @@ public class CognitoLoginManagedObjectSource
 						Map.of(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.USER_POOL, this.userPool,
 								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.CALLBACK_URL, this.callbackUrl,
 								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.PROVIDERS, described));
+
+				// So a seed user may be signed in by a tool, as when attacked while releasing
+				this.deployment.getTemplate().signIn("cognito-local-sign-in",
+						net.officefloor.cloud.cognito.test.CognitoLocalSignIn.SEED_PATH);
+			}
+			if ((this.deployment != null) && plugIns.stream().anyMatch(SignInPlugIn::isAdministratorByPassword)) {
+
+				// Running locally shows the codes Cognito emails, such as to reset a password
+				this.deployment.getTemplate().localStandIn(net.officefloor.cloud.cognito.test.CognitoLocalMailbox.TYPE,
+						net.officefloor.cloud.cognito.test.CognitoLocalMailbox.TYPE,
+						Map.of(net.officefloor.cloud.cognito.test.CognitoLocalMailbox.USER_POOL, this.userPool));
 			}
 			if (this.deployment != null) {
 				CognitoUserPoolDeployment.describe(this.deployment.getTemplate(),

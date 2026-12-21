@@ -96,8 +96,10 @@ public class CognitoTemplateTest {
 		assertEquals(CognitoSessions.DEFAULT_IDLE_TIMEOUT.toDays(),
 				((Number) lookup.getSettings().get(CognitoSessionLookupType.IDLE_TIMEOUT_DAYS)).longValue());
 
-		// No seed user signs in through the base, only through a plug in
-		assertEquals(Map.of(), template.getSignIns());
+		// No seed user signs in through the base, only through a plug in, or the
+		// stand in for the providers while run locally
+		assertEquals(List.of(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.SEED_PATH),
+				template.getSignIns().values().stream().map(net.officefloor.cloud.cloudformation.SignIn::getPath).toList());
 
 		// User pool, from the same settings as the SDK uses
 		Map<String, CloudFormationTemplate.Resource> resources = template.getResources();
@@ -125,19 +127,21 @@ public class CognitoTemplateTest {
 		// Ids the running application reads
 		assertEquals(Set.of(CognitoUserPoolDeployment.userPoolIdSetting("officecloud"),
 				CognitoUserPoolDeployment.clientIdSetting("officecloud"),
-				net.officefloor.cloud.dynamodb.DynamoDbKeyValueStore.tableSetting("app_sessions")),
+				net.officefloor.cloud.dynamodb.DynamoDbKeyValueStore.tableSetting("app_sessions"),
+				CloudFormationTemplate.SECRETS_PATH_SETTING),
 				template.getSettings().keySet());
 		assertEquals(Set.of(CognitoUserPoolDeployment.AfterUserPool.TYPE, CognitoUsersDeployment.TYPE),
 				Set.copyOf(template.getAfterDeployments().values().stream().map((work) -> work.getType()).toList()),
 				"MFA, client secret and provider details after, then the users");
 		assertEquals(Map.of(CognitoUsersDeployment.USER_POOL, "officecloud", CognitoUsersDeployment.ADMIN_ROLE, "admin",
-				CognitoUsersDeployment.MINIMUM_PASSWORD_LENGTH, CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH),
+				CognitoUsersDeployment.MINIMUM_PASSWORD_LENGTH, CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH,
+				CognitoUsersDeployment.PASSWORD_ADMINISTRATOR, false),
 				template.getAfterDeployments().get(CognitoUsersDeployment.TYPE + ":officecloud").getSettings(),
 				"Never a user name or password");
 
 		// Least access: the table, the secrets path, and inviting users
 		assertEquals(Set.of(CloudFormationTemplate.getAtt("TableAppSessions", "Arn"),
-				CloudFormationTemplate.sub(SecretsManagedObjectSource.parameterArn(SecretsManagedObjectSource.DEFAULT_PATH)),
+				CloudFormationTemplate.sub(SecretsManagedObjectSource.parameterArn("/officecloud/${AWS::StackName}/")),
 				CloudFormationTemplate.getAtt("UserPoolOfficecloud", "Arn")),
 				Set.copyOf(template.getStatements().stream().map(CloudFormationTemplate.Statement::getResource).toList()));
 

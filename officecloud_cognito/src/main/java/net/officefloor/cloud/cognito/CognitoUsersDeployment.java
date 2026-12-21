@@ -56,6 +56,13 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	public static final String MINIMUM_PASSWORD_LENGTH = "MinimumPasswordLength";
 
 	/**
+	 * Setting of whether the first administrator may be made with a password as
+	 * the application deploys, only when a plug in signs in by one. True when
+	 * not set.
+	 */
+	public static final String PASSWORD_ADMINISTRATOR = "PasswordAdministrator";
+
+	/**
 	 * Setting of what to do. Making the first administrator when absent.
 	 */
 	public static final String MODE = "Mode";
@@ -121,8 +128,31 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 	 * @param adminRole Administrator role the application names.
 	 */
 	public static void describe(CloudFormationTemplate template, String userPool, String adminRole) {
+		describe(template, userPool, adminRole, true);
+	}
+
+	/**
+	 * Describes the work, alongside the user pool.
+	 *
+	 * @param template                {@link CloudFormationTemplate}.
+	 * @param userPool                Name of the user pool.
+	 * @param adminRole               Administrator role the application names.
+	 * @param isPasswordAdministrator Whether the first administrator may be
+	 *                                made with a password as it deploys.
+	 */
+	public static void describe(CloudFormationTemplate template, String userPool, String adminRole,
+			boolean isPasswordAdministrator) {
 		template.afterDeployment(TYPE + ":" + userPool, TYPE, Map.of(USER_POOL, userPool, ADMIN_ROLE, adminRole,
-				MINIMUM_PASSWORD_LENGTH, CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH));
+				MINIMUM_PASSWORD_LENGTH, CognitoUserPoolSettings.MINIMUM_PASSWORD_LENGTH, PASSWORD_ADMINISTRATOR,
+				isPasswordAdministrator));
+	}
+
+	@Override
+	public Boolean isAdministratorNeeded(Map<String, Object> settings, AfterDeploymentContext deployed) {
+		try (CognitoIdentityProviderClient cognito = cognito(deployed)) {
+			return !canAdministratorSignIn(cognito, poolId(settings, deployed), (String) settings.get(ADMIN_ROLE),
+					!Boolean.FALSE.equals(settings.get(PASSWORD_ADMINISTRATOR)));
+		}
 	}
 
 	/**
@@ -166,6 +196,26 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 
 	static String poolId(Map<String, Object> settings, AfterDeploymentContext context) {
 		return context.getSetting(CognitoUserPoolDeployment.userPoolIdSetting((String) settings.get(USER_POOL)));
+	}
+
+	/**
+	 * Indicates whether an administrator can still sign in. With sign in by
+	 * password, any administrator can. Without it, only one signing in through
+	 * a provider the user pool still has, as Cognito names each such user by
+	 * its provider, such as <code>Google_1234</code>, so an administrator with
+	 * only a password, or only a provider since removed, is not counted.
+	 */
+	static boolean canAdministratorSignIn(CognitoIdentityProviderClient cognito, String poolId, String adminRole,
+			boolean isPassword) {
+		if (isPassword) {
+			return hasAdministrator(cognito, poolId, adminRole);
+		}
+		List<String> providers = new java.util.ArrayList<>();
+		cognito.listIdentityProvidersPaginator((request) -> request.userPoolId(poolId)).providers()
+				.forEach((provider) -> providers.add(provider.providerName().toLowerCase(java.util.Locale.ROOT) + "_"));
+		return cognito.listUsersInGroupPaginator((request) -> request.userPoolId(poolId).groupName(adminRole))
+				.users().stream().map((user) -> user.username().toLowerCase(java.util.Locale.ROOT))
+				.anyMatch((username) -> providers.stream().anyMatch(username::startsWith));
 	}
 
 	private static boolean hasAdministrator(CognitoIdentityProviderClient cognito, String poolId, String adminRole) {
@@ -228,7 +278,10 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 							(answer) -> answer.matches("(?i)yes|no") ? null : "Answer yes or no"));
 		}
 
-		// First administrator, only while there is none
+		// First administrator, only while there is none, by password only when signing in by one
+		if (Boolean.FALSE.equals(settings.get(PASSWORD_ADMINISTRATOR))) {
+			return List.of();
+		}
 		if (deployed != null) {
 			try (CognitoIdentityProviderClient cognito = cognito(deployed)) {
 				if (hasAdministrator(cognito, poolId(settings, deployed), (String) settings.get(ADMIN_ROLE))) {
@@ -285,7 +338,8 @@ public class CognitoUsersDeployment implements AfterDeploymentType {
 		}
 
 		// First administrator, only when given
-		Optional<String> password = context.getAnswer(ADMINISTRATOR_PASSWORD);
+		Optional<String> password = Boolean.FALSE.equals(settings.get(PASSWORD_ADMINISTRATOR)) ? Optional.empty()
+				: context.getAnswer(ADMINISTRATOR_PASSWORD);
 		if (password.isEmpty()) {
 			return; // not asked, as there is one, or no answer given
 		}

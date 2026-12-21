@@ -295,11 +295,28 @@ public class CloudFormationTemplate {
 
 		private final LocalSecret local;
 
-		private SecretRequirement(String name, SecretSource source, String description, LocalSecret local) {
+		/**
+		 * Components declaring it: the first provides it, the rest reuse it.
+		 */
+		private final List<String> components;
+
+		private SecretRequirement(String name, SecretSource source, String description, LocalSecret local,
+				List<String> components) {
 			this.name = name;
 			this.source = source;
 			this.description = description;
 			this.local = local;
+			this.components = List.copyOf(components);
+		}
+
+		/**
+		 * Obtains the components declaring the secret: the first provides it, and
+		 * any after reuse it. So once none declares it, it is no longer used.
+		 *
+		 * @return Names of the components, none when declared outside a component.
+		 */
+		public List<String> getComponents() {
+			return this.components;
 		}
 
 		/**
@@ -667,6 +684,43 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Stands in a secrets path for the application's name, so each application
+	 * of an account keeps its secrets apart, and only its own are removed.
+	 */
+	public static final String APPLICATION_TOKEN = "{application}";
+
+	/**
+	 * Setting giving the running application the path its secrets are under,
+	 * once the application's name is filled in.
+	 */
+	public static final String SECRETS_PATH_SETTING = "officecloud.secrets.path";
+
+	/**
+	 * Fills in the application's name in a secrets path, ending it with
+	 * <code>/</code>.
+	 *
+	 * @param path        Path, such as <code>/officecloud/{application}/</code>.
+	 * @param application Name of the application, which is the name of its main
+	 *                    stack.
+	 * @return Path, such as <code>/officecloud/shop/</code>.
+	 */
+	public static String secretsPath(String path, String application) {
+		String filled = path.replace(APPLICATION_TOKEN, application);
+		return filled.endsWith("/") ? filled : filled + "/";
+	}
+
+	/**
+	 * Indicates whether a secrets path is the application's own, so whatever is
+	 * under it is the application's alone.
+	 *
+	 * @param path Path.
+	 * @return <code>true</code> if the application's own.
+	 */
+	public static boolean isApplicationSecretsPath(String path) {
+		return (path != null) && path.contains(APPLICATION_TOKEN);
+	}
+
+	/**
 	 * Specifies the Parameter Store path the application's secrets are under.
 	 *
 	 * @param path Path, such as <code>/officecloud/</code>.
@@ -724,14 +778,24 @@ public class CloudFormationTemplate {
 			throw new IllegalStateException("Only a provided secret is made up locally, not " + name);
 		}
 		SecretRequirement existing = this.secrets.get(name);
+		String component = this.getComponent();
 		if (existing != null) {
 			if (existing.source != source) {
 				throw new IllegalStateException("Secret " + name + " is declared both " + existing.source + " and "
 						+ source);
 			}
+			if ((component != null) && !existing.components.contains(component)) {
+				// Reused by another component
+				List<String> components = new ArrayList<>(existing.components);
+				components.add(component);
+				this.secrets.put(name, new SecretRequirement(name, existing.source, existing.description,
+						(existing.local != null) ? existing.local : local, components));
+				this.changed();
+			}
 			return;
 		}
-		this.secrets.put(name, new SecretRequirement(name, source, description, local));
+		this.secrets.put(name, new SecretRequirement(name, source, description, local,
+				(component == null) ? List.of() : List.of(component)));
 		this.changed();
 	}
 

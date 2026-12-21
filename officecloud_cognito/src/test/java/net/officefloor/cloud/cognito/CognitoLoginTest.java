@@ -568,7 +568,7 @@ public class CognitoLoginTest {
 
 	private static String secret(String name) {
 		return secrets.getSsmClient().getParameter(
-				(request) -> request.name(SecretsManagedObjectSource.DEFAULT_PATH + name).withDecryption(true))
+				(request) -> request.name(secrets.getParameterPath() + name).withDecryption(true))
 				.parameter().value();
 	}
 

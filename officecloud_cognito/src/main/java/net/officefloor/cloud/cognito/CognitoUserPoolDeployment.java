@@ -222,7 +222,8 @@ public class CognitoUserPoolDeployment {
 						options.clientSecretName, AfterUserPool.PLUG_INS, plugIns));
 
 		// Its users, starting with the first administrator, made once it exists
-		CognitoUsersDeployment.describe(template, name, options.adminRole);
+		CognitoUsersDeployment.describe(template, name, options.adminRole,
+				options.plugIns.stream().anyMatch(SignInPlugIn::isAdministratorByPassword));
 
 		// Users to try the application with, only when run locally
 		template.seed(UsersSeedType.TYPE + "-" + name, UsersSeedType.TYPE,

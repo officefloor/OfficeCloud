@@ -11,6 +11,7 @@ import java.util.TreeSet;
 
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.SeedType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.GroupType;
 import tools.jackson.core.JacksonException;
@@ -27,15 +28,18 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <pre>
  * {
- *   "alice": { "password": "try-it-locally", "groups": [ "admin" ] },
+ *   "alice": { "password": "try-it-locally", "groups": [ "admin" ], "email": "alice@example.com" },
  *   "bob": { "password": "try-it-locally" }
  * }
  * </pre>
  *
+ * An email is optional. Given, it is the user's, already confirmed, so codes
+ * are sent to it, such as to reset a forgotten password, which running locally
+ * shows on the page standing in for email.
+ *
  * Seed data is only ever loaded into AWS Emulator, never deployed to AWS, so
  * these passwords are for trying the application only, never a real person's.
- * Each user is made ready to sign in, with no email and no new password to
- * set. Each group must be a role of the user pool, as on AWS.
+ * Each user is made ready to sign in, with no new password to set. Each group must be a role of the user pool, as on AWS.
  *
  * @author Daniel Sagenschneider
  */
@@ -64,8 +68,20 @@ public class UsersSeedType implements SeedType {
 	 * @param username User name.
 	 * @param password Password, for trying the application locally only.
 	 * @param groups   Groups, being its roles.
+	 * @param email    Email, already confirmed, or <code>null</code> for none.
 	 */
-	public static record User(String username, String password, List<String> groups) {
+	public static record User(String username, String password, List<String> groups, String email) {
+
+		/**
+		 * Instantiate with no email.
+		 *
+		 * @param username User name.
+		 * @param password Password, for trying the application locally only.
+		 * @param groups   Groups, being its roles.
+		 */
+		public User(String username, String password, List<String> groups) {
+			this(username, password, groups, null);
+		}
 
 		@Override
 		public String toString() {
@@ -117,9 +133,9 @@ public class UsersSeedType implements SeedType {
 						+ " must be an object of its password and groups");
 			}
 			for (Map.Entry<String, JsonNode> field : user.properties()) {
-				if (!Set.of("password", "groups").contains(field.getKey())) {
+				if (!Set.of("password", "groups", "email").contains(field.getKey())) {
 					throw new IllegalArgumentException("Seed users " + name + " user " + username + " has "
-							+ field.getKey() + ", but only password and groups");
+							+ field.getKey() + ", but only password, groups and email");
 				}
 			}
 			JsonNode password = user.get("password");
@@ -148,7 +164,12 @@ public class UsersSeedType implements SeedType {
 					groups.add(group.asString());
 				}
 			}
-			users.add(new User(username, password.asString(), groups));
+			JsonNode email = user.get("email");
+			if ((email != null) && (!email.isString() || !email.asString().matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))) {
+				throw new IllegalArgumentException(
+						"Seed users " + name + " user " + username + " email must be an email address, as text");
+			}
+			users.add(new User(username, password.asString(), groups, (email == null) ? null : email.asString()));
 		}
 		return users;
 	}
@@ -200,6 +221,11 @@ public class UsersSeedType implements SeedType {
 			for (User user : users) {
 				if (CognitoUsersDeployment.createIfMissing(cognito, poolId, user.username())) {
 					CognitoUsersDeployment.setPassword(cognito, poolId, user.username(), user.password());
+				}
+				if (user.email() != null) {
+					cognito.adminUpdateUserAttributes((request) -> request.userPoolId(poolId).username(user.username())
+							.userAttributes(AttributeType.builder().name("email").value(user.email()).build(),
+									AttributeType.builder().name("email_verified").value("true").build()));
 				}
 				for (String group : user.groups()) {
 					cognito.adminAddUserToGroup(

@@ -194,7 +194,7 @@ public class LocalSignInPage implements HttpHandler {
 		}
 	}
 
-	private static String escape(String text) {
+	static String escape(String text) {
 		StringBuilder escaped = new StringBuilder(text.length());
 		for (char character : text.toCharArray()) {
 			switch (character) {

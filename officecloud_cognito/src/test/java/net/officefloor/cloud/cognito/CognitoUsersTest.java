@@ -185,8 +185,68 @@ public class CognitoUsersTest {
 
 	private static Map<String, Object> mode(String mode) {
 		Map<String, Object> settings = settings(false);
-		settings.put(CognitoUsersDeployment.MODE, mode);
+		if (mode != null) {
+			settings.put(CognitoUsersDeployment.MODE, mode);
+		}
 		return settings;
+	}
+
+	@UsesAwsEmulatorTest
+	public void knowsWhenAnAdministratorIsNeeded() throws Exception {
+		noAdministrator();
+		assertTrue(this.users.isAdministratorNeeded(settings(false), context(Map.of(), List.of())));
+
+		// With no password sign in, none is asked for as it deploys, though one is needed
+		Map<String, Object> noPassword = mode(null);
+		noPassword.put(CognitoUsersDeployment.PASSWORD_ADMINISTRATOR, false);
+		assertEquals(List.of(), this.users.getAsks(noPassword, context(Map.of(), List.of())));
+		this.users.run(noPassword, context(Map.of(CognitoUsersDeployment.ADMINISTRATOR_PASSWORD, PASSWORD),
+				new java.util.ArrayList<>()));
+		assertTrue(this.users.isAdministratorNeeded(settings(false), context(Map.of(), List.of())), "None made");
+
+		// Once one is made, none is needed
+		String username = "first-" + System.nanoTime();
+		this.users.run(mode(CognitoUsersDeployment.MODE_ADMINISTRATOR), context(
+				Map.of(CognitoUsersDeployment.USER_USERNAME, username, CognitoUsersDeployment.USER_PASSWORD, PASSWORD),
+				new java.util.ArrayList<>()));
+		assertFalse(this.users.isAdministratorNeeded(settings(false), context(Map.of(), List.of())));
+	}
+
+	@UsesAwsEmulatorTest
+	public void onlyCountsAnAdministratorWhoCanStillSignIn() throws Exception {
+		noAdministrator();
+		CognitoIdentityProviderClient client = cognito.getClient();
+		String poolId = cognito.getUserPoolId();
+		Map<String, Object> noPassword = settings(false);
+		noPassword.put(CognitoUsersDeployment.PASSWORD_ADMINISTRATOR, false);
+
+		// An administrator with only a password, once signing in by password is removed
+		String byPassword = "owner-" + System.nanoTime();
+		this.users.run(mode(CognitoUsersDeployment.MODE_ADMINISTRATOR), context(
+				Map.of(CognitoUsersDeployment.USER_USERNAME, byPassword, CognitoUsersDeployment.USER_PASSWORD, PASSWORD),
+				new java.util.ArrayList<>()));
+		assertFalse(this.users.isAdministratorNeeded(settings(false), context(Map.of(), List.of())), "By password");
+		assertTrue(this.users.isAdministratorNeeded(noPassword, context(Map.of(), List.of())), "Password removed");
+
+		// One signing in with Google, named by Cognito by its provider
+		String byGoogle = "Google_" + System.nanoTime();
+		client.adminCreateUser((request) -> request.userPoolId(poolId).username(byGoogle)
+				.messageAction(software.amazon.awssdk.services.cognitoidentityprovider.model.MessageActionType.SUPPRESS));
+		client.adminAddUserToGroup((request) -> request.userPoolId(poolId).username(byGoogle).groupName("admin"));
+		assertTrue(this.users.isAdministratorNeeded(noPassword, context(Map.of(), List.of())), "Google not a provider");
+		client.createIdentityProvider((request) -> request.userPoolId(poolId).providerName("Google")
+				.providerType(software.amazon.awssdk.services.cognitoidentityprovider.model.IdentityProviderTypeType.GOOGLE)
+				.providerDetails(Map.of("client_id", "local-id", "client_secret", "local-secret", "authorize_scopes",
+						"openid email profile")));
+		try {
+			assertFalse(this.users.isAdministratorNeeded(noPassword, context(Map.of(), List.of())), "Google kept");
+		} finally {
+			client.deleteIdentityProvider((request) -> request.userPoolId(poolId).providerName("Google"));
+			client.adminDeleteUser((request) -> request.userPoolId(poolId).username(byGoogle));
+		}
+
+		// Google removed, so its administrator can sign in no more
+		assertTrue(this.users.isAdministratorNeeded(noPassword, context(Map.of(), List.of())), "Google removed");
 	}
 
 	@UsesAwsEmulatorTest

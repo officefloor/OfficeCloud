@@ -91,6 +91,9 @@ So `LocalFunctionUrl.Configuration.storage` serves the emulator's S3 on the appl
 **Signing in through Google and others, in a browser.**
 The emulator does not serve Cognito's hosted sign in. `CognitoExtension.signInPage` sends the browser to a `LocalSignInPage` instead, served on the application's own origin through `LocalFunctionUrl.Configuration.route`. It names the provider as its plug in does, by `SignInProvider.getLabel()`, such as Apple, lists the test users, and choosing one returns the browser to the application's callback with a real code for that user, as Cognito would. It is the same for every provider, so it is the base's, and a provider's plug in brings no stand in of its own.
 
+**Emails Cognito sends, such as the code to reset a password.**
+Checked by trying, on 20 December 2026: the emulator sends no email, and the code is seen nowhere. It does run Cognito's custom email sender. Given `LambdaConfig` with `CustomEmailSender` and a `KMSKeyID`, by `UpdateUserPool`, and `lambda add-permission` for `cognito-idp.amazonaws.com`, without which Cognito is refused, a forgotten password calls the function with `triggerSource` `CustomEmailSender_ForgotPassword` and the code encrypted. The installed emulator, as in OfficeAssistant's image, runs a Python function itself, with no Docker. So `CognitoLocalMailbox` in `officecloud_cognito` sets up that sender when a run signs in by password, and serves each email it was given, newest first, with its code, at `/.local/mail/` on the application's own origin. It is a `LocalStandInType`, as Cognito's sign in page is. `UpdateUserPool` sets everything it is not given back to its default, so it gives back all the pool already has. `PasswordLocalMailboxTest` in OfficeAuthentication proves a password reset by its code.
+
 Still to check: the base image carries no licence label. If its terms matter, an image can be built from Corretto with the two Apache 2.0 parts.
 
 **CloudFormation fidelity is low.**

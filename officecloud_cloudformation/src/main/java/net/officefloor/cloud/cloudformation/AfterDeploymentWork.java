@@ -187,6 +187,19 @@ public final class AfterDeploymentWork {
 	}
 
 	/**
+	 * Indicates whether the work keeps people with no administrator among them.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return <code>true</code> if an administrator is needed,
+	 *         <code>false</code> if not, or <code>null</code> when it keeps no
+	 *         people.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public Boolean isAdministratorNeeded(AfterDeploymentContext deployed) throws Exception {
+		return find(this.type, this.id).isAdministratorNeeded(this.settings, deployed);
+	}
+
+	/**
 	 * Indicates whether the work runs before the stacks are deployed.
 	 *
 	 * @param deployed {@link AfterDeploymentContext} of what is already

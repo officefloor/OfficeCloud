@@ -2,12 +2,16 @@ package net.officefloor.cloud.cognito.test;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorConnectJunit;
+import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilteredLogEvent;
@@ -80,10 +84,31 @@ public class CognitoMailbox implements AutoCloseable {
 	 * @throws Exception If fails to create the function.
 	 */
 	public CognitoMailbox(AbstractAwsEmulatorConnectJunit emulator) throws Exception {
-		this.iam = emulator.client(IamClient.builder());
-		this.kms = emulator.client(KmsClient.builder());
-		this.lambda = emulator.client(LambdaClient.builder());
-		this.logs = emulator.client(CloudWatchLogsClient.builder());
+		this(emulator.client(IamClient.builder()), emulator.client(KmsClient.builder()),
+				emulator.client(LambdaClient.builder()), emulator.client(CloudWatchLogsClient.builder()));
+	}
+
+	/**
+	 * Instantiate for an application running locally, creating the key, role and
+	 * function in the emulator it is deployed to.
+	 *
+	 * @param context {@link AfterDeploymentContext} of what was deployed.
+	 * @throws Exception If fails to create the function.
+	 */
+	public CognitoMailbox(AfterDeploymentContext context) throws Exception {
+		this(context.configure(IamClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build(),
+				context.configure(KmsClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build(),
+				context.configure(LambdaClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build(),
+				context.configure(CloudWatchLogsClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder()))
+						.build());
+	}
+
+	private CognitoMailbox(IamClient iam, KmsClient kms, LambdaClient lambda, CloudWatchLogsClient logs)
+			throws Exception {
+		this.iam = iam;
+		this.kms = kms;
+		this.lambda = lambda;
+		this.logs = logs;
 
 		// Key Cognito encrypts the codes with
 		this.keyArn = this.kms.createKey((request) -> request.description("OfficeCloud test email codes"))
@@ -178,6 +203,44 @@ public class CognitoMailbox implements AutoCloseable {
 			}
 		} while (System.currentTimeMillis() < end);
 		throw new IllegalStateException("No email for " + username);
+	}
+
+	/**
+	 * An email Cognito sent.
+	 *
+	 * @param username User name, as Cognito knows the user.
+	 * @param kind     What it is for, such as <code>ForgotPassword</code>.
+	 * @param code     Code, or temporary password.
+	 */
+	public static record Email(String username, String kind, String code) {
+	}
+
+	/**
+	 * Obtains every email Cognito sent, oldest first.
+	 *
+	 * @return {@link Email} instances.
+	 */
+	public List<Email> emails() {
+		List<Email> emails = new ArrayList<>();
+		try {
+			for (FilteredLogEvent event : this.logs
+					.filterLogEvents((request) -> request.logGroupName("/aws/lambda/" + this.functionName))
+					.events()) {
+				String message = event.message();
+				if (!message.startsWith(LOG_PREFIX)) {
+					continue;
+				}
+				JsonNode email = mapper.readTree(message.substring(LOG_PREFIX.length()));
+				String trigger = email.path("triggerSource").asString();
+				emails.add(new Email(email.path("userName").asString(),
+						trigger.startsWith("CustomEmailSender_") ? trigger.substring("CustomEmailSender_".length())
+								: trigger,
+						EncryptedCode.decrypt(email.path("request").path("code").asString(), this.kms)));
+			}
+		} catch (ResourceNotFoundException ex) {
+			// No email yet
+		}
+		return emails;
 	}
 
 	@Override

@@ -74,6 +74,23 @@ public class CognitoLocalSignIn implements LocalStandInType {
 	public static final String PROVIDERS = "Providers";
 
 	/**
+	 * Path, on the application's origin, where a seed user is signed in by their
+	 * name and password, for a tool attacking the application as that user.
+	 */
+	public static final String SEED_PATH = PATH + "seed";
+
+	/**
+	 * Cookie carrying a seed user, signed in by {@link #SEED_PATH}, through the
+	 * application's own sign in to the stand in.
+	 */
+	static final String SEED_COOKIE = "officecloud_local_seed";
+
+	/**
+	 * How long a seed user's sign in may take to reach the stand in.
+	 */
+	private static final java.time.Duration SEED_DURATION = java.time.Duration.ofMinutes(1);
+
+	/**
 	 * Largest form accepted.
 	 */
 	private static final int MAX_FORM_BYTES = 16 * 1024;
@@ -131,14 +148,27 @@ public class CognitoLocalSignIn implements LocalStandInType {
 				.configure(CognitoIdentityProviderClient.builder().httpClientBuilder(UrlConnectionHttpClient.builder()))
 				.build();
 		String domainUrl = domainUrl(origin);
+		String userPoolId = context.getSetting(CognitoUserPoolDeployment.userPoolIdSetting(userPool));
 		LocalHostedLogin login = new LocalHostedLogin(domainUrl + "/oauth2/authorize",
 				new CognitoHostedLogin.Details(domainUrl, clientId, callback, SSLContext.getDefault()), providerIds,
-				client, passwords::get);
-		LocalSignInPage page = new LocalSignInPage(login::signInAt, login.getAuthorizeEndpoint(), usernames, labels);
+				client, (username) -> password(client, userPoolId, username, passwords));
+		LocalSignInPage page = new LocalSignInPage(
+				(authorizeUrl, username) -> login.signInAt(authorizeUrl,
+						signedInAs(client, userPoolId, authorizeUrl, username, passwords)),
+				login.getAuthorizeEndpoint(), usernames, labels);
+		Seeding seeding = new Seeding(signInPath(callback, providerIds.values()), usernames, passwords);
 		HttpHandler handler = (exchange) -> {
 			String path = exchange.getRequestURI().getPath();
 			if ((PATH + "oauth2/authorize").equals(path)) {
-				page.handle(exchange);
+				String seeded = "GET".equals(exchange.getRequestMethod()) ? seeding.take(exchange) : null;
+				if (seeded == null) {
+					page.handle(exchange);
+				} else {
+					seeded(exchange, login, seeded, (authorizeUrl) -> login.signInAt(authorizeUrl,
+							signedInAs(client, userPoolId, authorizeUrl, seeded, passwords)));
+				}
+			} else if (SEED_PATH.equals(path)) {
+				seeding.seed(exchange);
 			} else if ((PATH + "oauth2/token").equals(path)) {
 				token(exchange, login);
 			} else {
@@ -163,6 +193,191 @@ public class CognitoLocalSignIn implements LocalStandInType {
 				client.close();
 			}
 		};
+	}
+
+	/**
+	 * Obtains the path on the application's origin that starts signing in
+	 * through the first provider. It is beside the callback, as
+	 * {@link net.officefloor.cloud.cognito.CognitoHttpSecurity#addLoginEndpoints}
+	 * adds <code>login/{provider}</code> and <code>callback</code> under the one
+	 * path.
+	 *
+	 * @param callback  Callback address.
+	 * @param providers Identifier of each provider.
+	 * @return Path, or <code>null</code> when there is no provider.
+	 */
+	static String signInPath(String callback, java.util.Collection<String> providers) {
+		if (providers.isEmpty()) {
+			return null;
+		}
+		String path = java.net.URI.create(callback).getPath();
+		return path.substring(0, path.lastIndexOf('/') + 1) + "login/" + providers.iterator().next();
+	}
+
+	/**
+	 * Seed users signed in by their name and password, each sent on through the
+	 * application's own sign in to the stand in, carrying a cookie used once.
+	 */
+	private static class Seeding {
+
+		private final String signInPath;
+
+		private final List<String> usernames;
+
+		private final Map<String, String> passwords;
+
+		private final Map<String, Seeded> seeded = new java.util.concurrent.ConcurrentHashMap<>();
+
+		private final java.security.SecureRandom random = new java.security.SecureRandom();
+
+		private record Seeded(String username, java.time.Instant until) {
+		}
+
+		private Seeding(String signInPath, List<String> usernames, Map<String, String> passwords) {
+			this.signInPath = signInPath;
+			this.usernames = List.copyOf(usernames);
+			this.passwords = passwords;
+		}
+
+		/**
+		 * <code>POST</code> of the seed user's <code>username</code> and
+		 * <code>password</code>, as JSON. Once checked, sends on to the
+		 * application's sign in.
+		 */
+		private void seed(HttpExchange exchange) throws java.io.IOException {
+			try {
+				if (!"POST".equals(exchange.getRequestMethod())) {
+					LocalSignInPage.send(exchange, 405, "text/plain", "Method not allowed");
+					return;
+				}
+				byte[] body;
+				try (java.io.InputStream input = exchange.getRequestBody()) {
+					body = input.readNBytes(MAX_FORM_BYTES + 1);
+				}
+				String username = null;
+				String password = null;
+				if (body.length <= MAX_FORM_BYTES) {
+					try {
+						tools.jackson.databind.JsonNode sent = mapper.readTree(body);
+						username = sent.path("username").asString(null);
+						password = sent.path("password").asString(null);
+					} catch (RuntimeException ex) {
+						// Not JSON, so not signed in
+					}
+				}
+				String expected = (username == null) ? null : this.passwords.get(username);
+				if ((this.signInPath == null) || (password == null) || (expected == null)
+						|| !this.usernames.contains(username) || !java.security.MessageDigest.isEqual(
+								expected.getBytes(StandardCharsets.UTF_8), password.getBytes(StandardCharsets.UTF_8))) {
+					LocalSignInPage.send(exchange, 401, "application/json", "{\"error\":\"Not a seed user\"}");
+					return;
+				}
+
+				// Sent on through the application, to return to the stand in
+				this.seeded.values().removeIf((seeded) -> seeded.until().isBefore(java.time.Instant.now()));
+				byte[] bytes = new byte[32];
+				this.random.nextBytes(bytes);
+				String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+				this.seeded.put(token, new Seeded(username, java.time.Instant.now().plus(SEED_DURATION)));
+				exchange.getResponseHeaders().add("Set-Cookie", SEED_COOKIE + "=" + token + "; Path=" + PATH
+						+ "; Max-Age=" + SEED_DURATION.getSeconds() + "; HttpOnly; Secure; SameSite=Strict");
+				exchange.getResponseHeaders().set("Location", this.signInPath);
+				exchange.getResponseHeaders().set("Cache-Control", "no-store");
+				exchange.sendResponseHeaders(303, -1);
+			} finally {
+				exchange.close();
+			}
+		}
+
+		/**
+		 * Takes the seed user a request to the stand in carries, used once.
+		 *
+		 * @return Seed user, or <code>null</code> when none.
+		 */
+		private String take(HttpExchange exchange) {
+			for (String header : exchange.getRequestHeaders().getOrDefault("Cookie", List.of())) {
+				for (String cookie : header.split(";")) {
+					String[] pair = cookie.strip().split("=", 2);
+					if ((pair.length == 2) && SEED_COOKIE.equals(pair[0])) {
+						Seeded seeded = this.seeded.remove(pair[1]);
+						if ((seeded != null) && seeded.until().isAfter(java.time.Instant.now())) {
+							return seeded.username();
+						}
+					}
+				}
+			}
+			return null;
+		}
+	}
+
+	/**
+	 * Signs in the seed user at the stand in, returning to the application, as
+	 * choosing them on the page does.
+	 */
+	private static void seeded(HttpExchange exchange, LocalHostedLogin login, String username,
+			java.util.function.UnaryOperator<String> signIn) throws java.io.IOException {
+		try {
+			String query = exchange.getRequestURI().getRawQuery();
+			String returnTo = signIn.apply(login.getAuthorizeEndpoint() + "?" + ((query == null) ? "" : query));
+			exchange.getResponseHeaders().add("Set-Cookie",
+					SEED_COOKIE + "=; Path=" + PATH + "; Max-Age=0; HttpOnly; Secure; SameSite=Strict");
+			exchange.getResponseHeaders().set("Location", returnTo);
+			exchange.getResponseHeaders().set("Cache-Control", "no-store");
+			exchange.sendResponseHeaders(303, -1);
+		} catch (IllegalArgumentException ex) {
+			LocalSignInPage.send(exchange, 400, "text/plain", "Not a valid sign in");
+		} finally {
+			exchange.close();
+		}
+	}
+
+	/**
+	 * Obtains the password to sign in as a test user.
+	 */
+	private static synchronized String password(CognitoIdentityProviderClient client, String userPoolId,
+			String username, Map<String, String> passwords) {
+		return passwords.get(username);
+	}
+
+	/**
+	 * Obtains the user signed in as. A seed user in the user pool is signed in as
+	 * itself. Otherwise, as Cognito makes a user the first time someone signs in
+	 * through a provider, the user is made, named by the provider as Cognito
+	 * names it, such as <code>Google_alice</code>, with a password of its own.
+	 * So an application served as deployed, with no seed data, signs people in
+	 * too.
+	 */
+	private static synchronized String signedInAs(CognitoIdentityProviderClient client, String userPoolId,
+			String authorizeUrl, String username, Map<String, String> passwords) {
+		if (exists(client, userPoolId, username)) {
+			return username;
+		}
+		String federated = LocalHostedLogin.queryParameters(authorizeUrl).get("identity_provider") + "_" + username;
+		if (!exists(client, userPoolId, federated)) {
+			create(client, userPoolId, federated, passwords);
+		}
+		return federated;
+	}
+
+	private static boolean exists(CognitoIdentityProviderClient client, String userPoolId, String username) {
+		try {
+			client.adminGetUser((request) -> request.userPoolId(userPoolId).username(username));
+			return true;
+		} catch (software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoundException ex) {
+			return false;
+		}
+	}
+
+	private static void create(CognitoIdentityProviderClient client, String userPoolId, String username,
+			Map<String, String> passwords) {
+		byte[] random = new byte[24];
+		new java.security.SecureRandom().nextBytes(random);
+		String password = "Aa1!" + Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+		client.adminCreateUser((request) -> request.userPoolId(userPoolId).username(username)
+				.messageAction(software.amazon.awssdk.services.cognitoidentityprovider.model.MessageActionType.SUPPRESS));
+		client.adminSetUserPassword(
+				(request) -> request.userPoolId(userPoolId).username(username).password(password).permanent(true));
+		passwords.put(username, password);
 	}
 
 	/**

@@ -170,6 +170,8 @@ public class ApplicationAssembly {
 			if (secret.getLocal() != null) {
 				entry.put("Local", secret.getLocal().name());
 			}
+			// The first provides it, the rest reuse it
+			entry.put("Components", secret.getComponents());
 			secrets.add(entry);
 		}
 		manifest.put("Secrets", secrets);

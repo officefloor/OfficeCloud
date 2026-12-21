@@ -125,6 +125,30 @@ public class ComponentDefinitionTest {
 	}
 
 	@Test
+	public void keepsWhoProvidesASecretAndWhoReusesIt() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		template.setComponent("cognito");
+		template.requireSecret("cognito.provider.google.client_secret", CloudFormationTemplate.SecretSource.PROVIDED,
+				"Google's client secret", CloudFormationTemplate.LocalSecret.TEXT);
+		template.setComponent("google");
+		template.requireSecret("cognito.provider.google.client_secret", CloudFormationTemplate.SecretSource.PROVIDED,
+				"Google's client secret");
+		template.requireSecret("cognito.provider.google.client_secret", CloudFormationTemplate.SecretSource.PROVIDED,
+				"Google's client secret"); // once
+		CloudFormationTemplate.SecretRequirement secret = template.getSecrets().get(0);
+		assertEquals(java.util.List.of("cognito", "google"), secret.getComponents(), "Provided, then reused");
+		assertEquals(CloudFormationTemplate.LocalSecret.TEXT, secret.getLocal());
+
+		// The made up secret kept in a component's own definition
+		ComponentDefinition definition = ComponentDefinition
+				.read(ComponentDefinition.write(template.copy(), "cognito"));
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		assertEquals(CloudFormationTemplate.LocalSecret.TEXT, loaded.getSecrets().get(0).getLocal());
+		assertEquals(java.util.List.of("cognito"), loaded.getSecrets().get(0).getComponents(), "Its own");
+	}
+
+	@Test
 	public void keepsTheWaysAnAdministratorIsMade() {
 		CloudFormationTemplate template = described();
 		template.administratorWay("password", "User name and password", null, "cognito-users",

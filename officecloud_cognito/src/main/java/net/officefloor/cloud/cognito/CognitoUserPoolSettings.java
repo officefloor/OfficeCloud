@@ -84,7 +84,13 @@ public class CognitoUserPoolSettings {
 				.adminCreateUserConfig((admin) -> admin.allowAdminCreateUserOnly(true))
 
 				// User names match whatever their case. Fixed once the pool exists
-				.usernameConfiguration((username) -> username.caseSensitive(false));
+				.usernameConfiguration((username) -> username.caseSensitive(false))
+
+				// Length matters, not the kinds of characters, so the seed users
+				// to try the application with are taken whatever way of signing in
+				.policies((policies) -> policies.passwordPolicy((password) -> password
+						.minimumLength(MINIMUM_PASSWORD_LENGTH).requireLowercase(false).requireUppercase(false)
+						.requireNumbers(false).requireSymbols(false)));
 	}
 
 	/**

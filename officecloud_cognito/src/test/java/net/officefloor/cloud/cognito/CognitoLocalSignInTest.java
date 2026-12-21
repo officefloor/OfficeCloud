@@ -47,6 +47,8 @@ public class CognitoLocalSignInTest {
 
 	private static final String USER = "local-user";
 
+	private static final String VISITOR = "visitor";
+
 	private static final String PASSWORD = "Local-Passw0rd!";
 
 	private static final String CALLBACK = "https://app.example.com/api/auth/callback";
@@ -65,11 +67,19 @@ public class CognitoLocalSignInTest {
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(USER, PASSWORD)
 			.callbackUrl(CALLBACK).signInProvider(new TestProviderSignIn());
 
+	private static HttpRequest seed(String path, String origin, String username, String password) {
+		return HttpRequest.newBuilder(URI.create(origin + path)).header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString(
+						"{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
+				.build();
+	}
+
 	@UsesAwsEmulatorTest
 	public void signsInAsSeedUser(@TempDir Path seed) throws Exception {
 		Files.createDirectories(seed.resolve("users"));
 		Files.writeString(seed.resolve("users").resolve(CognitoUserPoolDeployment.DEFAULT_USER_POOL + ".json"),
-				"{\"" + USER + "\":{\"password\":\"" + PASSWORD + "\",\"groups\":[]}}");
+				"{\"" + USER + "\":{\"password\":\"" + PASSWORD + "\",\"groups\":[]},\"" + VISITOR
+						+ "\":{\"password\":\"" + PASSWORD + "\"}}");
 		TestProviderSignIn provider = new TestProviderSignIn();
 		String[] origin = new String[1];
 		AfterDeploymentContext context = new AfterDeploymentContext() {
@@ -78,6 +88,10 @@ public class CognitoLocalSignInTest {
 			public String getSetting(String name) {
 				if (FrontDoor.ORIGIN_SETTING.equals(name)) {
 					return origin[0];
+				}
+				if (CognitoUserPoolDeployment.userPoolIdSetting(CognitoUserPoolDeployment.DEFAULT_USER_POOL)
+						.equals(name)) {
+					return cognito.getUserPoolId();
 				}
 				assertEquals(CognitoUserPoolDeployment.clientIdSetting(CognitoUserPoolDeployment.DEFAULT_USER_POOL),
 						name);
@@ -174,6 +188,56 @@ public class CognitoLocalSignInTest {
 
 				// A code is used once only
 				assertThrows(LoginFailedException.class, () -> login.exchange(code, verifier, clientSecret));
+
+				// One not in the user pool, as when served as deployed with no seed
+				// data, is made as Cognito makes a person signing in through a
+				// provider, named by it
+				String visiting = login.authorizeUrl(provider.getName(), "state-2",
+						CognitoSessions.codeChallenge(verifier));
+				HttpResponse<String> visited = client.send(HttpRequest.newBuilder(URI.create(visiting))
+						.header("Content-Type", "application/x-www-form-urlencoded")
+						.POST(HttpRequest.BodyPublishers.ofString("username=" + VISITOR + "&authorize="
+								+ URLEncoder.encode(visiting, StandardCharsets.UTF_8)))
+						.build(), HttpResponse.BodyHandlers.ofString());
+				assertEquals(303, visited.statusCode(), visited.body());
+				String visitedAt = visited.headers().firstValue("Location").orElseThrow();
+				String visitorCode = java.net.URLDecoder.decode(visitedAt.substring((CALLBACK + "?code=").length(),
+						visitedAt.indexOf("&state=")), StandardCharsets.UTF_8);
+				assertNotNull(login.exchange(visitorCode, verifier, clientSecret).getIdToken());
+				String made = provider.getName() + "_" + VISITOR;
+				// Its user names are not case sensitive, as on AWS
+				assertEquals(made.toLowerCase(), cognito.getClient()
+						.adminGetUser((request) -> request.userPoolId(cognito.getUserPoolId()).username(made))
+						.username().toLowerCase());
+
+				// A tool signs in a seed user by their password, sent on through the
+				// application's own sign in, then signed in at the stand in at once
+				HttpResponse<String> refused = client.send(seed(CognitoLocalSignIn.SEED_PATH, origin[0], USER,
+						"not-the-password"), HttpResponse.BodyHandlers.ofString());
+				assertEquals(401, refused.statusCode());
+				assertTrue(refused.headers().allValues("Set-Cookie").isEmpty());
+				HttpResponse<String> seeded = client.send(seed(CognitoLocalSignIn.SEED_PATH, origin[0], USER, PASSWORD),
+						HttpResponse.BodyHandlers.ofString());
+				assertEquals(303, seeded.statusCode(), seeded.body());
+				assertEquals("/api/auth/login/" + provider.getId(), seeded.headers().firstValue("Location").orElseThrow());
+				String seedCookie = seeded.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+				String seeding = login.authorizeUrl(provider.getName(), "state-3", CognitoSessions.codeChallenge(verifier));
+				HttpResponse<String> signedIn = client.send(HttpRequest.newBuilder(URI.create(seeding))
+						.header("Cookie", seedCookie).GET().build(), HttpResponse.BodyHandlers.ofString());
+				assertEquals(303, signedIn.statusCode(), signedIn.body());
+				String seededAt = signedIn.headers().firstValue("Location").orElseThrow();
+				assertTrue(seededAt.startsWith(CALLBACK + "?code="), seededAt);
+				assertTrue(seededAt.endsWith("&state=state-3"), seededAt);
+				assertTrue(signedIn.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=0"));
+				String seededCode = java.net.URLDecoder.decode(seededAt.substring((CALLBACK + "?code=").length(),
+						seededAt.indexOf("&state=")), StandardCharsets.UTF_8);
+				assertNotNull(login.exchange(seededCode, verifier, clientSecret).getIdToken());
+
+				// Used once, so the page is shown again
+				HttpResponse<String> again = client.send(HttpRequest.newBuilder(URI.create(seeding))
+						.header("Cookie", seedCookie).GET().build(), HttpResponse.BodyHandlers.ofString());
+				assertEquals(200, again.statusCode());
+				assertTrue(again.body().contains("Continue as " + USER), again.body());
 			} finally {
 				standIn.get().close();
 			}

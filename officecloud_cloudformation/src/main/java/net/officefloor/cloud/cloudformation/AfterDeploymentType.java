@@ -84,6 +84,23 @@ public interface AfterDeploymentType {
 	}
 
 	/**
+	 * Indicates whether the application has people who sign in, kept by this
+	 * work, and none of them is an administrator, so the person is asked to
+	 * add one. Only reading.
+	 *
+	 * @param settings Settings of the work, as described.
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return <code>true</code> if an administrator is needed,
+	 *         <code>false</code> if not, or <code>null</code> when the work keeps
+	 *         no people.
+	 * @throws Exception If fails to read.
+	 */
+	default Boolean isAdministratorNeeded(Map<String, Object> settings, AfterDeploymentContext deployed)
+			throws Exception {
+		return null;
+	}
+
+	/**
 	 * Does the work.
 	 *
 	 * @param settings Settings of the work, as described.

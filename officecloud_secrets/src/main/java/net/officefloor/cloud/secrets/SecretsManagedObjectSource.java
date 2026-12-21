@@ -34,7 +34,7 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 	/**
 	 * Default Parameter Store path.
 	 */
-	public static final String DEFAULT_PATH = "/officecloud/";
+	public static final String DEFAULT_PATH = "/officecloud/" + CloudFormationTemplate.APPLICATION_TOKEN + "/";
 
 	/**
 	 * Path that all secrets are under.
@@ -46,6 +46,11 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 	 * on another thread.
 	 */
 	private Supplier<SsmClient> ssmFactory;
+
+	/**
+	 * Path given, such as by tests, or <code>null</code>.
+	 */
+	private String givenPath;
 
 	/**
 	 * {@link SsmClient}.
@@ -89,6 +94,7 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 	protected void loadMetaData(MetaDataContext<None, None> context) throws Exception {
 		this.path = context.getManagedObjectSourceContext().getProperty(PROPERTY_PATH, DEFAULT_PATH);
 		this.ssmFactory = SecretsConnect.getSsmClientFactory();
+		this.givenPath = SecretsConnect.getPath();
 		context.setObjectClass(Secrets.class);
 
 		// Describe the access for the deployment (no side effects). CloudFormation
@@ -98,8 +104,12 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 		if (this.deployment != null) {
 			CloudFormationTemplate template = this.deployment.getTemplate();
 			template.secretsPath(this.path);
-			template.allow(List.of("ssm:GetParameter"),
-					CloudFormationTemplate.sub(parameterArn(this.path.endsWith("/") ? this.path : this.path + "/")));
+			// The application's own path, its name being its main stack's
+			String stacked = CloudFormationTemplate.secretsPath(this.path, "${AWS::StackName}");
+			template.allow(List.of("ssm:GetParameter"), CloudFormationTemplate.sub(parameterArn(stacked)));
+			if (CloudFormationTemplate.isApplicationSecretsPath(this.path)) {
+				template.setting(CloudFormationTemplate.SECRETS_PATH_SETTING, CloudFormationTemplate.sub(stacked));
+			}
 		}
 	}
 
@@ -109,6 +119,15 @@ public class SecretsManagedObjectSource extends AbstractManagedObjectSource<None
 		// Ensure the declared secrets exist, such as in AWS Emulator
 		if (this.deployment != null) {
 			this.deployment.ensureDeployed();
+		}
+
+		// The application's own path, as its stack gives it
+		if (this.givenPath != null) {
+			this.path = this.givenPath;
+		} else if (CloudFormationTemplate.isApplicationSecretsPath(this.path)) {
+			this.path = (this.deployment != null)
+					? this.deployment.getSetting(CloudFormationTemplate.SECRETS_PATH_SETTING)
+					: AwsDeployment.environmentSetting(CloudFormationTemplate.SECRETS_PATH_SETTING);
 		}
 
 		context.addService(new ManagedObjectService<None>() {
