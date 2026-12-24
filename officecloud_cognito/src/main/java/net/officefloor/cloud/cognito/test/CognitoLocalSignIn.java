@@ -27,6 +27,8 @@ import net.officefloor.cloud.cognito.LoginTokens;
 import net.officefloor.cloud.cognito.UsersSeedType;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolClientType;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -149,6 +151,7 @@ public class CognitoLocalSignIn implements LocalStandInType {
 				.build();
 		String domainUrl = domainUrl(origin);
 		String userPoolId = context.getSetting(CognitoUserPoolDeployment.userPoolIdSetting(userPool));
+		allowPasswordFlow(client, userPoolId, clientId);
 		LocalHostedLogin login = new LocalHostedLogin(domainUrl + "/oauth2/authorize",
 				new CognitoHostedLogin.Details(domainUrl, clientId, callback, SSLContext.getDefault()), providerIds,
 				client, (username) -> password(client, userPoolId, username, passwords));
@@ -329,6 +332,42 @@ public class CognitoLocalSignIn implements LocalStandInType {
 		} finally {
 			exchange.close();
 		}
+	}
+
+	/**
+	 * Lets the stand in obtain a user's tokens with their password, on the user
+	 * pool of the emulator only, as {@link StandInSignIn} does for tests. An
+	 * application signing in only through providers has no password sign in, so
+	 * its app client otherwise refuses the stand in. What is deployed to AWS is
+	 * never changed, as this runs only locally. Every other setting of the app
+	 * client is kept.
+	 *
+	 * @param client     Cognito, of the emulator.
+	 * @param userPoolId User pool.
+	 * @param clientId   App client.
+	 */
+	public static void allowPasswordFlow(CognitoIdentityProviderClient client, String userPoolId, String clientId) {
+		UserPoolClientType app = client
+				.describeUserPoolClient((request) -> request.userPoolId(userPoolId).clientId(clientId))
+				.userPoolClient();
+		if (app.explicitAuthFlows().contains(ExplicitAuthFlowsType.ALLOW_USER_PASSWORD_AUTH)) {
+			return;
+		}
+		List<ExplicitAuthFlowsType> flows = new ArrayList<>(app.explicitAuthFlows());
+		flows.add(ExplicitAuthFlowsType.ALLOW_USER_PASSWORD_AUTH);
+		client.updateUserPoolClient((request) -> request.userPoolId(userPoolId).clientId(clientId)
+				.clientName(app.clientName()).explicitAuthFlows(flows)
+				.refreshTokenValidity(app.refreshTokenValidity()).accessTokenValidity(app.accessTokenValidity())
+				.idTokenValidity(app.idTokenValidity()).tokenValidityUnits(app.tokenValidityUnits())
+				.readAttributes(app.readAttributes()).writeAttributes(app.writeAttributes())
+				.supportedIdentityProviders(app.supportedIdentityProviders()).callbackURLs(app.callbackURLs())
+				.logoutURLs(app.logoutURLs()).defaultRedirectURI(app.defaultRedirectURI())
+				.allowedOAuthFlows(app.allowedOAuthFlows()).allowedOAuthScopes(app.allowedOAuthScopes())
+				.allowedOAuthFlowsUserPoolClient(app.allowedOAuthFlowsUserPoolClient())
+				.preventUserExistenceErrors(app.preventUserExistenceErrors())
+				.enableTokenRevocation(app.enableTokenRevocation())
+				.enablePropagateAdditionalUserContextData(app.enablePropagateAdditionalUserContextData())
+				.authSessionValidity(app.authSessionValidity()));
 	}
 
 	/**

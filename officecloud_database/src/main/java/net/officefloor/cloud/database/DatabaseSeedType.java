@@ -83,8 +83,16 @@ public class DatabaseSeedType implements SeedType {
 	public static final String HISTORY_FILE = "history.txt";
 
 	/**
+	 * Folder, beside {@link #HISTORY_FILE}, holding the script of each migration
+	 * applied, as the application has it, so a restore applies those the code
+	 * deployed does not have, such as one a failed release left applied.
+	 */
+	public static final String MIGRATIONS_FOLDER = "migrations";
+
+	/**
 	 * Saves each table's rows as seed data, a file of inserts for each table,
-	 * with the migrations applied in {@link #HISTORY_FILE}. The schema is never
+	 * with the migrations applied in {@link #HISTORY_FILE}, and the script of each
+	 * the application has in {@link #MIGRATIONS_FOLDER}. The schema is never
 	 * saved, as it comes only from the migrations. A database with no rows saves
 	 * only its history.
 	 */
@@ -100,6 +108,15 @@ public class DatabaseSeedType implements SeedType {
 		Files.createDirectories(folder);
 		Files.writeString(folder.resolve(HISTORY_FILE), String.join("\n", applied(history)) + "\n",
 				StandardCharsets.UTF_8);
+		Map<String, String> scripts = Migrations.read(Thread.currentThread().getContextClassLoader()).getScripts();
+		Path migrations = folder.resolve(MIGRATIONS_FOLDER);
+		for (DatabaseMigration.History each : history) {
+			String script = scripts.get(each.script());
+			if (script != null) {
+				Files.createDirectories(migrations);
+				Files.writeString(migrations.resolve(each.script()), script, StandardCharsets.UTF_8);
+			}
+		}
 		try (Connection connection = dataSource.getConnection()) {
 			for (String table : tables(connection)) {
 				StringBuilder script = new StringBuilder();
@@ -122,7 +139,7 @@ public class DatabaseSeedType implements SeedType {
 								+ String.join(", ", columns.stream().map(DatabaseSeedType::quoted).toList())
 								+ ") VALUES (" + values + ");\n");
 					}
-					// In the same order every time, so saving again gives the same
+					// In the same order every time, so savedScripts again gives the same
 					java.util.Collections.sort(inserts);
 					inserts.forEach(script::append);
 				}
@@ -135,7 +152,9 @@ public class DatabaseSeedType implements SeedType {
 
 	/**
 	 * Restores the rows saved into the database just deployed, whose
-	 * migrations must be those applied when saved. Each table is emptied first,
+	 * migrations must be those applied when saved. Those after the code
+	 * deployed's, such as one a failed release left applied, are applied from
+	 * their scripts saved. Each table is emptied first,
 	 * as a migration may have added rows, then all is restored whole or not at
 	 * all, and each counter of a column made by the database moves past the rows
 	 * restored.
@@ -152,6 +171,26 @@ public class DatabaseSeedType implements SeedType {
 		List<String> wanted = Files.readAllLines(historyFile, StandardCharsets.UTF_8).stream()
 				.filter((line) -> !line.isBlank()).toList();
 		List<String> deployed = applied(DatabaseMigration.history(dataSource));
+		if (!wanted.equals(deployed) && isFirstOf(deployed, wanted)) {
+			// Those the code deployed does not have, such as one a failed release left
+			// applied, from their scripts saved, as the deploy would apply them. Each
+			// applied is given too, as a migration applied must have its file
+			Map<String, Object> savedScripts = new java.util.TreeMap<>();
+			for (String each : wanted) {
+				String name = each.substring(0, each.lastIndexOf(' '));
+				Path script = folder.resolve(MIGRATIONS_FOLDER).resolve(name);
+				if (Files.isRegularFile(script)) {
+					savedScripts.put(name, Files.readString(script, StandardCharsets.UTF_8));
+				}
+			}
+			if (savedScripts.size() == wanted.size()) {
+				Migrations scripts = Migrations.load(savedScripts);
+				context.progress("Applying the migrations saved that the code deployed does not have");
+				DatabaseMigration.migrate(dataSource,
+						context.getEndpoint().isPresent() ? scripts.forLocalStandIn() : scripts, context::progress);
+				deployed = applied(DatabaseMigration.history(dataSource));
+			}
+		}
 		if (!wanted.equals(deployed)) {
 			throw new IllegalStateException("The database " + cluster
 					+ " deployed did not apply the migrations saved, so is not restored. Saved " + wanted
@@ -200,6 +239,13 @@ public class DatabaseSeedType implements SeedType {
 	/**
 	 * Each migration applied, as a line of {@link #HISTORY_FILE}.
 	 */
+	/**
+	 * Indicates whether the migrations deployed are the first of those wanted.
+	 */
+	private static boolean isFirstOf(List<String> deployed, List<String> wanted) {
+		return (deployed.size() < wanted.size()) && wanted.subList(0, deployed.size()).equals(deployed);
+	}
+
 	private static List<String> applied(List<DatabaseMigration.History> history) {
 		return history.stream().map((each) -> each.script() + " " + each.checksum()).toList();
 	}

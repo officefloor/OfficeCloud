@@ -115,6 +115,51 @@ public class DatabaseSeedTypeTest {
 	}
 
 	@UsesAwsEmulatorTest
+	@SuppressWarnings("unchecked")
+	public void restoresTheMigrationsTheCodeDeployedDoesNotHave(@TempDir Path saved, @TempDir Path classes)
+			throws Exception {
+		new MigrateDeploymentType().run(MIGRATED, this.emulatorContext());
+		try (Connection connection = database.getConnection()) {
+			connection.createStatement().execute("INSERT INTO note (text) VALUES ('Kept')");
+		}
+
+		// Saved with the application's scripts, as a failed release left the second applied
+		Path location = Files.createDirectories(classes.resolve(Migrations.LOCATION));
+		for (Map.Entry<String, Object> script : ((Map<String, Object>) MIGRATED
+				.get(MigrateDeploymentType.SETTING_MIGRATIONS)).entrySet()) {
+			Files.writeString(location.resolve(script.getKey()), (String) script.getValue());
+		}
+		DatabaseSeedType type = new DatabaseSeedType();
+		Map<String, Object> settings = Map.of(DatabaseSeedType.SETTING_CLUSTER, "database");
+		Thread thread = Thread.currentThread();
+		ClassLoader previous = thread.getContextClassLoader();
+		try (java.net.URLClassLoader application = new java.net.URLClassLoader(
+				new java.net.URL[] { classes.toUri().toURL() }, previous)) {
+			thread.setContextClassLoader(application);
+			type.save(settings, saved, this.emulatorContext());
+		} finally {
+			thread.setContextClassLoader(previous);
+		}
+		assertTrue(Files.isRegularFile(DatabaseSeedType.seedFolder(saved, "database")
+				.resolve(DatabaseSeedType.MIGRATIONS_FOLDER).resolve("V2__create_note.sql")));
+
+		// The code deployed has only the first, so the second is applied from its script
+		database.clear();
+		new MigrateDeploymentType().run(Map.of(MigrateDeploymentType.SETTING_CLUSTER, "database",
+				MigrateDeploymentType.SETTING_MIGRATIONS, Map.of("V1__create_item.sql",
+						"CREATE TABLE item (id UUID PRIMARY KEY, name TEXT, price NUMERIC(10, 2));")),
+				this.emulatorContext());
+		type.restore(settings, saved, this.emulatorContext());
+		assertTrue(this.progress.contains("Applying the migrations saved that the code deployed does not have"),
+				this.progress.toString());
+		try (Connection connection = database.getConnection()) {
+			ResultSet rs = connection.createStatement().executeQuery("SELECT text FROM note");
+			assertTrue(rs.next());
+			assertEquals("Kept", rs.getString("text"));
+		}
+	}
+
+	@UsesAwsEmulatorTest
 	public void migrateThenSeed(@TempDir Path seed) throws Exception {
 		Files.createDirectories(seed.resolve("database"));
 		Files.writeString(seed.resolve("database/1-items.sql"),

@@ -33,6 +33,9 @@ import net.officefloor.cloud.dynamodb.test.DynamoDbExtension;
 import net.officefloor.cloud.secrets.test.SecretsExtension;
 import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
 import software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder;
+import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.ExplicitAuthFlowsType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolClientType;
 
 /**
  * Tests {@link CognitoLocalSignIn}, standing in for Cognito's hosted sign in
@@ -72,6 +75,51 @@ public class CognitoLocalSignInTest {
 				.POST(HttpRequest.BodyPublishers.ofString(
 						"{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
 				.build();
+	}
+
+	/**
+	 * An application signing in only through providers has no password sign in,
+	 * so its app client refuses the password the stand in signs in with. Run
+	 * locally, the stand in allows it on the emulator's app client, keeping every
+	 * other setting.
+	 */
+	@UsesAwsEmulatorTest
+	public void allowsPasswordFlowLocally() {
+		try (CognitoIdentityProviderClient client = emulator.configure(CognitoIdentityProviderClient.builder())
+				.build()) {
+			String poolId = cognito.getUserPoolId();
+			String clientId = cognito.getClientId();
+			UserPoolClientType before = client
+					.describeUserPoolClient((request) -> request.userPoolId(poolId).clientId(clientId))
+					.userPoolClient();
+
+			// As made with only providers, so without the password flow
+			client.updateUserPoolClient((request) -> request.userPoolId(poolId).clientId(clientId)
+					.clientName(before.clientName()).explicitAuthFlows(ExplicitAuthFlowsType.ALLOW_REFRESH_TOKEN_AUTH)
+					.supportedIdentityProviders(before.supportedIdentityProviders())
+					.callbackURLs(before.callbackURLs()).allowedOAuthFlows(before.allowedOAuthFlows())
+					.allowedOAuthScopes(before.allowedOAuthScopes())
+					.allowedOAuthFlowsUserPoolClient(before.allowedOAuthFlowsUserPoolClient()));
+
+			CognitoLocalSignIn.allowPasswordFlow(client, poolId, clientId);
+			UserPoolClientType after = client
+					.describeUserPoolClient((request) -> request.userPoolId(poolId).clientId(clientId))
+					.userPoolClient();
+			assertTrue(after.explicitAuthFlows().contains(ExplicitAuthFlowsType.ALLOW_USER_PASSWORD_AUTH),
+					"Password flow allowed: " + after.explicitAuthFlows());
+			assertTrue(after.explicitAuthFlows().contains(ExplicitAuthFlowsType.ALLOW_REFRESH_TOKEN_AUTH),
+					"Refresh kept: " + after.explicitAuthFlows());
+			assertEquals(before.supportedIdentityProviders(), after.supportedIdentityProviders());
+			assertEquals(before.callbackURLs(), after.callbackURLs());
+			assertEquals(before.allowedOAuthFlows(), after.allowedOAuthFlows());
+			assertEquals(before.allowedOAuthScopes(), after.allowedOAuthScopes());
+
+			// Allowed once, so a second start changes nothing
+			CognitoLocalSignIn.allowPasswordFlow(client, poolId, clientId);
+			assertEquals(after.explicitAuthFlows(), client
+					.describeUserPoolClient((request) -> request.userPoolId(poolId).clientId(clientId))
+					.userPoolClient().explicitAuthFlows());
+		}
 	}
 
 	@UsesAwsEmulatorTest
