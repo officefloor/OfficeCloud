@@ -8,7 +8,7 @@ Steps use `EmailSender` and `Email`, from `net.officefloor.cloud.email`, never S
 
 ## Adding it
 
-Ask the person for the address to send from, at a domain they own.
+Ask the person for the address to send from, at a domain they own. When the application has a domain of its own, which is `domain` in `officecloud/lambda.properties` when chosen, suggest an address at it, such as `hello@bloom-shop.com`, as sending from it needs nothing more set up.
 
 Add the dependency to `app/pom.xml`, without a version, as the platform names it:
 
@@ -47,7 +47,7 @@ answered by:
 
 ## Before email reaches people
 
-* SES sends only once the domain is verified, through three records in the domain's DNS. When the domain is in Route 53 and `route53` is `true`, deploying adds them. Otherwise the person adds them at their DNS provider, which SES's console lists, or sets `verify` to `address` and follows the link SES emails.
+* SES sends only once the domain is verified, through three records in the domain's DNS. Deploying adds them for the application's own domain, or any other in the account's Route 53 with `route53` set to `true`. Otherwise the person adds them at their DNS provider, which SES's console lists, or sets `verify` to `address` and follows the link SES emails.
 * A new AWS account starts in SES's sandbox, sending only to addresses that are verified, up to 200 a day. Leaving it is a request the person makes to AWS, reviewed in about 4 days. Tell the person this before they rely on email.
 
 ## Rules
