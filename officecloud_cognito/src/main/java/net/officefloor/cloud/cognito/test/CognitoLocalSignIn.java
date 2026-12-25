@@ -392,8 +392,13 @@ public class CognitoLocalSignIn implements LocalStandInType {
 			return username;
 		}
 		String federated = LocalHostedLogin.queryParameters(authorizeUrl).get("identity_provider") + "_" + username;
-		if (!exists(client, userPoolId, federated)) {
-			create(client, userPoolId, federated, passwords);
+		if (!passwords.containsKey(federated)) {
+			// Made by an earlier run when there already, its password forgotten
+			if (!exists(client, userPoolId, federated)) {
+				client.adminCreateUser((request) -> request.userPoolId(userPoolId).username(federated).messageAction(
+						software.amazon.awssdk.services.cognitoidentityprovider.model.MessageActionType.SUPPRESS));
+			}
+			givePassword(client, userPoolId, federated, passwords);
 		}
 		return federated;
 	}
@@ -407,13 +412,14 @@ public class CognitoLocalSignIn implements LocalStandInType {
 		}
 	}
 
-	private static void create(CognitoIdentityProviderClient client, String userPoolId, String username,
+	/**
+	 * Gives a user a password of its own, which never leaves here.
+	 */
+	private static void givePassword(CognitoIdentityProviderClient client, String userPoolId, String username,
 			Map<String, String> passwords) {
 		byte[] random = new byte[24];
 		new java.security.SecureRandom().nextBytes(random);
 		String password = "Aa1!" + Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-		client.adminCreateUser((request) -> request.userPoolId(userPoolId).username(username)
-				.messageAction(software.amazon.awssdk.services.cognitoidentityprovider.model.MessageActionType.SUPPRESS));
 		client.adminSetUserPassword(
 				(request) -> request.userPoolId(userPoolId).username(username).password(password).permanent(true));
 		passwords.put(username, password);

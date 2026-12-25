@@ -184,11 +184,11 @@ public class CognitoLocalSignInTest {
 				.get(CognitoLocalSignIn.PATH).handle(exchange));
 		try (LocalFunctionUrl url = new LocalFunctionUrl(configuration)) {
 			origin[0] = url.getUrl().toString().replaceAll("/$", "");
-			standIn.set(new CognitoLocalSignIn().start(Map.of(CognitoLocalSignIn.USER_POOL,
+			Map<String, Object> settings = Map.of(CognitoLocalSignIn.USER_POOL,
 					CognitoUserPoolDeployment.DEFAULT_USER_POOL, CognitoLocalSignIn.CALLBACK_URL, CALLBACK,
 					CognitoLocalSignIn.PROVIDERS,
-					List.of(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label", provider.getLabel()))),
-					seed, context));
+					List.of(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label", provider.getLabel())));
+			standIn.set(new CognitoLocalSignIn().start(settings, seed, context));
 			try {
 				String domainUrl = CognitoLocalSignIn.domainUrl(origin[0]);
 				assertEquals(Map.of(CognitoLoginManagedObjectSource.LOCAL_SIGN_IN_VARIABLE, domainUrl),
@@ -242,21 +242,18 @@ public class CognitoLocalSignInTest {
 				// provider, named by it
 				String visiting = login.authorizeUrl(provider.getName(), "state-2",
 						CognitoSessions.codeChallenge(verifier));
-				HttpResponse<String> visited = client.send(HttpRequest.newBuilder(URI.create(visiting))
-						.header("Content-Type", "application/x-www-form-urlencoded")
-						.POST(HttpRequest.BodyPublishers.ofString("username=" + VISITOR + "&authorize="
-								+ URLEncoder.encode(visiting, StandardCharsets.UTF_8)))
-						.build(), HttpResponse.BodyHandlers.ofString());
-				assertEquals(303, visited.statusCode(), visited.body());
-				String visitedAt = visited.headers().firstValue("Location").orElseThrow();
-				String visitorCode = java.net.URLDecoder.decode(visitedAt.substring((CALLBACK + "?code=").length(),
-						visitedAt.indexOf("&state=")), StandardCharsets.UTF_8);
-				assertNotNull(login.exchange(visitorCode, verifier, clientSecret).getIdToken());
+				assertVisitorSignsIn(client, login, visiting, verifier, clientSecret);
 				String made = provider.getName() + "_" + VISITOR;
 				// Its user names are not case sensitive, as on AWS
 				assertEquals(made.toLowerCase(), cognito.getClient()
 						.adminGetUser((request) -> request.userPoolId(cognito.getUserPoolId()).username(made))
 						.username().toLowerCase());
+
+				// Served again, as by the next release, the person made before still
+				// signs in, though it no longer knows the password it gave them
+				standIn.get().close();
+				standIn.set(new CognitoLocalSignIn().start(settings, seed, context));
+				assertVisitorSignsIn(client, login, visiting, verifier, clientSecret);
 
 				// A tool signs in a seed user by their password, sent on through the
 				// application's own sign in, then signed in at the stand in at once
@@ -290,6 +287,24 @@ public class CognitoLocalSignInTest {
 				standIn.get().close();
 			}
 		}
+	}
+
+	/**
+	 * Signs in the {@link #VISITOR}, who is not in the user pool as itself.
+	 */
+	private static void assertVisitorSignsIn(HttpClient client, CognitoHostedLoginImpl login, String authorize,
+			String verifier, String clientSecret) throws Exception {
+		HttpResponse<String> visited = client.send(
+				HttpRequest.newBuilder(URI.create(authorize)).header("Content-Type", "application/x-www-form-urlencoded")
+						.POST(HttpRequest.BodyPublishers.ofString("username=" + VISITOR + "&authorize="
+								+ URLEncoder.encode(authorize, StandardCharsets.UTF_8)))
+						.build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertEquals(303, visited.statusCode(), visited.body());
+		String at = visited.headers().firstValue("Location").orElseThrow();
+		String code = java.net.URLDecoder.decode(
+				at.substring((CALLBACK + "?code=").length(), at.indexOf("&state=")), StandardCharsets.UTF_8);
+		assertNotNull(login.exchange(code, verifier, clientSecret).getIdToken());
 	}
 
 }
