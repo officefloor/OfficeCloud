@@ -119,3 +119,13 @@ First tutorials:
 6. Sending email with SES.
 7. Running the same application on Lambda.
 8. Deploying with CloudFormation, from configuration.
+
+## Known flaws
+
+Each release first checks what it depends on for known flaws, CVEs, with `.github/known-flaws.py`, so none goes out. It asks [OSV](https://osv.dev), telling it only the names and versions of public packages. A flaw that is high or critical, or of no known severity, stops the release. A lesser one is only shown.
+
+* **Fix it by raising the version,** in `bom/pom.xml` here when OfficeFloor or the AWS SDK brings it. Every application takes its versions from this BOM, through the platform, so one change reaches OfficeAuthentication, OfficeBuild and the template. Remove the version once what brings it names as new a one.
+* **Accept one only when it can not harm an application,** in `.github/known-flaws.txt`, its identifier then why.
+* **`officecloud_cognito` leaves out `io.jsonwebtoken`,** which `officejwt` brings. It reads tokens, which signing in here never does, and it has a known flaw with no fix.
+
+The same script is in OfficeAuthentication, OfficeTemplate and OfficeBuild. OfficeBuild's release also checks an application made from the template, as people get.

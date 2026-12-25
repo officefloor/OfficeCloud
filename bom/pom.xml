@@ -167,6 +167,11 @@
 		<!-- Its components describe themselves for the AI, so OfficeBuild's catalogue reads their jars -->
 		<officecloud.catalogue>true</officecloud.catalogue>
 		<officefloor-version>4.1.0</officefloor-version>
+		<!-- Newer than OfficeFloor and the AWS SDK name, for the known flaws they fix -->
+		<jackson3-version>3.1.10</jackson3-version>
+		<jackson2-version>2.21.10</jackson2-version>
+		<httpclient5-version>5.6.6</httpclient5-version>
+		<httpcore5-version>5.4.3</httpcore5-version>
 		<aws-sdk-version>2.59.10</aws-sdk-version>
 		<postgresql-version>42.7.12</postgresql-version>
 		<!-- The version Redgate's flyway-database-dsql is built against, as OfficeFloor names -->
@@ -229,6 +234,38 @@
 				<groupId>net.officefloor.cloud</groupId>
 				<artifactId>officecloud-maven-plugin</artifactId>
 				<version>${revision}</version>
+			</dependency>
+			<!-- ================================================ -->
+			<!-- Fixed versions of what OfficeFloor and the AWS SDK bring, before their own -->
+			<!-- ================================================ -->
+			<dependency>
+				<groupId>tools.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson3-version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>com.fasterxml.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson2-version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.httpcomponents.client5</groupId>
+				<artifactId>httpclient5</artifactId>
+				<version>${httpclient5-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.httpcomponents.core5</groupId>
+				<artifactId>httpcore5</artifactId>
+				<version>${httpcore5-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.httpcomponents.core5</groupId>
+				<artifactId>httpcore5-h2</artifactId>
+				<version>${httpcore5-version}</version>
 			</dependency>
 			<!-- ================================================ -->
 			<!-- OfficeFloor (also brings the JUnit BOM) -->

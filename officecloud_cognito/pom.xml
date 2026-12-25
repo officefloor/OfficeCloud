@@ -27,6 +27,13 @@
 		<dependency>
 			<groupId>net.officefloor.web</groupId>
 			<artifactId>officejwt</artifactId>
+			<exclusions>
+				<!-- Reads tokens, which signing in here never does, and has a known flaw with no fix -->
+				<exclusion>
+					<groupId>io.jsonwebtoken</groupId>
+					<artifactId>*</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
