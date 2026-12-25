@@ -3,6 +3,11 @@
   "version": "1.0.0-SNAPSHOT",
   "description": "Describes a front end's infrastructure for OfficeCloud while Vite builds it, so the built bundle carries its own definition. Its MCP server builds and tests the front end for OfficeBuild.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/officefloor/OfficeCloud.git",
+    "directory": "frontend/vite-plugin"
+  },
   "publishConfig": {
     "registry": "http://127.0.0.1:4873/"
   },

@@ -9,7 +9,7 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | JDK | 17. Temurin in CI. Code must compile and run on JDK 17 |
 | Maven | 3.9.x. No wrapper committed in OfficeFloor |
 | Indentation | Tabs, as in OfficeFloor |
-| OfficeFloor dependency | 4.1.0, built on this computer by OfficeBootstrap's `build-all.sh` until it is released, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
+| OfficeFloor dependency | 4.1.0, on Maven Central since 12 December 2026, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
 | Branch | `main` |
 | Tests | Every feature has tests. Features are shown by runnable tutorial projects, tested in the build |
 
@@ -44,7 +44,19 @@ minimumReleaseAgeExclude:
 
 pnpm refuses a package published in the last day, hence the second setting. The same version is published again each time, as a Maven SNAPSHOT is, and a front end takes the new one with `pnpm update @officefloor/officecloud-vite`.
 
-CI is to run `pnpm install --frozen-lockfile` and `pnpm test` in `frontend/vite-plugin` alongside the Maven build. Releasing to npm is to be added to `release.yml`, with npm's trusted publishing from GitHub Actions rather than a stored token. A release is a day old before a front end can use it, so the platform moves to it a day or more after releasing.
+CI is to run `pnpm install --frozen-lockfile` and `pnpm test` in `frontend/vite-plugin` alongside the Maven build. A release is a day old before a front end can use it, so the platform moves to it a day or more after releasing.
+
+### Releasing the Vite plugin
+
+`release.yml` publishes it to npm once Maven Central has the release, at the same version, from the release's tag. It uses npm's trusted publishing, so no token is stored. A version already on npm is left as it is, so the job can be run again.
+
+npm links only a package it already has, so the first version is published by hand. In this order, as npm's documents say, read on 25 December 2026:
+
+1. Turn on two factor authentication for the npm account, and enforce it for the organisation.
+2. Run the release. Its npm job tests and packs the plugin, keeps it as the run's artifact, and warns that npm does not have it yet.
+3. Download the artifact, and publish it: `npm publish officefloor-officecloud-vite-<version>.tgz --access public`.
+4. Just before the next release, link the package on npmjs.com to the repository `officefloor/OfficeCloud` and the workflow `release.yml`, allowing `npm publish`, as only a staged publish is allowed otherwise. A link not used within 2 days expires, so making it sooner is wasted.
+5. Once a release was published through the link, restrict the package to it, refusing tokens.
 
 ## Continuous integration
 
@@ -75,7 +87,7 @@ Facts from Sonatype, checked 26 November 2026.
 
 **Granted on 16 December 2026,** as an open source exemption, Sonatype's request 132785: `net.officefloor` may publish 7 releases, 100 MB and 4,160 files a month. Set from the namespace's past publishing. Ask Sonatype support again if releases change.
 
-The namespace holds OfficeFloor, OfficeCloud, OfficeBuild and the template, so they share it. Publishing everything, step 21.1 of OfficeAssistant's `docs/lifecycle.md`, is 4 of the 7 releases, if each upload counts as one.
+The namespace holds OfficeFloor, OfficeCloud, OfficeAuthentication, OfficeBuild and the template, so they share it. Publishing everything, step 21.1 of OfficeAssistant's `docs/lifecycle.md`, is 4 of the 7 releases, if each upload counts as one, as OfficeFloor 4.1.0 was released before, on 12 December 2026.
 
 So:
 

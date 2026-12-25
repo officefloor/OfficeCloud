@@ -9,6 +9,11 @@ name: Release to Maven Central
 # Publishes only the checksums Maven Central requires and no test jars, to keep
 # releases under Sonatype's monthly file count limit, which every OfficeFloor
 # project shares.
+#
+# Then publishes the Vite plugin to npm at the same version, with npm's trusted
+# publishing, so no token is stored. npm links only a package it already has, so
+# the first version is packed here and published by hand. See Releasing the Vite
+# plugin in docs/build-and-release.md.
 
 on:
   workflow_dispatch:
@@ -28,6 +33,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.release }}
     steps:
 
     - name: Checkout
@@ -85,5 +92,69 @@ jobs:
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git tag "v${{ steps.version.outputs.release }}"
         sed -i "s|<revision>.*</revision>|<revision>${{ steps.version.outputs.next }}</revision>|" bom/pom.xml
+        (cd frontend/vite-plugin && npm pkg set "version=${{ steps.version.outputs.next }}")
         git commit -am "Move to ${{ steps.version.outputs.next }} after releasing ${{ steps.version.outputs.release }}"
         git push origin "v${{ steps.version.outputs.release }}" HEAD:main
+
+  npm:
+    name: Publish the Vite plugin to npm
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Signs in to npm as this workflow
+      id-token: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    defaults:
+      run:
+        working-directory: frontend/vite-plugin
+    steps:
+
+    - name: Checkout the release
+      uses: actions/checkout@v7
+      with:
+        ref: v${{ needs.release.outputs.version }}
+
+    - name: Set up pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        version: 12.26.0
+
+    - name: Set up Node
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22
+
+    # Its publishConfig names the local registry, so it never reaches npm by accident
+    - name: Test and pack it, at the version released
+      run: |
+        npm pkg set "version=$VERSION"
+        npm pkg delete publishConfig
+        pnpm install --frozen-lockfile
+        pnpm test
+        npm pack
+
+    - name: Keep what is published
+      uses: actions/upload-artifact@v7
+      with:
+        name: officecloud-vite-${{ needs.release.outputs.version }}
+        path: frontend/vite-plugin/*.tgz
+        if-no-files-found: error
+
+    # Trusted publishing needs npm 11.5.1 or later, newer than Node 22 brings
+    - name: Publish
+      run: |
+        PACKAGE="@officefloor/officecloud-vite"
+        STATUS="$(curl --silent --output "$RUNNER_TEMP/package.json" --write-out '%{http_code}' \
+          "https://registry.npmjs.org/${PACKAGE/\//%2f}")"
+        if [[ "$STATUS" == 404 ]]; then
+          echo "::warning::npm does not have $PACKAGE yet. Publish the first version by hand, from this run's artifact, then link the package to this workflow"
+        elif [[ "$STATUS" != 200 ]]; then
+          echo "npm answered $STATUS for $PACKAGE. Run this job again" >&2
+          exit 1
+        elif jq --exit-status --arg version "$VERSION" '.versions[$version]' "$RUNNER_TEMP/package.json" > /dev/null; then
+          echo "$PACKAGE $VERSION is already on npm"
+        else
+          npx --yes npm@11.21.3 publish ./*.tgz --access public
+        fi
