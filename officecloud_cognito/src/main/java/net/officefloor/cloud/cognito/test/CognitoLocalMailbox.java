@@ -13,6 +13,7 @@ import net.officefloor.cloud.cloudformation.LocalStandInType;
 import net.officefloor.cloud.cognito.CognitoUserPoolDeployment;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminCreateUserConfigType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.LambdaConfigType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.UserPoolType;
 
@@ -108,6 +109,11 @@ public class CognitoLocalMailbox implements LocalStandInType {
 		LambdaConfigType.Builder lambda = (existing == null) ? LambdaConfigType.builder() : existing.toBuilder();
 		lambda.kmsKeyID(mailbox.getKeyArn()).customEmailSender(
 				(sender) -> sender.lambdaArn(mailbox.getFunctionArn()).lambdaVersion("V1_0"));
+
+		// Cognito gives back the days a temporary password lasts here too, yet
+		// refuses them, as the password policy above says them
+		AdminCreateUserConfigType admin = (pool.adminCreateUserConfig() == null) ? null
+				: pool.adminCreateUserConfig().toBuilder().unusedAccountValidityDays(null).build();
 		cognito.updateUserPool((request) -> request.userPoolId(userPoolId).policies(pool.policies())
 				.deletionProtection(pool.deletionProtection()).lambdaConfig(lambda.build())
 				.autoVerifiedAttributes(pool.autoVerifiedAttributes())
@@ -116,7 +122,7 @@ public class CognitoLocalMailbox implements LocalStandInType {
 				.userAttributeUpdateSettings(pool.userAttributeUpdateSettings())
 				.deviceConfiguration(pool.deviceConfiguration())
 				.emailConfiguration(pool.emailConfiguration()).smsConfiguration(pool.smsConfiguration())
-				.userPoolTags(ownTags(pool.userPoolTags())).adminCreateUserConfig(pool.adminCreateUserConfig())
+				.userPoolTags(ownTags(pool.userPoolTags())).adminCreateUserConfig(admin)
 				.userPoolAddOns(pool.userPoolAddOns()).accountRecoverySetting(pool.accountRecoverySetting())
 				.userPoolTier(pool.userPoolTier()));
 
