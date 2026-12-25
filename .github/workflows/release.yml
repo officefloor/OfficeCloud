@@ -35,6 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.release }}
+      next: ${{ steps.version.outputs.next }}
     steps:
 
     - name: Checkout
@@ -86,15 +87,40 @@ jobs:
         SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
         GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
-    - name: Tag, and move to the next snapshot
+    - name: Tag
+      run: |
+        git tag "v${{ steps.version.outputs.release }}"
+        git push origin "v${{ steps.version.outputs.release }}"
+
+  # Its own job, so it can be run again by itself, the release being out
+  next:
+    name: Move main to the next snapshot
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Starts CI on the commit, as main takes only what CI passed on
+      actions: write
+    steps:
+
+    - name: Checkout the release
+      uses: actions/checkout@v7
+      with:
+        ref: v${{ needs.release.outputs.version }}
+        fetch-depth: 0
+
+    - name: Move main to the next snapshot, once CI passes on it
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASED: ${{ needs.release.outputs.version }}
+        NEXT: ${{ needs.release.outputs.next }}
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git tag "v${{ steps.version.outputs.release }}"
-        sed -i "s|<revision>.*</revision>|<revision>${{ steps.version.outputs.next }}</revision>|" bom/pom.xml
-        (cd frontend/vite-plugin && npm pkg set "version=${{ steps.version.outputs.next }}")
-        git commit -am "Move to ${{ steps.version.outputs.next }} after releasing ${{ steps.version.outputs.release }}"
-        git push origin "v${{ steps.version.outputs.release }}" HEAD:main
+        sed -i "s|<revision>.*</revision>|<revision>$NEXT</revision>|" bom/pom.xml
+        (cd frontend/vite-plugin && npm pkg set "version=$NEXT")
+        git commit -am "Move to $NEXT after releasing $RELEASED"
+        .github/to-main.sh "release/$NEXT"
 
   npm:
     name: Publish the Vite plugin to npm
