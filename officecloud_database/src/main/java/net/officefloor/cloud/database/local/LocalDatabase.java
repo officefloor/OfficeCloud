@@ -106,6 +106,11 @@ public class LocalDatabase {
 	private static final Path PACKAGE_INSTALL = Path.of("/usr/lib/postgresql/16/bin");
 
 	/**
+	 * Process number no process can have, being above the most any system gives.
+	 */
+	private static final int NO_PROCESS = Integer.MAX_VALUE;
+
+	/**
 	 * Obtains the {@link Mode} chosen by system property or environment
 	 * variable.
 	 *
@@ -192,6 +197,11 @@ public class LocalDatabase {
 						"--auth=trust", "-E", "UTF8", "--no-instructions");
 			}
 
+			// A server stopped without warning, as by the computer going down or by
+			// its container being stopped, leaves its locks behind
+			releaseStaleLock(data.resolve("postmaster.pid"), data);
+			releaseStaleLock(directory.resolve(".s.PGSQL." + port + ".lock"), data);
+
 			// Kept running by itself once started, with its socket beside its data
 			run(installed.get().resolve("pg_ctl"), "-D", data.toString(), "-l",
 					directory.resolve("database.log").toString(), "-w", "-t", String.valueOf(timeout.toSeconds()),
@@ -255,6 +265,45 @@ public class LocalDatabase {
 		} catch (IOException ex) {
 			// No Docker
 		}
+	}
+
+	/**
+	 * <p>
+	 * Releases a lock left by a server that is no longer running.
+	 * <p>
+	 * PostgreSQL takes a lock as held when any process has the number in it. In a
+	 * container started again the numbers are given out again from the start, so
+	 * another program often has it, and PostgreSQL would then never start.
+	 * <p>
+	 * Only the number is replaced, with one no process can have. The rest is left
+	 * for PostgreSQL to check, as it refuses to start while a process of the server
+	 * stopped still uses its shared memory, which keeps the data safe.
+	 *
+	 * @param lock Lock file, which may not exist.
+	 * @param data Folder of the server's data, which its command names.
+	 * @throws IOException If fails to read or write the lock.
+	 */
+	static void releaseStaleLock(Path lock, Path data) throws IOException {
+		if (!Files.isRegularFile(lock)) {
+			return;
+		}
+		String content = Files.readString(lock, StandardCharsets.UTF_8);
+		int end = content.indexOf('\n');
+		long pid;
+		try {
+			pid = Long.parseLong(((end < 0) ? content : content.substring(0, end)).trim());
+		} catch (NumberFormatException ex) {
+			return; // for PostgreSQL to say what is wrong with it
+		}
+		Optional<ProcessHandle> holder = ProcessHandle.of(pid);
+		if (holder.isEmpty()) {
+			return; // PostgreSQL finds it stale
+		}
+		Optional<String> command = holder.get().info().commandLine();
+		if (command.isEmpty() || command.get().contains(data.toString())) {
+			return; // the server itself, or can not tell
+		}
+		Files.writeString(lock, NO_PROCESS + ((end < 0) ? "" : content.substring(end)), StandardCharsets.UTF_8);
 	}
 
 	/**
