@@ -255,13 +255,15 @@ public class CognitoLoginManagedObjectSource
 				List<Object> described = new java.util.ArrayList<>();
 				for (SignInProvider provider : this.providers) {
 					described.add(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label",
-							provider.getLabel()));
+							provider.getLabel(), net.officefloor.cloud.cognito.test.CognitoLocalSignIn.ATTRIBUTES,
+							provider.getAttributeMapping().keySet().stream().sorted().toList()));
 				}
 				this.deployment.getTemplate().localStandIn(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.TYPE,
 						net.officefloor.cloud.cognito.test.CognitoLocalSignIn.TYPE,
 						Map.of(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.USER_POOL, this.userPool,
 								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.CALLBACK_URL, this.callbackUrl,
-								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.PROVIDERS, described));
+								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.PROVIDERS, described,
+								net.officefloor.cloud.cognito.test.CognitoLocalSignIn.ADMIN_ROLE, this.adminRole));
 
 				// So a seed user may be signed in by a tool, as when attacked while releasing
 				this.deployment.getTemplate().signIn("cognito-local-sign-in",

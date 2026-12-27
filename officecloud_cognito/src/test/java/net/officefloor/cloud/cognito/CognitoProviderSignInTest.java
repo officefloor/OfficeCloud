@@ -121,6 +121,7 @@ public class CognitoProviderSignInTest {
 				.getLocalStandIns().get(net.officefloor.cloud.cognito.test.CognitoLocalSignIn.TYPE);
 		assertNotNull(standIn, "Running locally signs in through the page of seed users");
 		assertEquals("https://app.example.com/auth/callback", standIn.getSettings().get("CallbackUrl"));
+		assertEquals("admin", standIn.getSettings().get("AdminRole"), "Chosen to start with");
 		List<Map<String, Object>> providers = (List<Map<String, Object>>) standIn.getSettings().get("Providers");
 		assertEquals(List.of("Social", "Test Provider"),
 				providers.stream().map((provider) -> provider.get("Label")).toList());
@@ -161,7 +162,7 @@ public class CognitoProviderSignInTest {
 				.userPoolClient();
 		assertTrue(client.allowedOAuthFlowsUserPoolClient());
 		assertEquals(List.of(OAuthFlowType.CODE), client.allowedOAuthFlows(), "Code flow only");
-		assertEquals(Set.of("openid", "email", "profile"), Set.copyOf(client.allowedOAuthScopes()));
+		assertEquals(Set.of("openid", "email", "profile", "phone"), Set.copyOf(client.allowedOAuthScopes()));
 		assertEquals(List.of(CALLBACK), client.callbackURLs());
 		assertEquals(Set.of("TestProvider", "Social"),
 				Set.copyOf(client.supportedIdentityProviders()));
@@ -215,6 +216,46 @@ public class CognitoProviderSignInTest {
 			assertEquals(USER, mapper.readTree(me.getEntity(StandardCharsets.UTF_8)).path("username").asString(),
 					provider);
 		}
+	}
+
+	/**
+	 * What the provider gave of the person reaches the application, each left out
+	 * when not known.
+	 */
+	@UsesAwsEmulatorTest
+	public void givesThePersonsDetails() throws Exception {
+		tools.jackson.databind.JsonNode unknown = me();
+		for (String name : List.of("email", "emailVerified", "name", "givenName", "familyName", "phone")) {
+			assertTrue(unknown.path(name).isMissingNode(), name);
+		}
+		Map<String, String> known = Map.of("email", "sam@example.com", "name", "Sam de Silva", "given_name", "Sam",
+				"family_name", "de Silva", "phone_number", "+61400000000");
+		cognito.getClient().adminUpdateUserAttributes((request) -> request.userPoolId(cognito.getUserPoolId())
+				.username(USER).userAttributes(known.entrySet().stream()
+						.map((entry) -> software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType
+								.builder().name(entry.getKey()).value(entry.getValue()).build())
+						.toList()));
+		try {
+			tools.jackson.databind.JsonNode me = me();
+			assertEquals("sam@example.com", me.path("email").asString());
+			assertEquals(false, me.path("emailVerified").asBoolean(true), "Only said by the provider");
+			assertEquals("Sam de Silva", me.path("name").asString());
+			assertEquals("Sam", me.path("givenName").asString());
+			assertEquals("de Silva", me.path("familyName").asString());
+			assertEquals("+61400000000", me.path("phone").asString());
+		} finally {
+			cognito.getClient().adminDeleteUserAttributes((request) -> request.userPoolId(cognito.getUserPoolId())
+					.username(USER).userAttributeNames(known.keySet()));
+		}
+	}
+
+	private static tools.jackson.databind.JsonNode me() throws Exception {
+		SignIn signIn = start("/auth/login/" + TestProviderSignIn.ID);
+		MockHttpResponse response = callback(cognito.signInAt(signIn.location, USER), signIn.flowCookie);
+		MockHttpResponse me = server.send(MockHttpServer.mockRequest("/auth/me").cookie(CognitoSessions.SESSION_COOKIE,
+				response.getCookie(CognitoSessions.SESSION_COOKIE).getValue()));
+		assertEquals(HttpStatus.OK, me.getStatus());
+		return mapper.readTree(me.getEntity(StandardCharsets.UTF_8));
 	}
 
 	@UsesAwsEmulatorTest

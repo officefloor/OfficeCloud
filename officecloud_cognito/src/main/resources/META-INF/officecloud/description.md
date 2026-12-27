@@ -36,10 +36,22 @@ Every way of signing in shares these, under `/api/auth`. Call each with `send` i
 
 | Call | Does |
 | --- | --- |
-| `GET /api/auth/me` | The person signed in, `{"subject", "username", "groups"}`, or `401` when no one is. The front end knows it is signed in when this answers `200` |
+| `GET /api/auth/me` | The person signed in, `{"subject", "username", "groups"}`, with their `email`, `emailVerified`, `name`, `givenName`, `familyName` and `phone`, each left out when not known, or `401` when no one is. The front end knows it is signed in when this answers `200` |
 | `POST /api/auth/logout` | Signs out |
 
 Each way of signing in adds its own, as its guide says.
+
+## The person's email, name and phone
+
+`CognitoClaims` gives what is known of the person signed in, as does `GET /api/auth/me`: `getEmail()`, `getName()`, `getGivenName()`, `getFamilyName()` and `getPhone()`. Use them rather than asking the person again, such as to greet them by name, fill in a form or write to them.
+
+%{snippet|id=person|file=src/test/java/net/officefloor/cloud/cognito/example/PrepareMyContact.java}
+
+* Each may be `null`, as each way of signing in gives different ones, and a person may keep some back. Ask for what is missing on a page of the application, only when it is needed, and let the person correct what is given.
+* No provider gives a phone number. Ask for it when needed, such as for a delivery.
+* An email is where to write to the person, not proof of who they are, unless `isEmailVerified()`. Keep a person's data against `getSubject()`, and never find an account, link two or decide access by an email.
+* They are only there while the person is signed in. Keep the ones the application needs at other times, such as the email of an order, with its own data. Keep no more than it needs, and say in the privacy policy what is kept.
+* Never log them.
 
 ## Only for people signed in
 
@@ -61,6 +73,8 @@ Give a role to let only some people in. Anyone signed in without the role is ans
 When the application runs locally, on AWS Emulator, it starts with the users in `seed/users/officecloud.json`, so the person can sign in as each to try it. Each user name has its password, of at least 12 characters, and its groups, each being a role the application has, such as `admin`:
 
 %{snippet|file=src/test/seed/users/officecloud.json}
+
+Each may also have an `email`, a `name`, being the full name, and a `phone`, being `+`, the country code and the number with only digits. Give those the application uses, made up, with every email at `example.com`. Signing in through a provider's stand in makes up those the provider gives that are missing.
 
 Seed data is only ever loaded into the emulator, never deployed to AWS. So these passwords are only for trying the application, and never a real person's. Tell the person the user names and passwords to try it with.
 

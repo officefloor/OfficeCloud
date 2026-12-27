@@ -104,9 +104,10 @@ public interface CognitoHostedLogin {
 	}
 
 	/**
-	 * Scopes asked of Cognito.
+	 * Scopes asked of Cognito, for the person's email, name and phone in the ID
+	 * token.
 	 */
-	public static final String SCOPES = "openid email profile";
+	public static final String SCOPES = "openid email profile phone";
 
 	/**
 	 * Creates the address of Cognito's authorize endpoint.

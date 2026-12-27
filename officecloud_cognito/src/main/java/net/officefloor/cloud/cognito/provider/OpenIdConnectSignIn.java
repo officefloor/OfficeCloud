@@ -100,6 +100,11 @@ public class OpenIdConnectSignIn extends SignInProvider {
 	}
 
 	@Override
+	public Map<String, String> getAttributeMapping() {
+		return Map.of("email", "email", "name", "name", "given_name", "given_name", "family_name", "family_name");
+	}
+
+	@Override
 	protected void loadDetails(Map<String, String> details) {
 		details.put(OIDC_ISSUER, this.issuer);
 		details.put(ATTRIBUTES_REQUEST_METHOD, "GET");

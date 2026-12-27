@@ -30,14 +30,17 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <pre>
  * {
- *   "alice": { "password": "try-it-locally", "groups": [ "admin" ], "email": "alice@example.com" },
+ *   "alice": { "password": "try-it-locally", "groups": [ "admin" ], "email": "alice@example.com",
+ *              "name": "Alice Baker", "phone": "+61400000000" },
  *   "bob": { "password": "try-it-locally" }
  * }
  * </pre>
  *
  * An email is optional. Given, it is the user's, already confirmed, so codes
  * are sent to it, such as to reset a forgotten password, which running locally
- * shows on the page standing in for email.
+ * shows on the page standing in for email. A name and phone are optional too,
+ * the phone with its country code. The first and last name are taken from the
+ * name.
  *
  * Seed data is only ever loaded into AWS Emulator, never deployed to AWS, so
  * these passwords are for trying the application only, never a real person's.
@@ -70,10 +73,13 @@ public class UsersSeedType implements SeedType {
 	 * @param username User name.
 	 * @param password Password, for trying the application locally only.
 	 * @param groups   Groups, being its roles.
-	 * @param email    Email, already confirmed, or <code>null</code> for none.
+	 * @param email    Email, or <code>null</code> for none.
+	 * @param provider How the user signs in through another provider, or
+	 *                 <code>null</code>.
+	 * @param person   What more is known of the person.
 	 */
 	public static record User(String username, String password, List<String> groups, String email,
-			Provider provider) {
+			Provider provider, Person person) {
 
 		/**
 		 * Instantiate, signing in by password.
@@ -84,7 +90,7 @@ public class UsersSeedType implements SeedType {
 		 * @param email    Email, already confirmed, or <code>null</code> for none.
 		 */
 		public User(String username, String password, List<String> groups, String email) {
-			this(username, password, groups, email, null);
+			this(username, password, groups, email, null, Person.UNKNOWN);
 		}
 
 		/**
@@ -95,13 +101,25 @@ public class UsersSeedType implements SeedType {
 		 * @param groups   Groups, being its roles.
 		 */
 		public User(String username, String password, List<String> groups) {
-			this(username, password, groups, null, null);
+			this(username, password, groups, null, null, Person.UNKNOWN);
 		}
 
 		@Override
 		public String toString() {
-			return "User " + this.username + " " + this.groups; // never the password
+			return "User " + this.username + " " + this.groups; // never the password, nor the person's details
 		}
+	}
+
+	/**
+	 * What more is known of a user's person.
+	 *
+	 * @param name            Full name, or <code>null</code>.
+	 * @param phone           Phone number, or <code>null</code>.
+	 * @param isEmailVerified <code>true</code> if their email is confirmed.
+	 */
+	public static record Person(String name, String phone, boolean isEmailVerified) {
+
+		private static final Person UNKNOWN = new Person(null, null, true);
 	}
 
 	/**
@@ -174,10 +192,11 @@ public class UsersSeedType implements SeedType {
 						+ " must be an object of its password and groups");
 			}
 			for (Map.Entry<String, JsonNode> field : user.properties()) {
-				if (!(isSaved ? Set.of("groups", "email", "provider") : Set.of("password", "groups", "email"))
+				if (!(isSaved ? Set.of("groups", "email", "emailVerified", "name", "phone", "provider")
+						: Set.of("password", "groups", "email", "name", "phone"))
 						.contains(field.getKey())) {
 					throw new IllegalArgumentException("Seed users " + name + " user " + username + " has "
-							+ field.getKey() + ", but only password, groups and email");
+							+ field.getKey() + ", but only password, groups, email, name and phone");
 				}
 			}
 			JsonNode password = user.get("password");
@@ -214,6 +233,16 @@ public class UsersSeedType implements SeedType {
 				throw new IllegalArgumentException(
 						"Seed users " + name + " user " + username + " email must be an email address, as text");
 			}
+			JsonNode fullName = user.get("name");
+			if ((fullName != null) && (!fullName.isString() || fullName.asString().isBlank())) {
+				throw new IllegalArgumentException(
+						"Seed users " + name + " user " + username + " name must be their full name, as text");
+			}
+			JsonNode phone = user.get("phone");
+			if ((phone != null) && (!phone.isString() || !phone.asString().matches("\\+[1-9][0-9]{6,14}"))) {
+				throw new IllegalArgumentException("Seed users " + name + " user " + username
+						+ " phone must be + then the country code and number, only digits, as text");
+			}
 			Provider provider = null;
 			JsonNode through = user.get("provider");
 			if (through != null) {
@@ -224,7 +253,9 @@ public class UsersSeedType implements SeedType {
 				provider = new Provider(through.get("name").asString(), through.get("id").asString());
 			}
 			users.add(new User(username, isSaved ? null : password.asString(), groups,
-					(email == null) ? null : email.asString(), provider));
+					(email == null) ? null : email.asString(), provider,
+					new Person((fullName == null) ? null : fullName.asString().strip(),
+							(phone == null) ? null : phone.asString(), user.path("emailVerified").asBoolean(true))));
 		}
 		return users;
 	}
@@ -251,7 +282,7 @@ public class UsersSeedType implements SeedType {
 	}
 
 	/**
-	 * Saves each user with its groups and email, never its password, and one
+	 * Saves each user with its groups, email, name and phone, never its password, and one
 	 * signing in through another provider with the provider's name and its
 	 * identifier for the person. A user pool with no users writes nothing.
 	 */
@@ -271,9 +302,17 @@ public class UsersSeedType implements SeedType {
 					entry.put("groups", groups);
 				}
 				for (AttributeType attribute : user.attributes()) {
-					if ("email".equals(attribute.name())) {
-						entry.put("email", attribute.value());
+					switch (attribute.name()) {
+					case "email", "name" -> entry.put(attribute.name(), attribute.value());
+					case "phone_number" -> entry.put("phone", attribute.value());
+					default -> {
+						// Not the person's details
 					}
+					}
+				}
+				if (entry.containsKey("email") && user.attributes().stream().noneMatch((attribute) -> "email_verified"
+						.equals(attribute.name()) && "true".equals(attribute.value()))) {
+					entry.put("emailVerified", false);
 				}
 				for (AttributeType attribute : user.attributes()) {
 					if ("identities".equals(attribute.name())) {
@@ -297,7 +336,7 @@ public class UsersSeedType implements SeedType {
 	}
 
 	/**
-	 * Restores each saved user, with its groups and email. Its password is the
+	 * Restores each saved user, with its groups and what is known of its person. Its password is the
 	 * answer {@link #passwordAnswer(String, String)}, or without one the user
 	 * sets a new password. One signing in through another provider is linked to
 	 * the person's identity there, so signing in there again finds them as they
@@ -319,11 +358,7 @@ public class UsersSeedType implements SeedType {
 				if (password.isPresent()) {
 					CognitoUsersDeployment.setPassword(cognito, poolId, user.username(), password.get());
 				}
-				if (user.email() != null) {
-					cognito.adminUpdateUserAttributes((request) -> request.userPoolId(poolId).username(user.username())
-							.userAttributes(AttributeType.builder().name("email").value(user.email()).build(),
-									AttributeType.builder().name("email_verified").value("true").build()));
-				}
+				describe(cognito, poolId, user);
 				for (String group : user.groups()) {
 					cognito.adminAddUserToGroup(
 							(request) -> request.userPoolId(poolId).username(user.username()).groupName(group));
@@ -337,6 +372,35 @@ public class UsersSeedType implements SeedType {
 									.providerAttributeValue(user.provider().id())));
 				}
 			}
+		}
+	}
+
+	/**
+	 * Gives the user what is known of their person.
+	 */
+	private static void describe(CognitoIdentityProviderClient cognito, String poolId, User user) {
+		Map<String, String> known = new LinkedHashMap<>();
+		if (user.email() != null) {
+			known.put("email", user.email());
+			known.put("email_verified", String.valueOf(user.person().isEmailVerified()));
+		}
+		String name = user.person().name();
+		if (name != null) {
+			known.put("name", name);
+			int last = name.lastIndexOf(' ');
+			known.put("given_name", (last < 0) ? name : name.substring(0, last).strip());
+			if (last >= 0) {
+				known.put("family_name", name.substring(last + 1));
+			}
+		}
+		if (user.person().phone() != null) {
+			known.put("phone_number", user.person().phone());
+		}
+		if (!known.isEmpty()) {
+			cognito.adminUpdateUserAttributes((request) -> request.userPoolId(poolId).username(user.username())
+					.userAttributes(known.entrySet().stream()
+							.map((entry) -> AttributeType.builder().name(entry.getKey()).value(entry.getValue()).build())
+							.toList()));
 		}
 	}
 
@@ -387,11 +451,7 @@ public class UsersSeedType implements SeedType {
 				if (CognitoUsersDeployment.createIfMissing(cognito, poolId, user.username())) {
 					CognitoUsersDeployment.setPassword(cognito, poolId, user.username(), user.password());
 				}
-				if (user.email() != null) {
-					cognito.adminUpdateUserAttributes((request) -> request.userPoolId(poolId).username(user.username())
-							.userAttributes(AttributeType.builder().name("email").value(user.email()).build(),
-									AttributeType.builder().name("email_verified").value("true").build()));
-				}
+				describe(cognito, poolId, user);
 				for (String group : user.groups()) {
 					cognito.adminAddUserToGroup(
 							(request) -> request.userPoolId(poolId).username(user.username()).groupName(group));

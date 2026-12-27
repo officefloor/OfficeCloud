@@ -96,17 +96,28 @@ public class CognitoSessions {
 	 * Names of the session values.
 	 */
 	static final String ACCESS_TOKEN = "accessToken", REFRESH_TOKEN = "refreshToken",
-			SESSION_EXPIRES_AT = "sessionExpiresAt", LAST_USED_AT = "lastUsedAt";
+			SESSION_EXPIRES_AT = "sessionExpiresAt", LAST_USED_AT = "lastUsedAt", PERSON = "person";
 
 	/**
 	 * Values encrypted when stored. All are encrypted, as encryption also detects
 	 * any change, so nothing that decides access can be changed in the store.
 	 */
-	static final String[] ENCRYPTED = { ACCESS_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT, LAST_USED_AT };
+	static final String[] ENCRYPTED = { ACCESS_TOKEN, REFRESH_TOKEN, SESSION_EXPIRES_AT, LAST_USED_AT, PERSON };
+
+	/**
+	 * Claims of the ID token kept: the person's details the access token has not.
+	 */
+	private static final String[] PERSON_CLAIMS = { "email", "email_verified", "name", "given_name", "family_name",
+			"phone_number" };
+
+	/**
+	 * Longest detail of the person kept, so none makes the session large.
+	 */
+	private static final int MAX_PERSON_CLAIM = 256;
 
 	/*
-	 * The ID token is not kept. Every check uses the access token, and leaving the
-	 * ID token out keeps a session within 4 KB, so a strongly consistent read of
+	 * The ID token is not kept, only the person's details from it. Every check
+	 * uses the access token, and leaving the ID token out keeps a session within 4 KB, so a strongly consistent read of
 	 * it costs one DynamoDB read unit rather than two.
 	 */
 
@@ -201,6 +212,50 @@ public class CognitoSessions {
 		} catch (Exception ex) {
 			throw new IllegalArgumentException("Unable to read token");
 		}
+	}
+
+	/**
+	 * Reads the person's details from an ID token received directly from Cognito.
+	 *
+	 * @param idToken ID token, or <code>null</code>.
+	 * @param subject Subject of the access token given with it.
+	 * @return Details, as JSON of the claims, or <code>null</code> if not
+	 *         readable or another's.
+	 */
+	private static String readPerson(String idToken, String subject) {
+		String[] parts = (idToken == null) ? new String[0] : idToken.split("\\.");
+		if (parts.length != 3) {
+			return null;
+		}
+		try {
+			JsonNode claims = mapper.readTree(Base64.getUrlDecoder().decode(parts[1]));
+			if ((subject == null) || !subject.equals(claims.path("sub").asString(null))) {
+				return null;
+			}
+			Map<String, Object> person = new LinkedHashMap<>();
+			for (String name : PERSON_CLAIMS) {
+				String value = claims.path(name).asString("");
+				if (!value.isBlank() && (value.length() <= MAX_PERSON_CLAIM)) {
+					person.put(name, value);
+				}
+			}
+			return mapper.writeValueAsString(person);
+		} catch (RuntimeException ex) {
+			return null; // signed in all the same
+		}
+	}
+
+	/**
+	 * Reads the claims of a session: those of its access token, with the
+	 * person's details.
+	 */
+	private static CognitoClaims readClaims(Map<String, String> values) throws IllegalArgumentException {
+		CognitoClaims claims = readClaims(values.get(ACCESS_TOKEN));
+		String person = values.get(PERSON);
+		if (person != null) {
+			claims.setPerson(mapper.readTree(person));
+		}
+		return claims;
 	}
 
 	/**
@@ -685,7 +740,10 @@ public class CognitoSessions {
 	public NewSession startSession(LoginTokens tokens) throws LoginFailedException {
 
 		// Check the token
-		SessionUser user = this.toUser(tokens.getAccessToken());
+		Map<String, String> values = new HashMap<>();
+		values.put(ACCESS_TOKEN, tokens.getAccessToken());
+		keepPerson(values, tokens);
+		SessionUser user = this.toUser(values);
 		if (user == null) {
 			throw new LoginFailedException("Sign in gave an unexpected token", null);
 		}
@@ -693,8 +751,6 @@ public class CognitoSessions {
 		// Store the session under a new random id
 		Instant now = this.clock.instant();
 		Instant sessionExpiresAt = now.plus(SESSION_DURATION);
-		Map<String, String> values = new HashMap<>();
-		values.put(ACCESS_TOKEN, tokens.getAccessToken());
 		values.put(REFRESH_TOKEN, tokens.getRefreshToken());
 		values.put(SESSION_EXPIRES_AT, String.valueOf(sessionExpiresAt.getEpochSecond()));
 		values.put(LAST_USED_AT, String.valueOf(now.getEpochSecond()));
@@ -736,7 +792,7 @@ public class CognitoSessions {
 		}
 		try {
 			// Checked by the application before it was kept
-			CognitoClaims claims = readClaims(values.get(ACCESS_TOKEN));
+			CognitoClaims claims = readClaims(values);
 			return Optional.of(new SessionUser(claims, claims.getGroups()));
 		} catch (IllegalArgumentException ex) {
 			return Optional.empty();
@@ -750,7 +806,7 @@ public class CognitoSessions {
 	 * @return {@link SessionUser}, or empty if not signed in.
 	 */
 	public Optional<SessionUser> authenticate(String sessionToken) {
-		return this.current(sessionToken).map((values) -> this.toUser(values.get(ACCESS_TOKEN)));
+		return this.current(sessionToken).map(this::toUser);
 	}
 
 	/**
@@ -843,6 +899,7 @@ public class CognitoSessions {
 		Map<String, String> refreshed = new HashMap<>(values);
 		refreshed.remove("idToken"); // kept by earlier versions
 		refreshed.put(ACCESS_TOKEN, tokens.getAccessToken());
+		keepPerson(refreshed, tokens); // as changed since
 		if (tokens.getRefreshToken() != null) {
 			refreshed.put(REFRESH_TOKEN, tokens.getRefreshToken()); // rotated
 		}
@@ -855,15 +912,32 @@ public class CognitoSessions {
 	}
 
 	/**
-	 * Creates the {@link SessionUser} from the access token.
+	 * Keeps the person's details from the tokens, leaving those kept before when
+	 * the tokens give none.
+	 */
+	private static void keepPerson(Map<String, String> values, LoginTokens tokens) {
+		String subject;
+		try {
+			subject = readClaims(tokens.getAccessToken()).getSubject();
+		} catch (IllegalArgumentException ex) {
+			return; // refused as the user is checked
+		}
+		String person = readPerson(tokens.getIdToken(), subject);
+		if (person != null) {
+			values.put(PERSON, person);
+		}
+	}
+
+	/**
+	 * Creates the {@link SessionUser} from the session values.
 	 *
-	 * @param accessToken Access token.
+	 * @param values Session values.
 	 * @return {@link SessionUser}, or <code>null</code> if not a valid token for
 	 *         this user pool and client.
 	 */
-	private SessionUser toUser(String accessToken) {
+	private SessionUser toUser(Map<String, String> values) {
 		try {
-			CognitoClaims claims = readClaims(accessToken);
+			CognitoClaims claims = readClaims(values);
 			List<String> groups = this.login.checkClaims(claims);
 			return new SessionUser(claims, groups);
 		} catch (IllegalArgumentException ex) {

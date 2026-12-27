@@ -247,12 +247,18 @@ public abstract class SignInProvider implements SignInPlugIn {
 
 	/**
 	 * Obtains how the provider's attributes map to the user pool's attributes.
-	 * By default the email.
+	 * By default the email and full name. A provider adds what more it gives, such
+	 * as the first and last name. One it does not send at a sign in is left as it
+	 * was, so none stops a person signing in.
+	 * <p>
+	 * Whether the provider confirmed the email is not mapped, as a confirmed email
+	 * may be signed in with in place of the user name, so could take over that of
+	 * another user with the same email.
 	 *
 	 * @return Map of user pool attribute to provider attribute.
 	 */
 	public Map<String, String> getAttributeMapping() {
-		return Map.of("email", "email");
+		return Map.of("email", "email", "name", "name");
 	}
 
 	/*

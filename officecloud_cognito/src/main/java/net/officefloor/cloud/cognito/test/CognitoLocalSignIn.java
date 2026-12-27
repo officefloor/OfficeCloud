@@ -76,6 +76,18 @@ public class CognitoLocalSignIn implements LocalStandInType {
 	public static final String PROVIDERS = "Providers";
 
 	/**
+	 * What each of {@link #PROVIDERS} gives of a person, as the user pool names
+	 * it, such as <code>email</code>.
+	 */
+	public static final String ATTRIBUTES = "Attributes";
+
+	/**
+	 * Setting giving the role of an administrator, the first of whom the page
+	 * has chosen to start with.
+	 */
+	public static final String ADMIN_ROLE = "AdminRole";
+
+	/**
 	 * Path, on the application's origin, where a seed user is signed in by their
 	 * name and password, for a tool attacking the application as that user.
 	 */
@@ -128,19 +140,22 @@ public class CognitoLocalSignIn implements LocalStandInType {
 		// The providers, each naming itself on the page
 		Map<String, String> providerIds = new HashMap<>();
 		Map<String, String> labels = new HashMap<>();
+		Map<String, List<String>> attributes = new HashMap<>();
 		for (Object item : (List<Object>) settings.getOrDefault(PROVIDERS, List.of())) {
 			Map<String, Object> provider = (Map<String, Object>) item;
 			providerIds.put((String) provider.get("Name"), (String) provider.get("Id"));
 			labels.put((String) provider.get("Name"), (String) provider.get("Label"));
+			attributes.put((String) provider.get("Name"),
+					(List<String>) provider.getOrDefault(ATTRIBUTES, List.of("email", "name")));
 		}
 
 		// The seed users, signed in as by their password, which never leaves here
-		List<String> usernames = new ArrayList<>();
+		Map<String, List<String>> offered = new LinkedHashMap<>();
 		Map<String, String> passwords = new HashMap<>();
 		Path users = (seed == null) ? null : UsersSeedType.seedFile(seed, userPool);
 		if ((users != null) && Files.isRegularFile(users)) {
 			for (UsersSeedType.User user : UsersSeedType.read(users)) {
-				usernames.add(user.username());
+				offered.put(user.username(), user.groups());
 				passwords.put(user.username(), user.password());
 			}
 		}
@@ -157,9 +172,11 @@ public class CognitoLocalSignIn implements LocalStandInType {
 				client, (username) -> password(client, userPoolId, username, passwords));
 		LocalSignInPage page = new LocalSignInPage(
 				(authorizeUrl, username) -> login.signInAt(authorizeUrl,
-						signedInAs(client, userPoolId, authorizeUrl, username, passwords)),
-				login.getAuthorizeEndpoint(), usernames, labels);
-		Seeding seeding = new Seeding(signInPath(callback, providerIds.values()), usernames, passwords);
+						signedInAs(client, userPoolId, authorizeUrl, username, passwords, attributes)),
+				login.getAuthorizeEndpoint(), offered, (String) settings.getOrDefault(ADMIN_ROLE,
+						CognitoLoginManagedObjectSource.DEFAULT_ADMIN_ROLE),
+				labels);
+		Seeding seeding = new Seeding(signInPath(callback, providerIds.values()), List.copyOf(offered.keySet()), passwords);
 		HttpHandler handler = (exchange) -> {
 			String path = exchange.getRequestURI().getPath();
 			if ((PATH + "oauth2/authorize").equals(path)) {
@@ -168,7 +185,7 @@ public class CognitoLocalSignIn implements LocalStandInType {
 					page.handle(exchange);
 				} else {
 					seeded(exchange, login, seeded, (authorizeUrl) -> login.signInAt(authorizeUrl,
-							signedInAs(client, userPoolId, authorizeUrl, seeded, passwords)));
+							signedInAs(client, userPoolId, authorizeUrl, seeded, passwords, attributes)));
 				}
 			} else if (SEED_PATH.equals(path)) {
 				seeding.seed(exchange);
@@ -385,13 +402,20 @@ public class CognitoLocalSignIn implements LocalStandInType {
 	 * names it, such as <code>Google_alice</code>, with a password of its own.
 	 * So an application served as deployed, with no seed data, signs people in
 	 * too.
+	 * <p>
+	 * Either has what the provider gives of a person, such as their email and
+	 * name, made up when the seed data does not say.
 	 */
 	private static synchronized String signedInAs(CognitoIdentityProviderClient client, String userPoolId,
-			String authorizeUrl, String username, Map<String, String> passwords) {
+			String authorizeUrl, String username, Map<String, String> passwords,
+			Map<String, List<String>> attributes) {
+		String provider = LocalHostedLogin.queryParameters(authorizeUrl).get("identity_provider");
+		List<String> given = attributes.getOrDefault(provider, List.of());
 		if (exists(client, userPoolId, username)) {
+			describe(client, userPoolId, username, username, given);
 			return username;
 		}
-		String federated = LocalHostedLogin.queryParameters(authorizeUrl).get("identity_provider") + "_" + username;
+		String federated = provider + "_" + username;
 		if (!passwords.containsKey(federated)) {
 			// Made by an earlier run when there already, its password forgotten
 			if (!exists(client, userPoolId, federated)) {
@@ -400,7 +424,33 @@ public class CognitoLocalSignIn implements LocalStandInType {
 			}
 			givePassword(client, userPoolId, federated, passwords);
 		}
+		describe(client, userPoolId, federated, username, given);
 		return federated;
+	}
+
+	/**
+	 * Makes up what the provider gives of a person that the user has not.
+	 */
+	private static void describe(CognitoIdentityProviderClient client, String userPoolId, String user, String person,
+			List<String> given) {
+		java.util.Set<String> has = new java.util.HashSet<>();
+		client.adminGetUser((request) -> request.userPoolId(userPoolId).username(user)).userAttributes()
+				.forEach((attribute) -> has.add(attribute.name()));
+		String first = person.contains("@") ? person.substring(0, person.indexOf('@')) : person;
+		first = first.substring(0, 1).toUpperCase() + first.substring(1);
+		Map<String, String> madeUp = Map.of("email", person.contains("@") ? person : person + "@example.com", "name",
+				first + " Example", "given_name", first, "family_name", "Example");
+		List<software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType> missing = new ArrayList<>();
+		for (String name : given) {
+			if (madeUp.containsKey(name) && !has.contains(name)) {
+				missing.add(software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType.builder()
+						.name(name).value(madeUp.get(name)).build());
+			}
+		}
+		if (!missing.isEmpty()) {
+			client.adminUpdateUserAttributes(
+					(request) -> request.userPoolId(userPoolId).username(user).userAttributes(missing));
+		}
 	}
 
 	private static boolean exists(CognitoIdentityProviderClient client, String userPoolId, String username) {

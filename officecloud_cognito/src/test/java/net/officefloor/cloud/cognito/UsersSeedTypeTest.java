@@ -143,7 +143,7 @@ public class UsersSeedTypeTest {
 	public void loadsUsersReadyToSignIn(@TempDir Path seed) throws Exception {
 		String alice = "alice-" + System.nanoTime(), bob = "bob-" + System.nanoTime();
 		write(seed, "{ \"" + alice + "\": { \"password\": \"try-it-locally\", \"groups\": [ \"admin\" ],"
-				+ " \"email\": \"alice@example.com\" }, \"" + bob + "\": { \"password\": \"try-it-locally-too\" } }");
+				+ " \"email\": \"alice@example.com\", \"name\": \"Alice Mary Baker\", \"phone\": \"+61400000000\" }, \"" + bob + "\": { \"password\": \"try-it-locally-too\" } }");
 		load(seed);
 		signIn(alice, "try-it-locally");
 		signIn(bob, "try-it-locally-too");
@@ -156,6 +156,12 @@ public class UsersSeedTypeTest {
 				.userAttributes().forEach((attribute) -> attributes.put(attribute.name(), attribute.value()));
 		assertEquals("alice@example.com", attributes.get("email"));
 		assertEquals("true", attributes.get("email_verified"));
+
+		// The name, with its first and last as a provider gives them, and phone
+		assertEquals("Alice Mary Baker", attributes.get("name"));
+		assertEquals("Alice Mary", attributes.get("given_name"));
+		assertEquals("Baker", attributes.get("family_name"));
+		assertEquals("+61400000000", attributes.get("phone_number"));
 
 		// Loading again keeps them, as a run loads into what it just deployed
 		load(seed);
@@ -217,7 +223,8 @@ public class UsersSeedTypeTest {
 		Path providerFile = UsersSeedType.seedFile(provider, POOL);
 		Files.createDirectories(providerFile.getParent());
 		Files.writeString(providerFile, "{ \"google_1234\": { \"groups\": [ \"admin\" ],"
-				+ " \"provider\": { \"name\": \"Google\", \"id\": \"1234\" } } }");
+				+ " \"email\": \"gina@example.com\", \"emailVerified\": false, \"name\": \"Gina Green\","
+				+ " \"phone\": \"+61400000001\", \"provider\": { \"name\": \"Google\", \"id\": \"1234\" } } }");
 		removeUsers();
 		type.restore(settings, provider, context());
 		Path linked = saved.resolve("linked");
@@ -251,7 +258,10 @@ public class UsersSeedTypeTest {
 				{ "{\"a b\":{\"password\":\"try-it-locally\"}}", "user name a b: Use letters, digits and symbols" },
 				{ "{\"alice\":\"try-it-locally\"}", "user alice must be an object of its password and groups" },
 				{ "{\"alice\":{}}", "user alice needs its password, as text" },
-				{ "{\"alice\":{\"password\":\"short-secret\",\"phone\":\"1\"}}", "has phone, but only password, groups and email" },
+				{ "{\"alice\":{\"password\":\"short-secret\",\"age\":\"1\"}}",
+						"has age, but only password, groups, email, name and phone" },
+				{ "{\"alice\":{\"password\":\"short-secret\",\"phone\":\"0400 000 000\"}}", "phone must be + then the country code" },
+				{ "{\"alice\":{\"password\":\"short-secret\",\"name\":\" \"}}", "name must be their full name" },
 				{ "{\"alice\":{\"password\":\"short-secret\",\"email\":\"a@b\"}}", "user alice email must be an email address" },
 				{ "{\"alice\":{\"password\":\"groups\",\"groups\":[]}}", "user alice password: Use at least 12 characters" },
 				{ "{\"alice\":{\"password\":\"try-it-locally\",\"groups\":\"admin\"}}", "groups must be a list of text" },

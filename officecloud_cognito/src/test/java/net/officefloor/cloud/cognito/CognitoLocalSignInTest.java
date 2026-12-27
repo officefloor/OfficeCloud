@@ -127,7 +127,7 @@ public class CognitoLocalSignInTest {
 		Files.createDirectories(seed.resolve("users"));
 		Files.writeString(seed.resolve("users").resolve(CognitoUserPoolDeployment.DEFAULT_USER_POOL + ".json"),
 				"{\"" + USER + "\":{\"password\":\"" + PASSWORD + "\",\"groups\":[]},\"" + VISITOR
-						+ "\":{\"password\":\"" + PASSWORD + "\"}}");
+						+ "\":{\"password\":\"" + PASSWORD + "\",\"groups\":[\"staff\",\"admin\"]}}");
 		TestProviderSignIn provider = new TestProviderSignIn();
 		String[] origin = new String[1];
 		AfterDeploymentContext context = new AfterDeploymentContext() {
@@ -187,7 +187,8 @@ public class CognitoLocalSignInTest {
 			Map<String, Object> settings = Map.of(CognitoLocalSignIn.USER_POOL,
 					CognitoUserPoolDeployment.DEFAULT_USER_POOL, CognitoLocalSignIn.CALLBACK_URL, CALLBACK,
 					CognitoLocalSignIn.PROVIDERS,
-					List.of(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label", provider.getLabel())));
+					List.of(Map.of("Name", provider.getName(), "Id", provider.getId(), "Label", provider.getLabel(),
+							CognitoLocalSignIn.ATTRIBUTES, List.of("email", "name", "given_name", "family_name"))));
 			standIn.set(new CognitoLocalSignIn().start(settings, seed, context));
 			try {
 				String domainUrl = CognitoLocalSignIn.domainUrl(origin[0]);
@@ -197,6 +198,8 @@ public class CognitoLocalSignInTest {
 				// The application's own sign in, pointed at the stand in
 				CognitoHostedLoginImpl login = new CognitoHostedLoginImpl(new CognitoHostedLogin.Details(domainUrl,
 						cognito.getClientId(), CALLBACK, url.getSslContext()));
+				cognito.getClient().adminUpdateUserAttributes((request) -> request.userPoolId(cognito.getUserPoolId())
+						.username(USER).userAttributes((email) -> email.name("email").value("kept@example.com")));
 				String verifier = "local-verifier-of-enough-length-for-pkce-0123456789";
 				String authorize = login.authorizeUrl(provider.getName(), "state-1",
 						CognitoSessions.codeChallenge(verifier));
@@ -208,7 +211,11 @@ public class CognitoLocalSignInTest {
 						HttpResponse.BodyHandlers.ofString());
 				assertEquals(200, page.statusCode(), page.body());
 				assertTrue(page.body().contains("This page stands in for " + provider.getLabel()), page.body());
-				assertTrue(page.body().contains("Continue as " + USER), page.body());
+				assertTrue(page.body().contains("data-name=\"" + USER + "\" data-roles=\"\""), page.body());
+				assertTrue(page.body().contains("data-name=\"" + VISITOR + "\" data-roles=\"staff, admin\""), page.body());
+
+				// The administrator is chosen to start with, though not the first
+				assertTrue(page.body().contains("Continue as " + VISITOR), page.body());
 
 				// Choosing the user returns to the application with a code
 				String form = "username=" + URLEncoder.encode(USER, StandardCharsets.UTF_8) + "&authorize="
@@ -233,6 +240,14 @@ public class CognitoLocalSignInTest {
 				LoginTokens tokens = login.exchange(code, verifier, clientSecret);
 				assertNotNull(tokens.getIdToken());
 				assertNotNull(tokens.getRefreshToken());
+
+				// With what the provider gives of a person, made up only when the
+				// user has none
+				String person = new String(java.util.Base64.getUrlDecoder().decode(tokens.getIdToken().split("\\.")[1]),
+						StandardCharsets.UTF_8);
+				assertTrue(person.contains("\"kept@example.com\""), "Its own email");
+				assertTrue(person.contains("\"Local-user Example\""), "Made up name");
+				assertTrue(person.contains("\"Local-user\""), "Made up first name");
 
 				// A code is used once only
 				assertThrows(LoginFailedException.class, () -> login.exchange(code, verifier, clientSecret));
@@ -282,7 +297,7 @@ public class CognitoLocalSignInTest {
 				HttpResponse<String> again = client.send(HttpRequest.newBuilder(URI.create(seeding))
 						.header("Cookie", seedCookie).GET().build(), HttpResponse.BodyHandlers.ofString());
 				assertEquals(200, again.statusCode());
-				assertTrue(again.body().contains("Continue as " + USER), again.body());
+				assertTrue(again.body().contains("Continue as " + VISITOR), again.body());
 			} finally {
 				standIn.get().close();
 			}

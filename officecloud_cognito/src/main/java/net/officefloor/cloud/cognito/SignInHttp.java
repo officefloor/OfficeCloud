@@ -104,7 +104,10 @@ public final class SignInHttp {
 	}
 
 	/**
-	 * Sends the signed in user, as <code>{"subject", "username", "groups"}</code>.
+	 * Sends the signed in user, as <code>{"subject", "username", "groups"}</code>,
+	 * with their <code>email</code>, <code>emailVerified</code>,
+	 * <code>name</code>, <code>givenName</code>, <code>familyName</code> and
+	 * <code>phone</code>, each left out when not known.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @param user       {@link CognitoClaims}.
@@ -117,6 +120,20 @@ public final class SignInHttp {
 		body.put("subject", user.getSubject());
 		body.put("username", user.getUsername());
 		body.put("groups", groups);
+		if (user.getEmail() != null) {
+			body.put("email", user.getEmail());
+			body.put("emailVerified", user.isEmailVerified());
+		}
+		Map<String, String> known = new LinkedHashMap<>();
+		known.put("name", user.getName());
+		known.put("givenName", user.getGivenName());
+		known.put("familyName", user.getFamilyName());
+		known.put("phone", user.getPhone());
+		known.forEach((name, value) -> {
+			if (value != null) {
+				body.put(name, value);
+			}
+		});
 		sendJson(connection, HttpStatus.OK, body);
 	}
 

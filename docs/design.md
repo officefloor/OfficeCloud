@@ -186,7 +186,7 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 | --- | --- | --- |
 | `POST <base>/login` | JSON `{"username", "password"}` | `200` JSON `{"subject", "username", "groups"}`, with the session id in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `400` or `401` JSON `{"error"}`. `403` from another site |
 | `POST <base>/logout` | The session cookie | `204`. Ends the session, signs out of every Cognito session and clears the cookie |
-| `GET <base>/me` | The session cookie | `200` JSON `{"subject", "username", "groups"}`, or `401` |
+| `GET <base>/me` | The session cookie | `200` JSON `{"subject", "username", "groups"}`, with `email`, `emailVerified`, `name`, `givenName`, `familyName` and `phone` when known, or `401` |
 | `POST <base>/login/mfa` | JSON `{"code"}` from the authenticator app, after `POST <base>/login` answered `202` `{"challenge": "MFA"}` | `200` as for `login`. `401` for a wrong code, which may be tried again |
 | `POST <base>/login/password` | JSON `{"password"}`, after `POST <base>/login` answered `202` `{"challenge": "NEW_PASSWORD"}` on first sign in after an invitation | As for `login`, or `202` `{"challenge": "MFA"}`. `400` if the password is not acceptable |
 | `GET <base>/captcha` | None | `200` ALTCHA challenge JSON, to solve before signing up. `404` when sign up is off |

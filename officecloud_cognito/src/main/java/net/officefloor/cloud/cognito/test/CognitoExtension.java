@@ -236,8 +236,11 @@ public class CognitoExtension implements BeforeAllCallback, BeforeEachCallback, 
 	 * @return {@link LocalSignInPage}.
 	 */
 	public LocalSignInPage getSignInPage() {
-		return new LocalSignInPage(this, this.authorizeEndpoint,
-				this.users.stream().map((user) -> user.username).toList(), this.providers);
+		Map<String, List<String>> offered = new java.util.LinkedHashMap<>();
+		for (User user : this.users) {
+			offered.put(user.username, List.of(user.groups));
+		}
+		return new LocalSignInPage(this, this.authorizeEndpoint, offered, this.providers);
 	}
 
 	/**

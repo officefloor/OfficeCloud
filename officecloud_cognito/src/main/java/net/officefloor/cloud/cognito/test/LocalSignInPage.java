@@ -6,12 +6,14 @@ import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
+import net.officefloor.cloud.cognito.CognitoLoginManagedObjectSource;
 import net.officefloor.cloud.cognito.provider.SignInProvider;
 
 /**
@@ -20,8 +22,9 @@ import net.officefloor.cloud.cognito.provider.SignInProvider;
  * provider, such as Google, so a person or Playwright can sign in through a
  * provider locally, in a browser.
  * <p>
- * It lists the test users to sign in as. Choosing one returns the browser to
- * the application's callback, as Cognito would, through
+ * It lists the test users to sign in as, each with its roles, in a list that is
+ * typed in to find one. The administrator is chosen to start with. Continuing
+ * returns the browser to the application's callback, as Cognito would, through
  * {@link LocalHostedLogin}. Serve it on the application's own origin, such as
  * with <code>LocalFunctionUrl.Configuration.route</code>, so one certificate
  * covers both.
@@ -36,6 +39,19 @@ public class LocalSignInPage implements HttpHandler {
 	private static final int MAX_FORM_BYTES = 16 * 1024;
 
 	/**
+	 * The page, but for the provider and the form of test users.
+	 */
+	private static final String PAGE = readPage();
+
+	private static String readPage() {
+		try (InputStream input = LocalSignInPage.class.getResourceAsStream("LocalSignInPage.html")) {
+			return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			throw new java.io.UncheckedIOException(ex);
+		}
+	}
+
+	/**
 	 * Signs in as a test user, given the address the browser was sent to and the
 	 * user, answering where the browser returns to.
 	 */
@@ -43,7 +59,15 @@ public class LocalSignInPage implements HttpHandler {
 
 	private final String authorizeEndpoint;
 
-	private final List<String> usernames;
+	/**
+	 * Roles of each test user, by user name, in the order offered.
+	 */
+	private final Map<String, List<String>> users;
+
+	/**
+	 * Role of an administrator, the first of whom is chosen to start with.
+	 */
+	private final String adminRole;
 
 	/**
 	 * Label of each provider that may be signed in with, by its name in the user
@@ -56,13 +80,15 @@ public class LocalSignInPage implements HttpHandler {
 	 *
 	 * @param cognito           {@link CognitoExtension} that signs in.
 	 * @param authorizeEndpoint Address the browser is sent to, to sign in.
-	 * @param usernames         Test users to offer.
+	 * @param users             Roles of each test user to offer, by user name,
+	 *                          in the order to offer them.
 	 * @param providers         {@link SignInProvider} instances, each naming
 	 *                          itself on the page as its plug in says.
 	 */
-	public LocalSignInPage(CognitoExtension cognito, String authorizeEndpoint, List<String> usernames,
+	public LocalSignInPage(CognitoExtension cognito, String authorizeEndpoint, Map<String, List<String>> users,
 			List<SignInProvider> providers) {
-		this(cognito::signInAt, authorizeEndpoint, usernames, labels(providers));
+		this(cognito::signInAt, authorizeEndpoint, users, CognitoLoginManagedObjectSource.DEFAULT_ADMIN_ROLE,
+				labels(providers));
 	}
 
 	/**
@@ -73,15 +99,18 @@ public class LocalSignInPage implements HttpHandler {
 	 *                          the browser returns to, such as
 	 *                          {@link LocalHostedLogin#signInAt(String, String)}.
 	 * @param authorizeEndpoint Address the browser is sent to, to sign in.
-	 * @param usernames         Test users to offer.
+	 * @param users             Roles of each test user to offer, by user name,
+	 *                          in the order to offer them.
+	 * @param adminRole         Role of an administrator.
 	 * @param labels            Label of each provider, by its name in the user
 	 *                          pool, as its plug in names it.
 	 */
 	public LocalSignInPage(java.util.function.BinaryOperator<String> signIn, String authorizeEndpoint,
-			List<String> usernames, Map<String, String> labels) {
+			Map<String, List<String>> users, String adminRole, Map<String, String> labels) {
 		this.signIn = signIn;
 		this.authorizeEndpoint = authorizeEndpoint;
-		this.usernames = List.copyOf(usernames);
+		this.users = new LinkedHashMap<>(users);
+		this.adminRole = adminRole;
 		this.labels = Map.copyOf(labels);
 	}
 
@@ -128,24 +157,44 @@ public class LocalSignInPage implements HttpHandler {
 			throw new IllegalArgumentException("Not a provider of the application");
 		}
 		String action = exchange.getRequestURI().getRawPath();
-		StringBuilder html = new StringBuilder();
-		html.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
-				.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
-				.append("<title>Local sign in</title></head><body>");
-		html.append("<h1>Sign in with ").append(escape(provider)).append("</h1>");
-		html.append("<p>This page stands in for ").append(escape(provider))
-				.append(" while the application is tried on this computer. Once released, people sign in with ")
-				.append(escape(provider)).append(" itself.</p>");
-		html.append(this.usernames.isEmpty() ? "<p>There are no test users yet. They are in the seed data.</p>"
-				: "<p>Choose the test user to sign in as.</p>");
-		html.append("<form method=\"post\" action=\"").append(escape(action)).append("\">");
-		html.append("<input type=\"hidden\" name=\"authorize\" value=\"").append(escape(authorizeUrl)).append("\">");
-		for (String username : this.usernames) {
-			html.append("<p><button type=\"submit\" name=\"username\" value=\"").append(escape(username))
-					.append("\">Continue as ").append(escape(username)).append("</button></p>");
+		StringBuilder form = new StringBuilder();
+		if (this.users.isEmpty()) {
+			form.append("<p>There are no test users yet. They are in the seed data.</p>");
+		} else {
+			String start = this.users.entrySet().stream().filter((user) -> user.getValue().contains(this.adminRole))
+					.map(Map.Entry::getKey).findFirst().orElseGet(() -> this.users.keySet().iterator().next());
+			form.append("<form method=\"post\" action=\"").append(escape(action)).append("\">");
+			form.append("<input type=\"hidden\" name=\"authorize\" value=\"").append(escape(authorizeUrl))
+					.append("\">");
+			form.append("<input type=\"hidden\" name=\"username\" id=\"chosen\" value=\"").append(escape(start))
+					.append("\">");
+			form.append("<label for=\"user\">Test user to sign in as</label><div class=\"choice\"><div class=\"box\">")
+					.append("<input id=\"user\" type=\"text\" role=\"combobox\" aria-expanded=\"false\"")
+					.append(" aria-controls=\"users\" aria-autocomplete=\"list\" aria-describedby=\"roles\"")
+					.append(" autocomplete=\"off\" spellcheck=\"false\" value=\"").append(escape(start)).append("\">")
+					.append("<span id=\"roles\" class=\"roles\">").append(escape(roles(this.users.get(start))))
+					.append("</span><button type=\"button\" id=\"open\" class=\"open\" tabindex=\"-1\"")
+					.append(" aria-label=\"Show every test user\">&#9662;</button></div>")
+					.append("<ul id=\"users\" role=\"listbox\" aria-label=\"Test users\" hidden>");
+			int number = 0;
+			for (Map.Entry<String, List<String>> user : this.users.entrySet()) {
+				String username = escape(user.getKey());
+				String roles = escape(roles(user.getValue()));
+				form.append("<li role=\"option\" id=\"user-").append(number++).append("\" aria-selected=\"")
+						.append(user.getKey().equals(start)).append("\" data-name=\"").append(username)
+						.append("\" data-roles=\"").append(roles).append("\"><span>").append(username)
+						.append("</span> <span class=\"roles\">").append(roles).append("</span></li>");
+			}
+			form.append("</ul></div><p id=\"none\" role=\"status\" hidden>No test user matches.</p>")
+					.append("<button type=\"submit\" id=\"continue\" class=\"continue\">Continue as ")
+					.append(escape(start)).append("</button></form>");
 		}
-		html.append("</form></body></html>");
-		send(exchange, 200, "text/html; charset=utf-8", html.toString());
+		String html = PAGE.replace("${provider}", escape(provider)).replace("${form}", form);
+		send(exchange, 200, "text/html; charset=utf-8", html);
+	}
+
+	private static String roles(List<String> roles) {
+		return String.join(", ", roles);
 	}
 
 	/**
@@ -155,7 +204,7 @@ public class LocalSignInPage implements HttpHandler {
 		Map<String, String> form = readForm(exchange);
 		String username = form.get("username");
 		String authorizeUrl = form.get("authorize");
-		if ((username == null) || !this.usernames.contains(username) || (authorizeUrl == null)) {
+		if ((username == null) || !this.users.containsKey(username) || (authorizeUrl == null)) {
 			throw new IllegalArgumentException("Not a valid sign in");
 		}
 		String returnTo = this.signIn.apply(authorizeUrl, username);
