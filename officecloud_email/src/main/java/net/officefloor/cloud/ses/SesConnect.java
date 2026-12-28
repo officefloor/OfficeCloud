@@ -1,5 +1,6 @@
 package net.officefloor.cloud.ses;
 
+import java.net.URI;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -7,6 +8,7 @@ import net.officefloor.cloud.cloudformation.AwsDeployment;
 
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.sesv2.SesV2Client;
+import software.amazon.awssdk.services.sesv2.SesV2ClientBuilder;
 
 /**
  * Connects to SES.
@@ -14,6 +16,12 @@ import software.amazon.awssdk.services.sesv2.SesV2Client;
  * @author Daniel Sagenschneider
  */
 public class SesConnect {
+
+	/**
+	 * Environment variable giving the address of what stands in for SES, set
+	 * only when run locally.
+	 */
+	public static final String LOCAL_VARIABLE = "OFFICECLOUD_LOCAL_SES";
 
 	/**
 	 * Override of the {@link SesV2Client} factory, for testing.
@@ -56,7 +64,19 @@ public class SesConnect {
 		}
 
 		// Default uses the standard AWS region and credential chain
-		return () -> SesV2Client.builder().httpClientBuilder(UrlConnectionHttpClient.builder()).build();
+		return () -> local(SesV2Client.builder(), System.getenv(LOCAL_VARIABLE))
+				.httpClientBuilder(UrlConnectionHttpClient.builder()).build();
+	}
+
+	/**
+	 * Points the client at what stands in for SES, when run locally.
+	 *
+	 * @param builder Builder of the client.
+	 * @param address Address of the stand in. <code>null</code> once deployed.
+	 * @return The same builder.
+	 */
+	static SesV2ClientBuilder local(SesV2ClientBuilder builder, String address) {
+		return ((address == null) || address.isBlank()) ? builder : builder.endpointOverride(URI.create(address));
 	}
 
 	/**

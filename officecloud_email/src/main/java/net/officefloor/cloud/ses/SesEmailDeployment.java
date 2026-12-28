@@ -2,6 +2,7 @@ package net.officefloor.cloud.ses;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AfterDeploymentType;
@@ -126,10 +127,14 @@ public class SesEmailDeployment {
 		try (Route53Client route53 = context
 				.configure(Route53Client.builder().httpClientBuilder(UrlConnectionHttpClient.builder())).build()) {
 			String zoneName = domain + ".";
-			HostedZone zone = route53.listHostedZonesByName((request) -> request.dnsName(domain)).hostedZones().stream()
+			Optional<HostedZone> found = route53.listHostedZonesByName((request) -> request.dnsName(domain)).hostedZones().stream()
 					.filter((candidate) -> candidate.name().equalsIgnoreCase(zoneName)
 							|| candidate.name().equalsIgnoreCase(domain))
-					.findFirst()
+					.findFirst();
+			if (found.isEmpty() && context.getEndpoint().isPresent()) {
+				return; // run locally, where the domain's zone is not made and no email leaves
+			}
+			HostedZone zone = found
 					.orElseThrow(() -> new IllegalStateException("No Route 53 hosted zone for " + domain));
 			for (String token : tokens) {
 				route53.changeResourceRecordSets((request) -> request.hostedZoneId(zone.id())

@@ -1,7 +1,10 @@
 package net.officefloor.cloud.cloudformation;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 import com.sun.net.httpserver.HttpHandler;
 
@@ -38,6 +41,17 @@ public interface LocalStandInType {
 		 * @return Environment variables.
 		 */
 		Map<String, String> getEnvironment();
+
+		/**
+		 * Obtains the messages the application sent people, such as emails, when
+		 * the stand in catches them. They are of this run only.
+		 *
+		 * @return Gives the messages sent so far, in any order. Empty when the
+		 *         stand in catches none.
+		 */
+		default Optional<Supplier<List<LocalMessage>>> getMessages() {
+			return Optional.empty();
+		}
 
 		@Override
 		default void close() throws Exception {

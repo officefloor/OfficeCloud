@@ -102,6 +102,7 @@ public class EmailSenderManagedObjectSourceTest {
 				"arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/example.org"),
 				template.getStatements().get(0).getResource(), "From this identity only");
 		assertEquals(Set.of("ses-suppression", "ses-dkim:example.org"), template.getAfterDeployments().keySet());
+		assertEquals(Set.of("ses-mailbox"), template.getLocalStandIns().keySet(), "Caught when run locally");
 	}
 
 	@Test

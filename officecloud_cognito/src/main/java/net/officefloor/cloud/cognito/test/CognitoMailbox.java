@@ -4,7 +4,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -76,6 +78,11 @@ public class CognitoMailbox implements AutoCloseable {
 	private static final String LOGGING_POLICY = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole";
 
 	private final Set<String> read = new HashSet<>();
+
+	/**
+	 * Emails sent, by the id of their log event.
+	 */
+	private final Map<String, Email> sent = new LinkedHashMap<>();
 
 	/**
 	 * Instantiate, creating the key, role and function in the emulator.
@@ -208,39 +215,53 @@ public class CognitoMailbox implements AutoCloseable {
 	/**
 	 * An email Cognito sent.
 	 *
+	 * @param id       Id of the email.
 	 * @param username User name, as Cognito knows the user.
+	 * @param address  Address it is to, or the user name when Cognito gives none.
 	 * @param kind     What it is for, such as <code>ForgotPassword</code>.
 	 * @param code     Code, or temporary password.
+	 * @param sent     When sent, in milliseconds since the epoch.
 	 */
-	public static record Email(String username, String kind, String code) {
+	public static record Email(String id, String username, String address, String kind, String code, long sent) {
+
+		/**
+		 * Never the code.
+		 */
+		@Override
+		public String toString() {
+			return "Email[" + this.kind + " " + this.id + "]";
+		}
 	}
 
 	/**
-	 * Obtains every email Cognito sent, oldest first.
+	 * Obtains every email Cognito sent, oldest first. Each is decrypted once, so
+	 * this may be asked often.
 	 *
 	 * @return {@link Email} instances.
 	 */
-	public List<Email> emails() {
-		List<Email> emails = new ArrayList<>();
+	public synchronized List<Email> emails() {
 		try {
 			for (FilteredLogEvent event : this.logs
 					.filterLogEvents((request) -> request.logGroupName("/aws/lambda/" + this.functionName))
 					.events()) {
 				String message = event.message();
-				if (!message.startsWith(LOG_PREFIX)) {
+				if (!message.startsWith(LOG_PREFIX) || this.sent.containsKey(event.eventId())) {
 					continue;
 				}
 				JsonNode email = mapper.readTree(message.substring(LOG_PREFIX.length()));
+				String username = email.path("userName").asString();
 				String trigger = email.path("triggerSource").asString();
-				emails.add(new Email(email.path("userName").asString(),
+				this.sent.put(event.eventId(), new Email(event.eventId(), username,
+						email.path("request").path("userAttributes").path("email").asString(username),
 						trigger.startsWith("CustomEmailSender_") ? trigger.substring("CustomEmailSender_".length())
 								: trigger,
-						EncryptedCode.decrypt(email.path("request").path("code").asString(), this.kms)));
+						EncryptedCode.decrypt(email.path("request").path("code").asString(), this.kms),
+						event.timestamp()));
 			}
 		} catch (ResourceNotFoundException ex) {
 			// No email yet
 		}
-		return emails;
+		return new ArrayList<>(this.sent.values());
 	}
 
 	@Override

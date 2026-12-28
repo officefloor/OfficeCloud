@@ -1,10 +1,12 @@
 package net.officefloor.cloud.ses;
 
+import java.util.Map;
 import java.util.function.Supplier;
 
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.cloud.email.EmailSender;
+import net.officefloor.cloud.ses.test.SesLocalMailbox;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.ManagedObject;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectExecuteContext;
@@ -105,6 +107,9 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 			default:
 				throw new IllegalArgumentException(PROPERTY_VERIFY + " must be domain or address, not " + verify);
 			}
+
+			// Run locally, emails are caught rather than sent
+			this.deployment.getTemplate().localStandIn(SesLocalMailbox.TYPE, SesLocalMailbox.TYPE, Map.of());
 		}
 	}
 

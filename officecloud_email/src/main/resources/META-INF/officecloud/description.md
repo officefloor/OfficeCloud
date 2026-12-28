@@ -45,6 +45,10 @@ answered by:
 
 %{snippet|id=failed|file=src/test/java/net/officefloor/cloud/email/example/HandleEmailFailed.java}
 
+## Trying it
+
+Run locally, every email is caught on the person's computer and nobody receives it, whoever it is to. The person reads them by pressing Show messages in Office Assistant, where each shows as it will look. Read them yourself with OfficeBuild's `messages`, to check an email was sent and says what it should.
+
 ## Before email reaches people
 
 * SES sends only once the domain is verified, through three records in the domain's DNS. Deploying adds them for the application's own domain, or any other in the account's Route 53 with `route53` set to `true`. Otherwise the person adds them at their DNS provider, which SES's console lists, or sets `verify` to `address` and follows the link SES emails.
