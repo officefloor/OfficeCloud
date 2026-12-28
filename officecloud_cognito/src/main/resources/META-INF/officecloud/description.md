@@ -38,6 +38,7 @@ Every way of signing in shares these, under `/api/auth`. Call each with `send` i
 | --- | --- |
 | `GET /api/auth/me` | The person signed in, `{"subject", "username", "groups"}`, with their `email`, `emailVerified`, `name`, `givenName`, `familyName` and `phone`, each left out when not known, or `401` when no one is. The front end knows it is signed in when this answers `200` |
 | `POST /api/auth/logout` | Signs out |
+| `DELETE /api/auth/users/{username}` | An administrator removes a person's account. Answers `204`, `403` without the role, `404` when there is no such account, or `409` for their own |
 
 Each way of signing in adds its own, as its guide says.
 
@@ -67,6 +68,22 @@ It is the first step of its API path, `api/my/orders.GET.yml`, naming the applic
 Give a role to let only some people in. Anyone signed in without the role is answered `403`.
 
 %{snippet|id=admin|file=src/test/java/net/officefloor/cloud/cognito/example/ApproveOrder.java}
+
+## Deleting a person
+
+An application where an administrator deletes a person must also remove their account. Otherwise they can still sign in, and their email can not be used to sign up again. Removing it also ends their sign ins on every device, at once.
+
+Where the application keeps anything of the person, such as their name or bookings, do both in the one step, so neither is left behind:
+
+%{snippet|id=remove|file=src/test/java/net/officefloor/cloud/cognito/example/RemoveMember.java}
+
+Where it keeps nothing of them, call `DELETE /api/auth/users/{username}` from the page.
+
+* The user name is the one `CognitoClaims` gives as `getUsername()`, also for a person who signs in through a provider. Keep it with the application's data of the person, so the page listing people has it.
+* Never call Cognito for this yourself.
+* An administrator can not remove themselves, so there is always one. Leave the button out beside their own name.
+* Ask before deleting, saying they will no longer be able to sign in and it can not be undone.
+* A person who may sign themselves up, or signs in through a provider, may do so again, as a new person with none of what was kept. Tell the person building the application so.
 
 ## Trying it locally
 

@@ -15,6 +15,9 @@ import java.util.Optional;
 
 import net.officefloor.cloud.cognito.provider.SignInProvider;
 import net.officefloor.cloud.store.KeyValueStore;
+import net.officefloor.web.security.HttpAccessControl;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminGetUserResponse;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoundException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -120,6 +123,33 @@ public class CognitoSessions {
 	 * uses the access token, and leaving the ID token out keeps a session within 4 KB, so a strongly consistent read of
 	 * it costs one DynamoDB read unit rather than two.
 	 */
+
+	/**
+	 * Prefix of the key kept for a removed person, by their subject. It has a
+	 * character no session id has.
+	 */
+	private static final String REMOVED_PREFIX = "removed:";
+
+	/**
+	 * What became of removing a person.
+	 */
+	public static enum Removal {
+
+		/**
+		 * The person's account is removed, and their sessions ended.
+		 */
+		REMOVED,
+
+		/**
+		 * There is no such account.
+		 */
+		NOT_FOUND,
+
+		/**
+		 * It is the account of the person asking, so is left as it was.
+		 */
+		YOURSELF
+	}
 
 	/**
 	 * Generates session ids.
@@ -790,6 +820,9 @@ public class CognitoSessions {
 				|| (readTime(values, LAST_USED_AT) + this.idleTimeout.getSeconds() <= now)) {
 			return Optional.empty();
 		}
+		if (this.isRemoved(values)) {
+			return Optional.empty();
+		}
 		try {
 			// Checked by the application before it was kept
 			CognitoClaims claims = readClaims(values);
@@ -839,6 +872,82 @@ public class CognitoSessions {
 	}
 
 	/**
+	 * <p>
+	 * Removes a person's account from Cognito, and ends their sessions on every
+	 * device. Their email may then be used to sign up again, as a new person with
+	 * another subject. A person who signed in through a provider, such as Google,
+	 * is removed the same, by the user name they have here.
+	 * <p>
+	 * The signed in user must have the administrator role, from
+	 * {@link CognitoLogin#getAdminRole()}, and can not remove themselves, so there
+	 * is always an administrator.
+	 * <p>
+	 * What the application keeps of the person is for the application to remove.
+	 *
+	 * @param caller   {@link HttpAccessControl} of the signed in user removing.
+	 * @param username User name.
+	 * @return {@link Removal}.
+	 * @throws NotPermittedException If the signed in user does not have the
+	 *                               administrator role.
+	 */
+	public Removal removePerson(HttpAccessControl caller, String username) throws NotPermittedException {
+		String role = this.login.getAdminRole();
+		if ((caller == null) || (!caller.inRole(role))) {
+			throw new NotPermittedException(role);
+		}
+		if ((username == null) || username.isBlank()) {
+			return Removal.NOT_FOUND;
+		}
+
+		// Obtain the person, by the subject no other person ever has
+		AdminGetUserResponse person;
+		try {
+			person = this.login.getClient().adminGetUser(
+					(request) -> request.userPoolId(this.login.getUserPoolId()).username(username));
+		} catch (UserNotFoundException ex) {
+			return Removal.NOT_FOUND;
+		}
+		String subject = person.userAttributes().stream().filter((attribute) -> "sub".equals(attribute.name()))
+				.map((attribute) -> attribute.value()).findFirst()
+				.orElseThrow(() -> new IllegalStateException("Cognito gave a person without a subject"));
+		if (subject.equals(caller.getPrincipal().getName())) {
+			return Removal.YOURSELF;
+		}
+
+		// End the sessions first, so none outlives the account. Kept as long as
+		// any session may last.
+		String removedKey = REMOVED_PREFIX + subject;
+		this.store.put(removedKey, Map.of("removed", "true"), this.clock.instant().plus(SESSION_DURATION));
+		try {
+			this.login.getClient().adminDeleteUser((request) -> request.userPoolId(this.login.getUserPoolId())
+					.username(person.username()));
+		} catch (UserNotFoundException ex) {
+			// Removed by another at the same time
+		} catch (RuntimeException ex) {
+			this.store.delete(removedKey); // still has the account, so may sign in
+			throw ex;
+		}
+		return Removal.REMOVED;
+	}
+
+	/**
+	 * Indicates whether the person of the session has been removed. Cognito
+	 * refuses to refresh their tokens, but only once the access token expires.
+	 *
+	 * @param values Session values.
+	 * @return <code>true</code> if removed.
+	 */
+	private boolean isRemoved(Map<String, String> values) {
+		String subject;
+		try {
+			subject = readClaims(values.get(ACCESS_TOKEN)).getSubject();
+		} catch (IllegalArgumentException ex) {
+			return false; // refused as the user is checked
+		}
+		return this.store.get(REMOVED_PREFIX + subject).isPresent();
+	}
+
+	/**
 	 * Obtains the current session values, refreshing the tokens if needed.
 	 *
 	 * @param sessionToken Session token from the cookie.
@@ -860,6 +969,12 @@ public class CognitoSessions {
 		long sessionExpiresAt = readTime(values, SESSION_EXPIRES_AT);
 		long lastUsedAt = readTime(values, LAST_USED_AT);
 		if ((sessionExpiresAt <= now) || (lastUsedAt + this.idleTimeout.getSeconds() <= now)) {
+			this.store.delete(session.storeKey);
+			return Optional.empty();
+		}
+
+		// Determine if the person has been removed since
+		if (this.isRemoved(values)) {
 			this.store.delete(session.storeKey);
 			return Optional.empty();
 		}

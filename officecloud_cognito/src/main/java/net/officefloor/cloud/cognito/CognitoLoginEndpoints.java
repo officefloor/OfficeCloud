@@ -14,11 +14,13 @@ import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
 import net.officefloor.web.HttpPathParameter;
 import net.officefloor.web.security.HttpAccess;
+import net.officefloor.web.security.HttpAccessControl;
 
 /**
  * <p>
  * Sign in endpoints every way of signing in shares: the person signed in,
- * signing out, and signing in through a third party, such as Google. Added
+ * signing out, signing in through a third party, such as Google, and an
+ * administrator removing a person's account. Added
  * under a base path by {@link CognitoHttpSecurity#addLoginEndpoints}, beside
  * those of each {@link SignInPlugIn}.
  * <p>
@@ -155,6 +157,36 @@ public class CognitoLoginEndpoints {
 	@HttpAccess
 	public void me(CognitoClaims user, ServerHttpConnection connection) throws IOException {
 		SignInHttp.sendUser(connection, user, user.getGroups());
+	}
+
+	/**
+	 * <code>DELETE users/{username}</code>: removes a person's account, and ends
+	 * their sessions on every device. The signed in user must have the
+	 * administrator role, <code>admin</code> unless configured otherwise. Answers
+	 * <code>204</code>, <code>401</code> if not signed in, <code>403</code>
+	 * without the role, <code>404</code> if there is no such account, or
+	 * <code>409</code> if it is their own.
+	 *
+	 * @param username   User name.
+	 * @param caller     {@link HttpAccessControl} of the signed in user.
+	 * @param connection {@link ServerHttpConnection}.
+	 * @param sessions   {@link CognitoSessions}.
+	 * @throws IOException If fails to write the response.
+	 */
+	public void removeUser(@HttpPathParameter("username") String username, HttpAccessControl caller,
+			ServerHttpConnection connection, CognitoSessions sessions) throws IOException {
+		CognitoSessions.Removal removal;
+		try {
+			removal = sessions.removePerson(caller, username);
+		} catch (NotPermittedException ex) {
+			SignInHttp.sendError(connection, HttpStatus.FORBIDDEN, "Not permitted");
+			return;
+		}
+		switch (removal) {
+		case REMOVED -> SignInHttp.sendNoContent(connection);
+		case NOT_FOUND -> SignInHttp.sendError(connection, HttpStatus.NOT_FOUND, "No such account");
+		case YOURSELF -> SignInHttp.sendError(connection, HttpStatus.CONFLICT, "You can not remove your own account");
+		}
 	}
 
 	/*

@@ -214,7 +214,8 @@ public class CognitoHttpSecurity {
 
 	/**
 	 * Adds the endpoints shared by every way of signing in: signing out, the
-	 * person signed in, and the code flow through a provider. So a
+	 * person signed in, the code flow through a provider, and an administrator
+	 * removing a person's account. So a
 	 * {@link SignInPlugIn}'s own are checked against them.
 	 *
 	 * @param endpoints {@link SignInEndpoints}.
@@ -224,6 +225,7 @@ public class CognitoHttpSecurity {
 		endpoints.endpoint("GET", "/me", CognitoLoginEndpoints.class, "me");
 		endpoints.endpoint("GET", "/login/{provider}", CognitoLoginEndpoints.class, "signIn");
 		endpoints.endpoint("GET", "/callback", CognitoLoginEndpoints.class, "callback");
+		endpoints.endpoint("DELETE", "/users/{username}", CognitoLoginEndpoints.class, "removeUser");
 	}
 
 	/**

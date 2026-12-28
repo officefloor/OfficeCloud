@@ -70,6 +70,8 @@ public class CognitoLoginTest {
 
 	private static final String PLAIN = "plain-user";
 
+	private static final String LEAVER = "leaver";
+
 	private static final String PASSWORD = "Local-Passw0rd!";
 
 	private static final String SESSIONS_TABLE = "test_sessions";
@@ -90,7 +92,7 @@ public class CognitoLoginTest {
 	@RegisterExtension
 	@Order(3)
 	static final CognitoExtension cognito = new CognitoExtension(emulator, secrets).user(ADMIN, PASSWORD, "admin")
-			.user(PLAIN, PASSWORD).callbackUrl("https://" + HOST + "/auth/callback")
+			.user(PLAIN, PASSWORD).user(LEAVER, PASSWORD).callbackUrl("https://" + HOST + "/auth/callback")
 			.signInProvider(new TestProviderSignIn());
 
 	private static MockHttpServer server;
@@ -280,6 +282,71 @@ public class CognitoLoginTest {
 		assertNotEquals(first, second, "Should be a new session id");
 		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", first).getStatus(), "Old session should end");
 		assertEquals(HttpStatus.OK, get("/auth/me", second).getStatus());
+	}
+
+	@UsesAwsEmulatorTest
+	public void removesPerson() throws Exception {
+		cognito.getClient().adminUpdateUserAttributes((request) -> request.userPoolId(cognito.getUserPoolId())
+				.username(LEAVER).userAttributes((attribute) -> attribute.name("email").value("leaver@example.com"),
+						(attribute) -> attribute.name("email_verified").value("true")));
+		String subject = CognitoSessions.readClaims(accessToken(sessionId(LEAVER))).getSubject();
+
+		// Signed in on two devices, and another person on theirs
+		String phone = sessionId(LEAVER);
+		String laptop = sessionId(LEAVER);
+		String other = sessionId(PLAIN);
+		assertEquals(HttpStatus.OK, get("/auth/me", phone).getStatus());
+		assertEquals(HttpStatus.OK, get("/auth/me", laptop).getStatus());
+
+		// Removed, so signed out of both at once, though the access tokens last
+		MockHttpResponse removed = remove(LEAVER, sessionId(ADMIN));
+		assertEquals(HttpStatus.NO_CONTENT, removed.getStatus(), removed.getEntity(StandardCharsets.UTF_8));
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", phone).getStatus());
+		assertEquals(HttpStatus.UNAUTHORIZED, get("/auth/me", laptop).getStatus());
+		assertTrue(store().get(CognitoSessions.getStoreKey(phone)).isEmpty(), "Session should be removed");
+		assertEquals(HttpStatus.OK, get("/auth/me", other).getStatus(), "Others stay signed in");
+		assertEquals(HttpStatus.NOT_FOUND, remove(LEAVER, sessionId(ADMIN)).getStatus(), "Already removed");
+
+		// The email and user name are free again, for a new person
+		addPerson(LEAVER, "leaver@example.com");
+		String again = sessionId(LEAVER);
+		assertEquals(HttpStatus.OK, get("/auth/me", again).getStatus());
+		assertNotEquals(subject, CognitoSessions.readClaims(accessToken(again)).getSubject());
+	}
+
+	@UsesAwsEmulatorTest
+	public void removingPersonRefused() throws Exception {
+		assertEquals(HttpStatus.UNAUTHORIZED,
+				server.send(MockHttpServer.mockRequest("/auth/users/" + PLAIN).method(HttpMethod.DELETE)).getStatus());
+		assertEquals(HttpStatus.FORBIDDEN, remove(ADMIN, sessionId(PLAIN)).getStatus(), "Not an administrator");
+		assertEquals(HttpStatus.NOT_FOUND, remove("no-such-person", sessionId(ADMIN)).getStatus());
+
+		// From another site
+		assertEquals(HttpStatus.UNAUTHORIZED,
+				server.send(MockHttpServer.mockRequest("/auth/users/" + PLAIN).method(HttpMethod.DELETE)
+						.header("Sec-Fetch-Site", "cross-site")
+						.cookie(CognitoSessions.SESSION_COOKIE, sessionId(ADMIN))).getStatus());
+
+		// Never themselves, so there is always an administrator
+		String admin = sessionId(ADMIN);
+		assertEquals(HttpStatus.CONFLICT, remove(ADMIN, admin).getStatus());
+		assertEquals(HttpStatus.OK, get("/auth/me", admin).getStatus());
+		assertEquals(HttpStatus.OK, get("/auth/me", sessionId(PLAIN)).getStatus(), "None removed");
+	}
+
+	private static MockHttpResponse remove(String username, String sessionId) {
+		return server.send(MockHttpServer.mockRequest("/auth/users/" + username).method(HttpMethod.DELETE)
+				.header("Sec-Fetch-Site", "same-origin").cookie(CognitoSessions.SESSION_COOKIE, sessionId));
+	}
+
+	private static void addPerson(String username, String email) {
+		cognito.getClient()
+				.adminCreateUser((request) -> request.userPoolId(cognito.getUserPoolId()).username(username)
+						.messageAction("SUPPRESS")
+						.userAttributes((attribute) -> attribute.name("email").value(email),
+								(attribute) -> attribute.name("email_verified").value("true")));
+		cognito.getClient().adminSetUserPassword((request) -> request.userPoolId(cognito.getUserPoolId())
+				.username(username).password(PASSWORD).permanent(true));
 	}
 
 	@UsesAwsEmulatorTest

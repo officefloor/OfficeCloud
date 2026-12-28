@@ -201,7 +201,8 @@ public class CognitoUserPoolDeployment {
 		// Running application's ids, and its least access
 		template.setting(userPoolIdSetting(name), poolRef);
 		template.setting(clientIdSetting(name), CloudFormationTemplate.ref(clientId));
-		template.allow(List.of("cognito-idp:AdminCreateUser"), CloudFormationTemplate.getAtt(poolId, "Arn"));
+		template.allow(List.of("cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser",
+				"cognito-idp:AdminDeleteUser"), CloudFormationTemplate.getAtt(poolId, "Arn"));
 
 		// Secret copied from the app client once it exists
 		template.requireSecret(options.clientSecretName, CloudFormationTemplate.SecretSource.AFTER_DEPLOYMENT,
