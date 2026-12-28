@@ -1,6 +1,7 @@
 package net.officefloor.cloud.lambda;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -147,8 +148,8 @@ public class LambdaDeploymentTest {
 		local.removeAll(template.getNotRunLocally());
 		assertEquals(java.util.Set.of(LambdaDeployment.logGroupId("app"), LambdaDeployment.roleId("app"),
 				"TableLambdaItems", "BucketFiles", "BucketFilesPolicy"), local);
-		assertTrue(template.getNotRunLocally().containsAll(java.util.List.of("FunctionApp", "UrlApp",
-				"PermissionUrlApp", "PermissionInvokeApp", "OriginAccessApp", "Distribution")));
+		assertTrue(template.getNotRunLocally().containsAll(java.util.List.of("FunctionApp", "VersionApp", "AliasApp", "KeepApp", "PermissionKeepApp",
+				"UrlApp", "PermissionUrlApp", "PermissionInvokeApp", "OriginAccessApp", "Distribution")));
 
 		// Stacks in us-east-1 are all hosting
 		for (CloudFormationTemplate stack : template.getStacks().values()) {
@@ -164,6 +165,7 @@ public class LambdaDeploymentTest {
 		for (String permission : new String[] { "PermissionUrlApp", "PermissionInvokeApp" }) {
 			JsonNode properties = resources.path(permission).path("Properties");
 			assertEquals("cloudfront.amazonaws.com", properties.path("Principal").asString(), permission);
+			assertEquals("AliasApp", properties.path("FunctionName").path("Ref").asString(), "On the alias");
 			assertEquals("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}",
 					properties.path("SourceArn").path("Fn::Sub").asString(), permission);
 		}
@@ -174,6 +176,59 @@ public class LambdaDeploymentTest {
 		JsonNode access = resources.path("OriginAccessApp").path("Properties").path("OriginAccessControlConfig");
 		assertEquals("lambda", access.path("OriginAccessControlOriginType").asString());
 		assertEquals("always", access.path("SigningBehavior").asString());
+	}
+
+	@Test
+	public void resumedFromSnapshot() {
+		JsonNode resources = json(compile()).path("Resources");
+		assertEquals("PublishedVersions", resources.path("FunctionApp").path("Properties").path("SnapStart")
+				.path("ApplyOn").asString());
+
+		// Version, published with its snapshot
+		JsonNode version = resources.path("VersionApp");
+		assertEquals("AWS::Lambda::Version", version.path("Type").asString());
+		assertEquals("FunctionApp", version.path("Properties").path("FunctionName").path("Ref").asString());
+		JsonNode description = version.path("Properties").path("Description").path("Fn::Join").path(1);
+		assertEquals(16, description.path(0).asString().length(), "Hash of the function's properties");
+		java.util.List<String> named = new java.util.ArrayList<>();
+		for (int i = 1; i < description.size(); i++) {
+			named.add(description.path(i).path("Ref").asString());
+		}
+		assertTrue(named.contains(LambdaDeployment.codeKeyParameter("app")), "Changes with the code: " + named);
+
+		// Alias that is live, on the version, called by CloudFront through its URL
+		JsonNode alias = resources.path("AliasApp").path("Properties");
+		assertEquals(LambdaDeployment.ALIAS, alias.path("Name").asString());
+		assertEquals("VersionApp", alias.path("FunctionVersion").path("Fn::GetAtt").path(0).asString());
+		assertEquals("Version", alias.path("FunctionVersion").path("Fn::GetAtt").path(1).asString());
+		JsonNode url = resources.path("UrlApp");
+		assertEquals(LambdaDeployment.ALIAS, url.path("Properties").path("Qualifier").asString());
+		assertEquals("AliasApp", url.path("DependsOn").path(0).asString());
+	}
+
+	@Test
+	public void snapshotKept() {
+		JsonNode resources = json(compile()).path("Resources");
+		JsonNode rule = resources.path("KeepApp");
+		assertEquals("AWS::Events::Rule", rule.path("Type").asString());
+		assertEquals(LambdaDeployment.KEEP_SCHEDULE, rule.path("Properties").path("ScheduleExpression").asString());
+		assertEquals("AliasApp",
+				rule.path("Properties").path("Targets").path(0).path("Arn").path("Ref").asString(), "Calls the alias");
+		JsonNode permission = resources.path("PermissionKeepApp").path("Properties");
+		assertEquals("events.amazonaws.com", permission.path("Principal").asString());
+		assertEquals("AliasApp", permission.path("FunctionName").path("Ref").asString());
+		assertEquals("KeepApp", permission.path("SourceArn").path("Fn::GetAtt").path(0).asString());
+	}
+
+	@Test
+	public void versionChangesWithSettings() {
+		String first = json(compile()).path("Resources").path("VersionApp").path("Properties").path("Description")
+				.toString();
+		assertEquals(first, json(compile()).path("Resources").path("VersionApp").path("Properties")
+				.path("Description").toString(), "Same settings, same version");
+		String changed = json(compile(LambdaDeployment.PROPERTY_MEMORY, "1024")).path("Resources").path("VersionApp")
+				.path("Properties").path("Description").toString();
+		assertNotEquals(first, changed, "New version for new settings");
 	}
 
 	@Test
@@ -267,6 +322,74 @@ public class LambdaDeploymentTest {
 		JsonNode config = json(template).path("Resources").path("Distribution").path("Properties")
 				.path("DistributionConfig");
 		assertEquals("InputEdgeFirstWebAclArn", config.path("WebACLId").path("Ref").asString());
+	}
+
+	@Test
+	public void atItsOwnDomain() {
+		CloudFormationTemplate template = compile(FrontDoor.PROPERTY_DOMAIN, "Bloom-Shop.com",
+				FrontDoor.PROPERTY_HOSTED_ZONE, "/hostedzone/Z0123456789ABCDEFGHIJ");
+
+		// Its certificate from us-east-1, checked through the domain's hosted zone
+		JsonNode first = stack(template, FrontDoor.EDGE_FIRST_STACK);
+		JsonNode certificate = first.path("Resources").path(FrontDoor.CERTIFICATE);
+		assertEquals("AWS::CertificateManager::Certificate", certificate.path("Type").asString());
+		assertEquals("bloom-shop.com", certificate.path("Properties").path("DomainName").asString());
+		assertEquals("DNS", certificate.path("Properties").path("ValidationMethod").asString());
+		assertEquals("Z0123456789ABCDEFGHIJ", certificate.path("Properties").path("DomainValidationOptions").path(0)
+				.path("HostedZoneId").asString());
+		assertEquals(FrontDoor.CERTIFICATE, first.path("Outputs").path(FrontDoor.CERTIFICATE_ARN_OUTPUT).path("Value")
+				.path("Ref").asString());
+
+		// The distribution answering at it, with the records sending it there
+		JsonNode main = json(template);
+		JsonNode config = main.path("Resources").path(FrontDoor.DISTRIBUTION).path("Properties")
+				.path("DistributionConfig");
+		assertEquals("bloom-shop.com", config.path("Aliases").path(0).asString());
+		assertEquals("sni-only", config.path("ViewerCertificate").path("SslSupportMethod").asString());
+		assertTrue(config.path("ViewerCertificate").path("AcmCertificateArn").has("Ref"),
+				config.path("ViewerCertificate").toString());
+		for (String[] record : new String[][] { { FrontDoor.DOMAIN_RECORD, "A" }, { FrontDoor.DOMAIN_RECORD_IPV6, "AAAA" } }) {
+			JsonNode properties = main.path("Resources").path(record[0]).path("Properties");
+			assertEquals(record[1], properties.path("Type").asString());
+			assertEquals("Z0123456789ABCDEFGHIJ", properties.path("HostedZoneId").asString());
+			assertEquals(FrontDoor.CLOUDFRONT_HOSTED_ZONE, properties.path("AliasTarget").path("HostedZoneId").asString());
+		}
+		assertEquals("https://bloom-shop.com",
+				main.path("Outputs").path(FrontDoor.ADDRESS_OUTPUT).path("Value").asString());
+
+		// All hosting, so left out when run locally
+		for (String id : new String[] { FrontDoor.DOMAIN_RECORD, FrontDoor.DOMAIN_RECORD_IPV6 }) {
+			assertFalse(template.getResources().get(id).isRunLocally(), id);
+		}
+		assertFalse(template.getStacks().get(FrontDoor.EDGE_FIRST_STACK).getResources().get(FrontDoor.CERTIFICATE)
+				.isRunLocally());
+	}
+
+	@Test
+	public void domainKeptInItsSettingsFile() {
+		Map<String, String> file = Map.of(LambdaDeployment.DOMAIN_SETTING, "bloom-shop.com",
+				LambdaDeployment.HOSTED_ZONE_SETTING, "Z0123456789ABCDEFGHIJ");
+		assertEquals("officecloud/lambda.properties", LambdaDeployment.SETTINGS_FILE);
+		assertEquals(new FrontDoor.Domain("bloom-shop.com", "Z0123456789ABCDEFGHIJ"), new LambdaDeployment.Configuration(
+				new net.officefloor.frame.impl.construct.source.SourcePropertiesImpl(), file).domain);
+
+		// A property given overrides it
+		net.officefloor.frame.impl.construct.source.SourcePropertiesImpl properties = new net.officefloor.frame.impl.construct.source.SourcePropertiesImpl();
+		properties.addProperty(FrontDoor.PROPERTY_DOMAIN, "");
+		assertNull(new LambdaDeployment.Configuration(properties, file).domain, "Overridden");
+		assertNull(new LambdaDeployment.Configuration(new net.officefloor.frame.impl.construct.source.SourcePropertiesImpl(),
+				Map.of()).domain, "None");
+	}
+
+	@Test
+	public void domainMustBeValid() {
+		for (String[] given : new String[][] { { "https://bloom-shop.com", "Z0123" }, { "bloom shop", "Z0123" },
+				{ "bloom-shop.com", "" }, { "bloom-shop.com", "not-a-zone" } }) {
+			IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+					() -> FrontDoor.Domain.parse(given[0], given[1]), given[0] + " " + given[1]);
+			assertTrue(failure.getMessage().startsWith("Property officecloud.domain"), failure.getMessage());
+		}
+		assertNull(FrontDoor.Domain.parse(" ", null), "None");
 	}
 
 	@Test

@@ -100,6 +100,9 @@ public class ComponentDefinition {
 			if (!entry.getValue().isRunLocally()) {
 				resource.put("Local", false);
 			}
+			if (entry.getValue().isKept()) {
+				resource.put("Kept", true);
+			}
 			resources.put(entry.getKey(), resource);
 		}
 		definition.put("Resources", resources);
@@ -128,8 +131,14 @@ public class ComponentDefinition {
 		}
 		List<Object> secrets = new ArrayList<>();
 		for (CloudFormationTemplate.SecretRequirement secret : template.getSecrets()) {
-			secrets.add(Map.of("Name", secret.getName(), "Source", secret.getSource().name(), "Description",
-					secret.getDescription()));
+			Map<String, Object> saved = new LinkedHashMap<>();
+			saved.put("Name", secret.getName());
+			saved.put("Source", secret.getSource().name());
+			saved.put("Description", secret.getDescription());
+			if (secret.getLocal() != null) {
+				saved.put("Local", secret.getLocal().name());
+			}
+			secrets.add(saved); // the definition's own component, so not named
 		}
 		definition.put("Secrets", secrets);
 
@@ -173,6 +182,24 @@ public class ComponentDefinition {
 			seeds.add(saved);
 		}
 		definition.put("Seeds", seeds);
+
+		// Stand ins started when run locally, as data
+		List<Object> standIns = new ArrayList<>();
+		for (LocalStandIn standIn : template.getLocalStandIns().values()) {
+			Map<String, Object> saved = standIn.save();
+			saved.remove("Component"); // the definition's own
+			standIns.add(saved);
+		}
+		definition.put("LocalStandIns", standIns);
+
+		// Ways an administrator of the live application is made, as data
+		List<Object> ways = new ArrayList<>();
+		for (AdministratorWay way : template.getAdministratorWays().values()) {
+			Map<String, Object> saved = way.save();
+			saved.remove("Component"); // the definition's own
+			ways.add(saved);
+		}
+		definition.put("AdministratorWays", ways);
 
 		// Where sessions are looked in when run locally, as data
 		List<Object> lookups = new ArrayList<>();
@@ -315,6 +342,9 @@ public class ComponentDefinition {
 				if (Boolean.FALSE.equals(resource.get("Local"))) {
 					added.notRunLocally();
 				}
+				if (Boolean.TRUE.equals(resource.get("Kept"))) {
+					added.kept();
+				}
 			}
 			for (Object item : (List<Object>) this.definition.getOrDefault("Statements", List.of())) {
 				Map<String, Object> statement = (Map<String, Object>) item;
@@ -344,9 +374,11 @@ public class ComponentDefinition {
 			}
 			for (Object item : (List<Object>) this.definition.getOrDefault("Secrets", List.of())) {
 				Map<String, Object> secret = (Map<String, Object>) item;
+				Object local = secret.get("Local");
 				template.requireSecret((String) secret.get("Name"),
 						CloudFormationTemplate.SecretSource.valueOf((String) secret.get("Source")),
-						(String) secret.get("Description"));
+						(String) secret.get("Description"),
+						(local instanceof String) ? CloudFormationTemplate.LocalSecret.valueOf((String) local) : null);
 			}
 			for (Map.Entry<String, Object> part : ((Map<String, Object>) this.definition.getOrDefault("Parts",
 					Map.of())).entrySet()) {
@@ -362,6 +394,12 @@ public class ComponentDefinition {
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("Seeds", List.of())) {
 				template.seed(Seed.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("LocalStandIns", List.of())) {
+				template.localStandIn(LocalStandIn.load((Map<String, Object>) saved, this.component));
+			}
+			for (Object saved : (List<Object>) this.definition.getOrDefault("AdministratorWays", List.of())) {
+				template.administratorWay(AdministratorWay.load((Map<String, Object>) saved, this.component));
 			}
 			for (Object saved : (List<Object>) this.definition.getOrDefault("SessionLookups", List.of())) {
 				template.sessionLookup(SessionLookup.load((Map<String, Object>) saved, this.component));

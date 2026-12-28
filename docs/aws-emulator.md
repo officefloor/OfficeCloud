@@ -30,7 +30,7 @@ Facts below were checked on 26 November 2026. Recheck anything that matters, as 
 | Releases | Several a day. Security fixes only in the latest release |
 | Unsupported calls | Return `501 Not Implemented`, so gaps are visible |
 | Resource endpoints | Resources such as DSQL clusters get their own port. In Docker, set `EMULATOR_LISTENER_PORT_RANGE` and publish the same range on 127.0.0.1. Ports are taken in creation order. The API does not report them |
-| Cognito | Pools, clients with secrets, password sign in, refresh, sign out and groups work. Tokens are signed and the JWKS is served at `<issuer>/.well-known/jwks.json`, with the issuer AWS's own, `https://cognito-idp.<region>.amazonaws.com/<pool>`, since 1.0.1170. Before, it named the emulator's own address. OAuth2 endpoints for hosted pages do not work yet |
+| Cognito | Pools, clients with secrets, password sign in, refresh, sign out and groups work. Tokens are signed and the JWKS is served at `<issuer>/.well-known/jwks.json`, with the issuer the emulator's own address, `https://127.0.0.1:<port>/<pool>`, before 1.0.1170 and again from 1.0.1244, and AWS's own, `https://cognito-idp.<region>.amazonaws.com/<pool>`, between. So sign in accepts either when run locally. OAuth2 endpoints for hosted pages do not work yet |
 | SQL endpoints | SQLite behind PostgreSQL's simple query protocol. Fine for `psql`. JDBC with parameters and JPA do not work yet. Shared by DSQL, RDS, Redshift and Lightsail |
 
 ## Java and the certificate
@@ -89,13 +89,29 @@ Checked by trying, on 1.0.825: a signed upload or download address from S3 is re
 So `LocalFunctionUrl.Configuration.storage` serves the emulator's S3 on the application's own origin, under `/.local/s3/`, and points the addresses the function gives out there. It passes on only the method, path, query, body and S3's own headers, never cookies. The browser then needs to trust only the local certificate. CORS and the content security policy for S3 are only checked in AWS.
 
 **Signing in through Google and others, in a browser.**
-The emulator does not serve Cognito's hosted sign in. `CognitoExtension.signInPage` sends the browser to a `LocalSignInPage` instead, served on the application's own origin through `LocalFunctionUrl.Configuration.route`. It lists the test users, and choosing one returns the browser to the application's callback with a real code for that user, as Cognito would.
+The emulator does not serve Cognito's hosted sign in. `CognitoExtension.signInPage` sends the browser to a `LocalSignInPage` instead, served on the application's own origin through `LocalFunctionUrl.Configuration.route`. It names the provider as its plug in does, by `SignInProvider.getLabel()`, such as Apple, lists the test users with their roles in a drop down that is typed in to find one by name or role, the first administrator chosen to start with, and continuing returns the browser to the application's callback with a real code for that user, as Cognito would. It is the same for every provider, so it is the base's, and a provider's plug in brings no stand in of its own.
+
+**Emails Cognito sends, such as the code to reset a password.**
+Checked by trying, on 20 December 2026: the emulator sends no email, and the code is seen nowhere. It does run Cognito's custom email sender. Given `LambdaConfig` with `CustomEmailSender` and a `KMSKeyID`, by `UpdateUserPool`, and `lambda add-permission` for `cognito-idp.amazonaws.com`, without which Cognito is refused, a forgotten password calls the function with `triggerSource` `CustomEmailSender_ForgotPassword` and the code encrypted. The installed emulator, as in OfficeAssistant's image, runs a Python function itself, with no Docker. So `CognitoLocalMailbox` in `officecloud_cognito` sets up that sender when a run signs in by password, and gives each email it was given, with its code, as a `LocalMessage`. It is a `LocalStandInType`, as Cognito's sign in page is. `UpdateUserPool` sets everything it is not given back to its default, so it gives back all the pool already has. `PasswordLocalMailboxTest` in OfficeAuthentication proves a password reset by its code.
+
+**Emails the application sends.**
+The emulator's SES sends only to verified addresses, as a new AWS account does, so most emails tried locally would be refused. So `SesLocalMailbox` in `officecloud_email` stands in for SES's call to send an email, on the application's own origin, reached through `OFFICECLOUD_LOCAL_SES`, and keeps each as a `LocalMessage`.
+
+**The messages of a local run.**
+A stand in that catches messages gives them through `LocalStandInType.Started.getMessages`, each with its kind, such as `email`. `LocalMessages` puts those of every stand in together, newest first. OfficeBuild serves them at `/.local/messages/`, a page for a developer, and `/.local/messages/list.json`, which Office Assistant's Show messages button and OfficeBuild's `messages` tool read. A new way of reaching a person, such as a text message, joins the list by its stand in giving another kind. They are of the run only, in memory.
 
 Still to check: the base image carries no licence label. If its terms matter, an image can be built from Corretto with the two Apache 2.0 parts.
+
+**The application's own domain.**
+Checked by trying, on 20 December 2026. Route 53's hosted zones work: `CreateHostedZone` gives four name servers in its delegation set, and `ChangeResourceRecordSets` keeps records. Route 53 Domains answers `CheckDomainAvailability`, with a price, `RegisterDomain` and `ListDomains`, but registering a domain makes no hosted zone, as AWS does. Certificate Manager's `RequestCertificate` gives the DNS record that checks it, yet the certificate stays `PENDING_VALIDATION` with that record added, so an `AWS::CertificateManager::Certificate` in CloudFormation waits until it runs out, and the stack rolls back. So `FrontDoor` marks the certificate and the domain's records as not run locally, as it does the distribution, and they are proven only in a real account. OfficeBuild's `Domains` finds and makes hosted zones through the emulator. A test stands in for a domain bought through Route 53 by making its hosted zone itself.
 
 **CloudFormation fidelity is low.**
 Third party tests put it at about 20 percent.
 Checked since: the resource types OfficeCloud uses deploy through the emulator's CloudFormation, so tests deploy the same template. Gaps are filled by work after deployment or by stand ins, as in open question 13 in [decisions](decisions.md).
+
+**Keeping a resource once its component is taken away.**
+Checked by trying, on 1.0.1332, 21 December 2026. `DeletionPolicy` `Retain` works: a user pool left out of a later template stays, with its tags, and `ListUserPools` finds it. But taking it back into a stack does not: a change set of type `IMPORT` for `AWS::Cognito::UserPool` wants the identifier `UserPoolName`, where AWS documents `UserPoolId`, and then reports the pool not found.
+So a resource kept, such as the user pool with its people, never leaves its stack. It is marked kept in its `Metadata`, and the deployer carries it forward from the template as deployed while a later template lacks it, so nothing is imported, on the emulator or on AWS. Only removing the application deletes it, with its stack.
 
 **Permissions are not checked.**
 The emulator never refuses a request signed with its own key.

@@ -8,6 +8,7 @@ import java.util.Map;
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
+import net.officefloor.cloud.cloudformation.ComponentSettings;
 import net.officefloor.cloud.cloudformation.EmulatorStandIn;
 import net.officefloor.cloud.cloudformation.Upload;
 import net.officefloor.cloud.cloudformation.FrontDoor;
@@ -37,6 +38,16 @@ public class LambdaDeployment {
 	 * Handler of the function.
 	 */
 	public static final String HANDLER = OfficeCloudLambda.class.getName() + "::handleRequest";
+
+	/**
+	 * Name of the alias that is live, which CloudFront calls.
+	 */
+	public static final String ALIAS = "live";
+
+	/**
+	 * How often the function is called to keep its snapshot.
+	 */
+	public static final String KEEP_SCHEDULE = "rate(7 days)";
 
 	/**
 	 * Runtime of the function.
@@ -145,8 +156,26 @@ public class LambdaDeployment {
 
 		final FrontDoor.Plan plan;
 
+		final FrontDoor.Domain domain;
+
 		Configuration(SourceProperties properties) {
+			this(properties, Map.of());
+		}
+
+		/**
+		 * Instantiate.
+		 *
+		 * @param properties {@link SourceProperties}.
+		 * @param settings   Settings of its own file, {@link #SETTINGS_FILE}, such
+		 *                   as the application's domain, which a property
+		 *                   overrides.
+		 */
+		Configuration(SourceProperties properties, Map<String, String> settings) {
 			this.plan = FrontDoor.Plan.parse(properties.getProperty(FrontDoor.PROPERTY_PLAN, "free"));
+			this.domain = FrontDoor.Domain.parse(
+					properties.getProperty(FrontDoor.PROPERTY_DOMAIN, settings.getOrDefault(DOMAIN_SETTING, "")),
+					properties.getProperty(FrontDoor.PROPERTY_HOSTED_ZONE,
+							settings.getOrDefault(HOSTED_ZONE_SETTING, "")));
 			this.name = properties.getProperty(PROPERTY_NAME,
 					defaultName(properties.getProperty(AwsDeployment.PROPERTY_COMPONENT, null))).trim();
 			if (!this.name.matches("[a-z][a-z0-9-]{0,19}")) {
@@ -266,6 +295,33 @@ public class LambdaDeployment {
 	}
 
 	/**
+	 * Describes the hosting of the application, if compiling for a deployment,
+	 * with the settings of its own file.
+	 *
+	 * @param properties {@link net.officefloor.frame.api.source.SourceContext}
+	 *                   of the OfficeFloor.
+	 */
+	static void describe(net.officefloor.frame.api.source.SourceContext properties) {
+		AwsDeployment.getCurrent().ifPresent((deployment) -> describe(deployment.getTemplate(), new Configuration(
+				properties, ComponentSettings.read(properties.getClassLoader(), SETTINGS_FILE))));
+	}
+
+	/**
+	 * Settings file of the hosting, {@link FrontDoor#SETTINGS_FILE}.
+	 */
+	public static final String SETTINGS_FILE = FrontDoor.SETTINGS_FILE;
+
+	/**
+	 * {@link FrontDoor#DOMAIN_SETTING}.
+	 */
+	public static final String DOMAIN_SETTING = FrontDoor.DOMAIN_SETTING;
+
+	/**
+	 * {@link FrontDoor#HOSTED_ZONE_SETTING}.
+	 */
+	public static final String HOSTED_ZONE_SETTING = FrontDoor.HOSTED_ZONE_SETTING;
+
+	/**
 	 * Describes the hosting of the application.
 	 *
 	 * @param template      {@link CloudFormationTemplate}.
@@ -276,6 +332,10 @@ public class LambdaDeployment {
 		String functionId = functionId(name);
 		String roleId = roleId(name);
 		String logGroupId = logGroupId(name);
+		String versionId = CloudFormationTemplate.logicalId("Version", name);
+		String aliasId = CloudFormationTemplate.logicalId("Alias", name);
+		String keepId = CloudFormationTemplate.logicalId("Keep", name);
+		String keepPermissionId = CloudFormationTemplate.logicalId("PermissionKeep", name);
 		String urlId = CloudFormationTemplate.logicalId("Url", name);
 		String accessId = CloudFormationTemplate.logicalId("OriginAccess", name);
 		String resourceName = "${AWS::StackName}-" + name;
@@ -316,22 +376,55 @@ public class LambdaDeployment {
 		if (configuration.concurrency != null) {
 			function.put("ReservedConcurrentExecutions", configuration.concurrency);
 		}
+		// Resumed from a snapshot taken once OfficeFloor is open, so the first
+		// request is quick. Only a published version has one.
+		function.put("SnapStart", Map.of("ApplyOn", "PublishedVersions"));
 		// The function, its URL and what CloudFront needs of it run locally by
 		// other means, a JVM behind a local function URL, so are left out there.
 		// Its log group and role are deployed, as the function uses them.
 		template.addResource(functionId, "AWS::Lambda::Function", function).dependsOn(logGroupId).notRunLocally();
 
+		// Version published, with its snapshot, whenever the code or settings
+		// change, as its description is given both when completed
+		Map<String, Object> version = new LinkedHashMap<>();
+		version.put("FunctionName", CloudFormationTemplate.ref(functionId));
+		template.addResource(versionId, "AWS::Lambda::Version", version).notRunLocally();
+
+		// Alias that is live, moved to each version once published
+		Map<String, Object> alias = new LinkedHashMap<>();
+		alias.put("FunctionName", CloudFormationTemplate.ref(functionId));
+		alias.put("FunctionVersion", CloudFormationTemplate.getAtt(versionId, "Version"));
+		alias.put("Name", ALIAS);
+		template.addResource(aliasId, "AWS::Lambda::Alias", alias).notRunLocally();
+
+		// Called each week, so Lambda keeps the snapshot, which it deletes after
+		// 14 days without a request. Scheduled rules are free.
+		Map<String, Object> keep = new LinkedHashMap<>();
+		keep.put("Name", CloudFormationTemplate.sub(resourceName + "-keep"));
+		keep.put("Description", "Keeps the function's snapshot, which Lambda deletes after 14 days unused");
+		keep.put("ScheduleExpression", KEEP_SCHEDULE);
+		keep.put("State", "ENABLED");
+		keep.put("Targets", List.of(Map.of("Id", "function", "Arn", CloudFormationTemplate.ref(aliasId))));
+		template.addResource(keepId, "AWS::Events::Rule", keep).notRunLocally();
+		Map<String, Object> keepPermission = new LinkedHashMap<>();
+		keepPermission.put("FunctionName", CloudFormationTemplate.ref(aliasId));
+		keepPermission.put("Action", "lambda:InvokeFunction");
+		keepPermission.put("Principal", "events.amazonaws.com");
+		keepPermission.put("SourceArn", CloudFormationTemplate.getAtt(keepId, "Arn"));
+		template.addResource(keepPermissionId, "AWS::Lambda::Permission", keepPermission).notRunLocally();
+
 		// Function URL, only for CloudFront
 		Map<String, Object> url = new LinkedHashMap<>();
 		url.put("TargetFunctionArn", CloudFormationTemplate.getAtt(functionId, "Arn"));
+		url.put("Qualifier", ALIAS);
 		url.put("AuthType", "AWS_IAM");
 		url.put("InvokeMode", "BUFFERED");
-		template.addResource(urlId, "AWS::Lambda::Url", url).notRunLocally();
+		template.addResource(urlId, "AWS::Lambda::Url", url).dependsOn(aliasId).notRunLocally();
 		Object distributionArn = CloudFormationTemplate.sub(
 				"arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${" + FrontDoor.DISTRIBUTION + "}");
 		for (String action : new String[] { "lambda:InvokeFunctionUrl", "lambda:InvokeFunction" }) {
 			Map<String, Object> permission = new LinkedHashMap<>();
-			permission.put("FunctionName", CloudFormationTemplate.ref(functionId));
+			permission.put("FunctionName", CloudFormationTemplate.ref(aliasId)); // the alias's ARN
 			permission.put("Action", action);
 			permission.put("Principal", "cloudfront.amazonaws.com");
 			permission.put("SourceArn", distributionArn);
@@ -363,14 +456,20 @@ public class LambdaDeployment {
 		// Behind WAF, on the chosen plan
 		frontDoor.plan(configuration.plan);
 
+		// At the application's own domain, when it has one
+		frontDoor.domain(configuration.domain);
+
 		// Role and settings completed once every module has described itself
 		Workloads.of(template).lambda(template.getComponent(), roleId, List.of(logsPolicy(logGroupId)), functionId,
 				Map.of("JAVA_TOOL_OPTIONS", JAVA_TOOL_OPTIONS));
 
 		// AWS Emulator does not run Java functions, so they run in Docker instead
 		template.emulatorStandIn("AWS::Lambda::Function", FUNCTION_STAND_IN);
+		template.emulatorStandIn("AWS::Lambda::Version", VERSION_STAND_IN);
+		template.emulatorStandIn("AWS::Lambda::Alias", ALIAS_STAND_IN);
 		template.emulatorStandIn("AWS::Lambda::Url", URL_STAND_IN);
 		template.emulatorStandIn("AWS::Lambda::Permission", PERMISSION_STAND_IN);
+		template.emulatorStandIn("AWS::Events::Rule", RULE_STAND_IN);
 	}
 
 	/**
@@ -414,6 +513,56 @@ public class LambdaDeployment {
 			return Map.of("Ref", "arn:aws:lambda:us-east-1:000000000000:function:officecloud-emulator-function",
 					"FunctionArn", "arn:aws:lambda:us-east-1:000000000000:function:officecloud-emulator-function",
 					"FunctionUrl", "https://officecloud-emulator.lambda-url.us-east-1.on.aws/");
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
+
+	/**
+	 * Stands in for a function's version in AWS Emulator.
+	 */
+	private static final EmulatorStandIn VERSION_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			return Map.of("Ref", "arn:aws:lambda:us-east-1:000000000000:function:officecloud-emulator-function:1",
+					"Version", "1");
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
+
+	/**
+	 * Stands in for a function's alias in AWS Emulator.
+	 */
+	private static final EmulatorStandIn ALIAS_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			return Map.of("Ref", "arn:aws:lambda:us-east-1:000000000000:function:officecloud-emulator-function:" + ALIAS);
+		}
+
+		@Override
+		public void delete(Map<String, String> created, AfterDeploymentContext context) {
+			// Nothing was created
+		}
+	};
+
+	/**
+	 * Stands in for the schedule keeping the snapshot in AWS Emulator.
+	 */
+	private static final EmulatorStandIn RULE_STAND_IN = new EmulatorStandIn() {
+
+		@Override
+		public Map<String, String> create(Map<String, Object> properties, AfterDeploymentContext context) {
+			return Map.of("Ref", "officecloud-emulator-keep", "Arn",
+					"arn:aws:events:us-east-1:000000000000:rule/officecloud-emulator-keep");
 		}
 
 		@Override

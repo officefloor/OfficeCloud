@@ -1,10 +1,16 @@
 package net.officefloor.cloud.cloudformation;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * <p>
@@ -128,7 +134,78 @@ public class Workloads implements ModelPart {
 				}
 				variables.putAll(lambda.variables);
 				function.getProperties().put("Environment", Map.of("Variables", variables));
+
+				// Each version published again whenever the code or settings change
+				for (CloudFormationTemplate.Resource version : resources.values()) {
+					if ("AWS::Lambda::Version".equals(version.getType()) && CloudFormationTemplate.ref(lambda.functionId)
+							.equals(version.getProperties().get("FunctionName"))) {
+						version.getProperties().put("Description",
+								versionDescription(function.getProperties(), template.getParameters().keySet()));
+					}
+				}
 			}
+		}
+	}
+
+	/**
+	 * <p>
+	 * Obtains the description of a function's version, which changes whenever
+	 * the function would change, so a new version is published.
+	 * <p>
+	 * It holds a hash of the function's properties, and each parameter they
+	 * name, such as the key of the uploaded code, whose values are known only as
+	 * it is deployed.
+	 *
+	 * @param function   Properties of the function.
+	 * @param parameters Names of the template's parameters.
+	 * @return Description, a <code>Fn::Join</code> of the hash and the
+	 *         parameters.
+	 */
+	static Object versionDescription(Map<String, Object> function, Set<String> parameters) {
+		StringBuilder canonical = new StringBuilder();
+		Set<String> named = new TreeSet<>();
+		canonical(function, canonical, parameters, named);
+		String hash;
+		try {
+			hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+					.digest(canonical.toString().getBytes(StandardCharsets.UTF_8))).substring(0, 16);
+		} catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException("No SHA-256", ex);
+		}
+		List<Object> parts = new ArrayList<>();
+		parts.add(hash);
+		for (String parameter : named) {
+			parts.add(CloudFormationTemplate.ref(parameter));
+		}
+		return Map.of("Fn::Join", List.of(" ", parts));
+	}
+
+	/**
+	 * Writes a value in one form whatever the order of its maps, noting each
+	 * parameter it names.
+	 */
+	private static void canonical(Object value, StringBuilder canonical, Set<String> parameters,
+			Set<String> named) {
+		if (value instanceof Map<?, ?> map) {
+			if ((map.size() == 1) && (map.get("Ref") instanceof String ref) && parameters.contains(ref)) {
+				named.add(ref);
+			}
+			canonical.append('{');
+			for (Map.Entry<?, ?> entry : new TreeMap<>(map).entrySet()) {
+				canonical.append(entry.getKey()).append('=');
+				canonical(entry.getValue(), canonical, parameters, named);
+				canonical.append(',');
+			}
+			canonical.append('}');
+		} else if (value instanceof List<?> list) {
+			canonical.append('[');
+			for (Object item : list) {
+				canonical(item, canonical, parameters, named);
+				canonical.append(',');
+			}
+			canonical.append(']');
+		} else {
+			canonical.append(value);
 		}
 	}
 

@@ -10,7 +10,8 @@ import javax.sql.DataSource;
 
 import org.postgresql.ds.PGSimpleDataSource;
 
-import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.identity.spi.AwsCredentialsIdentity;
+import software.amazon.awssdk.identity.spi.IdentityProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dsql.DsqlUtilities;
 
@@ -62,11 +63,11 @@ public class DsqlDataSource implements DataSource {
 	 *                            the server, port, database and TLS.
 	 * @param endpoint            Cluster endpoint, as named in the token.
 	 * @param username            User name.
-	 * @param credentialsProvider {@link AwsCredentialsProvider}.
+	 * @param credentialsProvider Provider of the AWS credentials.
 	 * @param region              {@link Region}.
 	 */
 	public DsqlDataSource(PGSimpleDataSource postgres, String endpoint, String username,
-			AwsCredentialsProvider credentialsProvider, Region region) {
+			IdentityProvider<? extends AwsCredentialsIdentity> credentialsProvider, Region region) {
 		this.postgres = postgres;
 		this.endpoint = endpoint;
 		this.username = username;

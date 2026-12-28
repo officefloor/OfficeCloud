@@ -42,6 +42,35 @@ public class SecretsConnect {
 	 *
 	 * @return Factory for the {@link SsmClient}.
 	 */
+	/**
+	 * Parameter Store path given for the current thread, such as by tests.
+	 */
+	private static final ThreadLocal<String> pathOverride = new ThreadLocal<>();
+
+	/**
+	 * Specifies the Parameter Store path of the application's secrets, such as
+	 * for tests with no stack giving it.
+	 *
+	 * @param path Path, with the application's name filled in.
+	 *             <code>null</code> to clear.
+	 */
+	public static void setPath(String path) {
+		if (path != null) {
+			pathOverride.set(path);
+		} else {
+			pathOverride.remove();
+		}
+	}
+
+	/**
+	 * Obtains the Parameter Store path given for the current thread.
+	 *
+	 * @return Path, or <code>null</code> if none given.
+	 */
+	public static String getPath() {
+		return pathOverride.get();
+	}
+
 	public static Supplier<SsmClient> getSsmClientFactory() {
 		Supplier<SsmClient> factory = factoryOverride.get();
 		if (factory != null) {

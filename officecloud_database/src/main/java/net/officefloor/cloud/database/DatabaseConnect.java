@@ -163,7 +163,82 @@ public class DatabaseConnect {
 	 * @return {@link Target}, or <code>null</code> if none.
 	 */
 	public static Target getTarget() {
-		return targetOverride.get();
+		Target target = targetOverride.get();
+		if (target != null) {
+			return target;
+		}
+
+		// Running locally in a process of its own, such as OfficeBuild's local run
+		String local = System.getenv(LOCAL_ENVIRONMENT_VARIABLE);
+		if ((local == null) || local.isBlank()) {
+			return null;
+		}
+		int colon = local.lastIndexOf(':');
+		if (colon <= 0) {
+			throw new IllegalStateException(LOCAL_ENVIRONMENT_VARIABLE + " must be host:port");
+		}
+		return new Target(local.substring(0, colon), Integer.parseInt(local.substring(colon + 1).trim()), "disable");
+	}
+
+	/**
+	 * <p>
+	 * Environment variable naming the PostgreSQL standing in for DSQL, as
+	 * <code>host:port</code>, for an application running locally in a process
+	 * of its own.
+	 * <p>
+	 * A managed cluster then connects there, and the migrations are applied as
+	 * the application starts, as by {@link #setTarget(Target)} and
+	 * {@link #setLocal(boolean)}. Never set on AWS.
+	 */
+	public static final String LOCAL_ENVIRONMENT_VARIABLE = "OFFICECLOUD_DATABASE_LOCAL";
+
+	/**
+	 * Obtains the environment for an application running locally in a process of
+	 * its own to connect to the PostgreSQL standing in for DSQL.
+	 *
+	 * @param target {@link Target}.
+	 * @return Environment variables.
+	 */
+	public static java.util.Map<String, String> localEnvironment(Target target) {
+		return java.util.Map.of(LOCAL_ENVIRONMENT_VARIABLE, target.getHost() + ":" + target.getPort());
+	}
+
+	/**
+	 * Whether the database is the PostgreSQL standing in for DSQL locally.
+	 */
+	private static final ThreadLocal<Boolean> localOverride = new ThreadLocal<>();
+
+	/**
+	 * <p>
+	 * Marks the database as the PostgreSQL standing in for DSQL locally, for the
+	 * current thread.
+	 * <p>
+	 * The data source then applies the migrations as it starts, refusing what
+	 * DSQL refuses, as there is no deploy to apply them. On AWS they are applied
+	 * once for each deploy, never as the application starts.
+	 *
+	 * @param isLocal <code>true</code> if the local stand in.
+	 */
+	public static void setLocal(boolean isLocal) {
+		if (isLocal) {
+			localOverride.set(Boolean.TRUE);
+		} else {
+			localOverride.remove();
+		}
+	}
+
+	/**
+	 * Indicates whether the database is the PostgreSQL standing in for DSQL
+	 * locally.
+	 *
+	 * @return <code>true</code> if the local stand in.
+	 */
+	public static boolean isLocal() {
+		if (Boolean.TRUE.equals(localOverride.get())) {
+			return true;
+		}
+		String local = System.getenv(LOCAL_ENVIRONMENT_VARIABLE);
+		return (local != null) && !local.isBlank();
 	}
 
 	/**

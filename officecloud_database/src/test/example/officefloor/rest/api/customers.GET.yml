@@ -1,0 +1,2 @@
+find:
+  class: net.officefloor.cloud.database.example.FindCustomers

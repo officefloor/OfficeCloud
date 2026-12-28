@@ -89,6 +89,8 @@ public class CloudFormationTemplate {
 
 		private boolean runLocally = true;
 
+		private boolean kept = false;
+
 		private Resource(String type, Map<String, Object> properties, String component) {
 			this.type = type;
 			this.properties = properties;
@@ -119,6 +121,32 @@ public class CloudFormationTemplate {
 		 */
 		public boolean isRunLocally() {
 			return this.runLocally;
+		}
+
+		/**
+		 * <p>
+		 * Keeps this resource, with what it holds, once deployed, even when a
+		 * later template no longer has it, such as the user pool once the way of
+		 * signing in is taken away. The deployer carries it forward from the
+		 * stack as deployed. Only removing the whole application deletes it.
+		 * <p>
+		 * For what holds the person's data that other data is linked to, such as
+		 * the people signed in.
+		 *
+		 * @return <code>this</code>.
+		 */
+		public Resource kept() {
+			this.kept = true;
+			return this;
+		}
+
+		/**
+		 * Indicates whether this resource is kept once deployed.
+		 *
+		 * @return <code>true</code> if kept.
+		 */
+		public boolean isKept() {
+			return this.kept;
 		}
 
 		/**
@@ -233,6 +261,56 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * How a made up value of a {@link SecretSource#PROVIDED} secret is made for
+	 * running locally on AWS Emulator, so nothing real is needed until released.
+	 * A component says which its secret needs, and a new one is made for each
+	 * local run, so nothing is kept between runs.
+	 */
+	public static enum LocalSecret {
+
+		/**
+		 * Random text, such as for a client id or client secret a provider issues.
+		 */
+		TEXT,
+
+		/**
+		 * A P-256 elliptic curve private key in PEM form, such as the key Apple
+		 * issues.
+		 */
+		EC_PRIVATE_KEY;
+
+		private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+		/**
+		 * Makes a new made up value.
+		 *
+		 * @return Made up value, never a real secret.
+		 */
+		public String make() {
+			switch (this) {
+			case TEXT:
+				byte[] bytes = new byte[24];
+				RANDOM.nextBytes(bytes);
+				return "local-" + java.util.HexFormat.of().formatHex(bytes);
+			case EC_PRIVATE_KEY:
+				try {
+					java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+					generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"), RANDOM);
+					byte[] encoded = generator.generateKeyPair().getPrivate().getEncoded();
+					return "-----BEGIN PRIVATE KEY-----\n"
+							+ java.util.Base64.getMimeEncoder(64, "\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+									.encodeToString(encoded)
+							+ "\n-----END PRIVATE KEY-----";
+				} catch (java.security.GeneralSecurityException ex) {
+					throw new IllegalStateException("Unable to make a local private key", ex);
+				}
+			default:
+				throw new IllegalStateException("Unknown local secret " + this);
+			}
+		}
+	}
+
+	/**
 	 * A secret the running application needs.
 	 */
 	public static class SecretRequirement {
@@ -243,10 +321,39 @@ public class CloudFormationTemplate {
 
 		private final String description;
 
-		private SecretRequirement(String name, SecretSource source, String description) {
+		private final LocalSecret local;
+
+		/**
+		 * Components declaring it: the first provides it, the rest reuse it.
+		 */
+		private final List<String> components;
+
+		private SecretRequirement(String name, SecretSource source, String description, LocalSecret local,
+				List<String> components) {
 			this.name = name;
 			this.source = source;
 			this.description = description;
+			this.local = local;
+			this.components = List.copyOf(components);
+		}
+
+		/**
+		 * Obtains the components declaring the secret: the first provides it, and
+		 * any after reuse it. So once none declares it, it is no longer used.
+		 *
+		 * @return Names of the components, none when declared outside a component.
+		 */
+		public List<String> getComponents() {
+			return this.components;
+		}
+
+		/**
+		 * Obtains how a made up value is made for running locally.
+		 *
+		 * @return {@link LocalSecret}, or <code>null</code> when none is made.
+		 */
+		public LocalSecret getLocal() {
+			return this.local;
 		}
 
 		/**
@@ -297,6 +404,13 @@ public class CloudFormationTemplate {
 	 */
 	private final Map<String, Seed> seeds = new LinkedHashMap<>();
 
+	private final Map<String, LocalStandIn> localStandIns = new LinkedHashMap<>();
+
+	/**
+	 * Ways an administrator of the live application is made, by id.
+	 */
+	private final Map<String, AdministratorWay> administratorWays = new LinkedHashMap<>();
+
 	/**
 	 * Where sessions are looked in when run locally, by id.
 	 */
@@ -331,6 +445,12 @@ public class CloudFormationTemplate {
 	 * Key of the application's own stack, in the application's Region.
 	 */
 	public static final String MAIN_STACK = "Main";
+
+	/**
+	 * Key of a resource's <code>Metadata</code> marking it kept, so the deployer
+	 * carries it forward from the stack as deployed. See {@link Resource#kept()}.
+	 */
+	public static final String KEPT_METADATA = "OfficeCloud::Kept";
 
 	/**
 	 * Region of resources AWS creates only there, such as a web ACL for
@@ -598,6 +718,43 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Stands in a secrets path for the application's name, so each application
+	 * of an account keeps its secrets apart, and only its own are removed.
+	 */
+	public static final String APPLICATION_TOKEN = "{application}";
+
+	/**
+	 * Setting giving the running application the path its secrets are under,
+	 * once the application's name is filled in.
+	 */
+	public static final String SECRETS_PATH_SETTING = "officecloud.secrets.path";
+
+	/**
+	 * Fills in the application's name in a secrets path, ending it with
+	 * <code>/</code>.
+	 *
+	 * @param path        Path, such as <code>/officecloud/{application}/</code>.
+	 * @param application Name of the application, which is the name of its main
+	 *                    stack.
+	 * @return Path, such as <code>/officecloud/shop/</code>.
+	 */
+	public static String secretsPath(String path, String application) {
+		String filled = path.replace(APPLICATION_TOKEN, application);
+		return filled.endsWith("/") ? filled : filled + "/";
+	}
+
+	/**
+	 * Indicates whether a secrets path is the application's own, so whatever is
+	 * under it is the application's alone.
+	 *
+	 * @param path Path.
+	 * @return <code>true</code> if the application's own.
+	 */
+	public static boolean isApplicationSecretsPath(String path) {
+		return (path != null) && path.contains(APPLICATION_TOKEN);
+	}
+
+	/**
 	 * Specifies the Parameter Store path the application's secrets are under.
 	 *
 	 * @param path Path, such as <code>/officecloud/</code>.
@@ -633,15 +790,46 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized void requireSecret(String name, SecretSource source, String description)
 			throws IllegalStateException {
+		this.requireSecret(name, source, description, null);
+	}
+
+	/**
+	 * Declares a secret the running application needs, with how a made up value
+	 * is made for it when running locally. Never its value.
+	 *
+	 * @param name        Name, under the secrets path.
+	 * @param source      {@link SecretSource}.
+	 * @param description What the secret is, in plain words.
+	 * @param local       {@link LocalSecret} for a
+	 *                    {@link SecretSource#PROVIDED} secret, or
+	 *                    <code>null</code> for none.
+	 * @throws IllegalStateException If the secret is declared with a different
+	 *                               source.
+	 */
+	public synchronized void requireSecret(String name, SecretSource source, String description, LocalSecret local)
+			throws IllegalStateException {
+		if ((local != null) && (source != SecretSource.PROVIDED)) {
+			throw new IllegalStateException("Only a provided secret is made up locally, not " + name);
+		}
 		SecretRequirement existing = this.secrets.get(name);
+		String component = this.getComponent();
 		if (existing != null) {
 			if (existing.source != source) {
 				throw new IllegalStateException("Secret " + name + " is declared both " + existing.source + " and "
 						+ source);
 			}
+			if ((component != null) && !existing.components.contains(component)) {
+				// Reused by another component
+				List<String> components = new ArrayList<>(existing.components);
+				components.add(component);
+				this.secrets.put(name, new SecretRequirement(name, existing.source, existing.description,
+						(existing.local != null) ? existing.local : local, components));
+				this.changed();
+			}
 			return;
 		}
-		this.secrets.put(name, new SecretRequirement(name, source, description));
+		this.secrets.put(name, new SecretRequirement(name, source, description, local,
+				(component == null) ? List.of() : List.of(component)));
 		this.changed();
 	}
 
@@ -814,6 +1002,77 @@ public class CloudFormationTemplate {
 	 */
 	public synchronized Map<String, Seed> getSeeds() {
 		return Collections.unmodifiableMap(new LinkedHashMap<>(this.seeds));
+	}
+
+	/**
+	 * Adds a stand in a part needs when the application runs locally, for a
+	 * service AWS Emulator does not serve, as data, started by the
+	 * {@link LocalStandInType} of its type. Added once for each id.
+	 *
+	 * @param id       Id, so the same stand in is not added twice.
+	 * @param type     Type of the stand in, such as <code>cognito-sign-in</code>.
+	 * @param settings Settings of the stand in: text, numbers, true or false, and
+	 *                 lists and maps of these.
+	 */
+	public synchronized void localStandIn(String id, String type, Map<String, Object> settings) {
+		this.localStandIn(new LocalStandIn(id, type, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds a stand in for running locally. Added once for each id.
+	 *
+	 * @param standIn {@link LocalStandIn}.
+	 */
+	public synchronized void localStandIn(LocalStandIn standIn) {
+		if (this.localStandIns.putIfAbsent(standIn.getId(), standIn) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains the stands in for running locally, in the order added.
+	 *
+	 * @return {@link LocalStandIn} by id.
+	 */
+	public synchronized Map<String, LocalStandIn> getLocalStandIns() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.localStandIns));
+	}
+
+	/**
+	 * Adds a way an administrator of the live application is made, as data.
+	 * Added once for each id.
+	 *
+	 * @param id         Id, such as <code>google</code>.
+	 * @param label      What the person reads, such as <code>Google</code>.
+	 * @param signInPath Path to sign in at in the web window, or <code>null</code>
+	 *                   for the fields of its work.
+	 * @param work       Type of the work after deployment making the
+	 *                   administrator.
+	 * @param settings   Settings given the work, over its own.
+	 */
+	public synchronized void administratorWay(String id, String label, String signInPath, String work,
+			Map<String, Object> settings) {
+		this.administratorWay(new AdministratorWay(id, label, signInPath, work, settings, this.getComponent()));
+	}
+
+	/**
+	 * Adds a way an administrator is made. Added once for each id.
+	 *
+	 * @param way {@link AdministratorWay}.
+	 */
+	public synchronized void administratorWay(AdministratorWay way) {
+		if (this.administratorWays.putIfAbsent(way.getId(), way) == null) {
+			this.changed();
+		}
+	}
+
+	/**
+	 * Obtains the ways an administrator is made, in the order added.
+	 *
+	 * @return {@link AdministratorWay} by id.
+	 */
+	public synchronized Map<String, AdministratorWay> getAdministratorWays() {
+		return Collections.unmodifiableMap(new LinkedHashMap<>(this.administratorWays));
 	}
 
 	/**
@@ -1218,6 +1477,7 @@ public class CloudFormationTemplate {
 					entry.getValue().component);
 			resource.dependsOn.addAll(entry.getValue().dependsOn);
 			resource.runLocally = entry.getValue().runLocally;
+			resource.kept = entry.getValue().kept;
 			copy.resources.put(entry.getKey(), resource);
 		}
 		copy.statements.addAll(this.statements);
@@ -1231,6 +1491,8 @@ public class CloudFormationTemplate {
 		copy.component = this.component;
 		copy.afterDeployments.putAll(this.afterDeployments);
 		copy.seeds.putAll(this.seeds);
+		copy.localStandIns.putAll(this.localStandIns);
+		copy.administratorWays.putAll(this.administratorWays);
 		copy.sessionLookups.putAll(this.sessionLookups);
 		copy.signIns.putAll(this.signIns);
 		copy.emulatorStandIns.putAll(this.emulatorStandIns);
@@ -1321,6 +1583,9 @@ public class CloudFormationTemplate {
 			resource.put("Type", entry.getValue().type);
 			if (!entry.getValue().dependsOn.isEmpty()) {
 				resource.put("DependsOn", entry.getValue().dependsOn);
+			}
+			if (entry.getValue().kept) {
+				resource.put("Metadata", Map.of(KEPT_METADATA, true));
 			}
 			resource.put("Properties", entry.getValue().properties);
 			resources.put(entry.getKey(), resource);

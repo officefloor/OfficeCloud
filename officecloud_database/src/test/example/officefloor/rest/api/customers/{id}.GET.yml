@@ -1,0 +1,5 @@
+load:
+  class: net.officefloor.cloud.database.example.LoadCustomer
+  next: respond
+respond:
+  class: net.officefloor.cloud.database.example.RespondWithCustomer

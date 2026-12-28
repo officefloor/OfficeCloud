@@ -65,7 +65,18 @@ public class DescriptionMojo extends AbstractMojo {
 	/**
 	 * What a description holds, as written.
 	 */
-	private static final Set<String> WRITTEN = Set.of("name", "summary", "useWhen", "configuration", "guide");
+	private static final Set<String> WRITTEN = Set.of("name", "summary", "useWhen", "configuration", "guide",
+			"installer", "requires", "kind");
+
+	/**
+	 * What the build writes into a description, never written by hand.
+	 */
+	private static final Set<String> BUILT = Set.of("services", "needs");
+
+	/**
+	 * Interface an installer implements.
+	 */
+	private static final String INSTALLER_INTERFACE = "net.officefloor.cloud.cloudformation.ComponentInstaller";
 
 	private static final ObjectMapper mapper = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT)
 			.build();
@@ -115,6 +126,13 @@ public class DescriptionMojo extends AbstractMojo {
 	List<String> testCompileSourceRoots;
 
 	/**
+	 * Run time class path of the component, holding the jars it depends on, so
+	 * the components it requires.
+	 */
+	@Parameter(defaultValue = "${project.runtimeClasspathElements}", readonly = true)
+	List<String> runtimeClasspathElements;
+
+	/**
 	 * Test class path, which the examples compile with.
 	 */
 	@Parameter(defaultValue = "${project.testClasspathElements}", readonly = true)
@@ -148,13 +166,32 @@ public class DescriptionMojo extends AbstractMojo {
 			throw new MojoFailureException(DESCRIPTION_ENTRY + ": " + ex.getMessage());
 		}
 
-		// The guide, with its snippets
+		// The components it requires, each a dependency of its jar
+		try {
+			checkRequires(description, this.dependedComponents());
+		} catch (IllegalArgumentException ex) {
+			throw new MojoFailureException(DESCRIPTION_ENTRY + ": " + ex.getMessage());
+		}
+
+		// The needs, from its installer's own code
+		List<Map<String, Object>> needs = null;
+		if (description.containsKey("installer")) {
+			try (URLClassLoader loader = this.testClassLoader()) {
+				needs = needs(loader, (String) description.get("installer"));
+			} catch (IllegalArgumentException ex) {
+				throw new MojoFailureException(DESCRIPTION_ENTRY + ": " + ex.getMessage());
+			} catch (Exception ex) {
+				throw new MojoExecutionException("Failed to obtain the installer's needs: " + ex.getMessage(), ex);
+			}
+		}
+
+		// The guide, with its snippets and the shared files it includes
 		if (!Files.isRegularFile(writtenGuide)) {
 			throw new MojoFailureException("No guide. Write src/main/resources/META-INF/officecloud/" + GUIDE);
 		}
 		GuideSnippets guide;
-		try {
-			guide = GuideSnippets.expand(Files.readString(writtenGuide, StandardCharsets.UTF_8), folder);
+		try (URLClassLoader classPath = this.testClassLoader()) {
+			guide = GuideSnippets.expand(Files.readString(writtenGuide, StandardCharsets.UTF_8), folder, classPath);
 		} catch (IllegalArgumentException ex) {
 			throw new MojoFailureException(GUIDE + ": " + ex.getMessage());
 		} catch (Exception ex) {
@@ -213,6 +250,14 @@ public class DescriptionMojo extends AbstractMojo {
 		completed.put("useWhen", description.get("useWhen"));
 		completed.put("services", services);
 		completed.put("configuration", description.getOrDefault("configuration", List.of()));
+		for (String plugIn : List.of("installer", "requires", "kind")) {
+			if (description.containsKey(plugIn)) {
+				completed.put(plugIn, description.get(plugIn));
+			}
+		}
+		if (needs != null) {
+			completed.put("needs", needs);
+		}
 		completed.put("guide", GUIDE);
 		try {
 			Files.createDirectories(descriptionFile.getParent());
@@ -234,8 +279,11 @@ public class DescriptionMojo extends AbstractMojo {
 	 */
 	@SuppressWarnings("unchecked")
 	static String check(Map<String, Object> description) throws IllegalArgumentException {
-		if (description.containsKey("services")) {
-			throw new IllegalArgumentException("services is written by the build, from the guide's examples. Remove it");
+		for (String built : BUILT) {
+			if (description.containsKey(built)) {
+				throw new IllegalArgumentException(built + " is written by the build, from "
+						+ ("services".equals(built) ? "the guide's examples" : "the installer") + ". Remove it");
+			}
 		}
 		for (String key : description.keySet()) {
 			if (!WRITTEN.contains(key)) {
@@ -263,7 +311,105 @@ public class DescriptionMojo extends AbstractMojo {
 			text((Map<String, Object>) item, "property");
 			text((Map<String, Object>) item, "description");
 		}
+		if (description.containsKey("installer")
+				&& !text(description, "installer").matches("([a-zA-Z_$][a-zA-Z0-9_$]*\\.)+[a-zA-Z_$][a-zA-Z0-9_$]*")) {
+			throw new IllegalArgumentException("installer must name its class in full");
+		}
+		if (description.containsKey("kind") && !text(description, "kind").matches("[a-z][a-z0-9-]{0,39}")) {
+			throw new IllegalArgumentException("kind must be lower case letters, digits and hyphens, such as sign-in");
+		}
+		Object requires = description.getOrDefault("requires", List.of());
+		if (!(requires instanceof List) || ((List<Object>) requires).stream()
+				.anyMatch((item) -> !(item instanceof String) || !((String) item).matches("[a-z][a-z0-9-]{0,39}"))) {
+			throw new IllegalArgumentException("requires must list the names of components");
+		}
+		if (((List<Object>) requires).contains(name)
+				|| Set.copyOf((List<Object>) requires).size() != ((List<Object>) requires).size()) {
+			throw new IllegalArgumentException("requires must name each other component once");
+		}
 		return name;
+	}
+
+	/**
+	 * Checks each component required is a component the jar depends on, so the
+	 * description and the dependencies never differ.
+	 *
+	 * @param description Description, as written.
+	 * @param depended    Names of the components the jar depends on.
+	 * @throws IllegalArgumentException If one is not.
+	 */
+	@SuppressWarnings("unchecked")
+	static void checkRequires(Map<String, Object> description, Set<String> depended) throws IllegalArgumentException {
+		for (Object required : (List<Object>) description.getOrDefault("requires", List.of())) {
+			if (!depended.contains(required)) {
+				throw new IllegalArgumentException("requires " + required
+						+ ", which is not a component the jar depends on. Add its dependency to pom.xml, or remove it. Depends on "
+						+ (depended.isEmpty() ? "no component" : new java.util.TreeSet<>(depended)));
+			}
+		}
+	}
+
+	/**
+	 * Obtains the names of the components on the run time class path, other
+	 * than this one.
+	 */
+	private Set<String> dependedComponents() throws MojoExecutionException {
+		Set<String> names = new java.util.HashSet<>();
+		Path own = this.outputDirectory.toPath().toAbsolutePath().normalize();
+		for (String element : (this.runtimeClasspathElements == null) ? List.<String>of() : this.runtimeClasspathElements) {
+			Path path = Path.of(element).toAbsolutePath().normalize();
+			if (path.equals(own) || !Files.isRegularFile(path)) {
+				continue; // its own classes, or a folder
+			}
+			try (java.util.zip.ZipFile jar = new java.util.zip.ZipFile(path.toFile())) {
+				java.util.zip.ZipEntry entry = jar.getEntry(DESCRIPTION_ENTRY);
+				if (entry != null) {
+					Map<String, Object> read = mapper.readValue(jar.getInputStream(entry),
+							new TypeReference<LinkedHashMap<String, Object>>() {
+							});
+					names.add(String.valueOf(read.get("name")));
+				}
+			} catch (Exception ex) {
+				throw new MojoExecutionException("Failed to read " + path + ": " + ex.getMessage(), ex);
+			}
+		}
+		return names;
+	}
+
+	/**
+	 * Obtains the needs of the installer, from its own code, as data.
+	 *
+	 * @param loader    {@link ClassLoader} of the component.
+	 * @param className Class of the installer.
+	 * @return Each need, as data.
+	 * @throws Exception If fails to obtain them.
+	 */
+	@SuppressWarnings("unchecked")
+	static List<Map<String, Object>> needs(ClassLoader loader, String className) throws Exception {
+		Class<?> installerType = loadOrNull(loader, INSTALLER_INTERFACE);
+		Class<?> installerClass = loadOrNull(loader, className);
+		if (installerClass == null) {
+			throw new IllegalArgumentException("installer " + className + " is not in the component");
+		}
+		if ((installerType == null) || !installerType.isAssignableFrom(installerClass)) {
+			throw new IllegalArgumentException("installer " + className + " must implement " + INSTALLER_INTERFACE);
+		}
+		Object installer;
+		try {
+			installer = installerClass.getConstructor().newInstance();
+		} catch (NoSuchMethodException ex) {
+			throw new IllegalArgumentException("installer " + className + " needs a public constructor taking nothing");
+		}
+		List<Map<String, Object>> needs = new ArrayList<>();
+		Set<String> ids = new java.util.HashSet<>();
+		for (Object need : (List<Object>) installerType.getMethod("getNeeds").invoke(installer)) {
+			Map<String, Object> data = (Map<String, Object>) need.getClass().getMethod("toDescription").invoke(need);
+			if (!ids.add(String.valueOf(data.get("id")))) {
+				throw new IllegalArgumentException("installer " + className + " gives need " + data.get("id") + " twice");
+			}
+			needs.add(new LinkedHashMap<>(data));
+		}
+		return needs;
 	}
 
 	private static String text(Map<String, Object> map, String key) {

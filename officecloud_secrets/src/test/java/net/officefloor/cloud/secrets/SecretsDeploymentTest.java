@@ -112,7 +112,7 @@ public class SecretsDeploymentTest {
 		assertEquals(1, template.getStatements().size());
 		assertEquals(List.of("ssm:GetParameter"), template.getStatements().get(0).getActions());
 		assertEquals(CloudFormationTemplate.sub(
-				"arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/officecloud/*"),
+				"arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/officecloud/${AWS::StackName}/*"),
 				template.getStatements().get(0).getResource(), "Only the application's secrets");
 		assertEquals(List.of("test.generated", "test.provided"),
 				template.getSecrets().stream().map(CloudFormationTemplate.SecretRequirement::getName).toList());
@@ -129,7 +129,7 @@ public class SecretsDeploymentTest {
 		// Stored as secure strings
 		try (SsmClient ssm = emulator.client(SsmClient.builder())) {
 			assertEquals(ParameterType.SECURE_STRING,
-					ssm.getParameter((request) -> request.name("/officecloud/test.generated")).parameter().type());
+					ssm.getParameter((request) -> request.name("/officecloud/" + emulator.getApplication() + "/test.generated")).parameter().type());
 		}
 
 		// Kept on a later start, not made again

@@ -87,6 +87,19 @@ public class CloudFormationTemplateTest {
 	}
 
 	@Test
+	public void keptIsMarkedForTheDeployer() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		template.addResource("Pool", "AWS::Cognito::UserPool", Map.of("UserPoolName", "people")).kept();
+		template.addResource("Client", "AWS::Cognito::UserPoolClient", Map.of("UserPoolId", CloudFormationTemplate.ref("Pool")));
+		assertTrue(template.getResources().get("Pool").isKept());
+		assertTrue(!template.getResources().get("Client").isKept());
+		String json = template.toJson();
+		assertTrue(json.contains("\"Metadata\":{\"" + CloudFormationTemplate.KEPT_METADATA + "\":true}"), json);
+		assertEquals(1, json.split("\"Metadata\"", -1).length - 1, "Only the pool is kept");
+		assertTrue(template.copy().getResources().get("Pool").isKept(), "Kept in a copy");
+	}
+
+	@Test
 	public void logicalIds() {
 		assertEquals("TableOfficecloudSessions", CloudFormationTemplate.logicalId("Table", "officecloud_sessions"));
 		assertEquals("TableTestSessionsV2", CloudFormationTemplate.logicalId("Table", "test-sessions.v2"));

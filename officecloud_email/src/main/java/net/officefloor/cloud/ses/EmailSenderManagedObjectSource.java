@@ -1,9 +1,12 @@
 package net.officefloor.cloud.ses;
 
+import java.util.Map;
 import java.util.function.Supplier;
 
 import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.cloud.email.EmailSender;
+import net.officefloor.cloud.ses.test.SesLocalMailbox;
 import net.officefloor.frame.api.build.None;
 import net.officefloor.frame.api.managedobject.ManagedObject;
 import net.officefloor.frame.api.managedobject.source.ManagedObjectExecuteContext;
@@ -37,7 +40,9 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 	/**
 	 * Property, <code>true</code> when the sending domain is in Route 53, so its
 	 * DKIM records are published there and it is verified without a person
-	 * changing DNS. A Route 53 hosted zone costs money each month.
+	 * changing DNS. A Route 53 hosted zone costs money each month. By default
+	 * <code>true</code> only when sending from the application's own domain,
+	 * whose hosted zone the hosting keeps.
 	 */
 	public static final String PROPERTY_ROUTE53 = "route53";
 
@@ -91,8 +96,10 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 			String verify = mosContext.getProperty(PROPERTY_VERIFY, "domain");
 			switch (verify) {
 			case "domain":
-				SesEmailDeployment.describe(this.deployment.getTemplate(), SesEmailDeployment.domainOf(this.from),
-						Boolean.parseBoolean(mosContext.getProperty(PROPERTY_ROUTE53, "false")));
+				String domain = SesEmailDeployment.domainOf(this.from);
+				boolean isOwn = FrontDoor.keptDomain(mosContext.getClassLoader()).map(domain::equals).orElse(false);
+				SesEmailDeployment.describe(this.deployment.getTemplate(), domain,
+						Boolean.parseBoolean(mosContext.getProperty(PROPERTY_ROUTE53, String.valueOf(isOwn))));
 				break;
 			case "address":
 				SesEmailDeployment.describeAddress(this.deployment.getTemplate(), SesEmailDeployment.addressOf(this.from));
@@ -100,6 +107,9 @@ public class EmailSenderManagedObjectSource extends AbstractManagedObjectSource<
 			default:
 				throw new IllegalArgumentException(PROPERTY_VERIFY + " must be domain or address, not " + verify);
 			}
+
+			// Run locally, emails are caught rather than sent
+			this.deployment.getTemplate().localStandIn(SesLocalMailbox.TYPE, SesLocalMailbox.TYPE, Map.of());
 		}
 	}
 

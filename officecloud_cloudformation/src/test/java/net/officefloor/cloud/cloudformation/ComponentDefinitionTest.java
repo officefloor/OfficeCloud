@@ -1,6 +1,7 @@
 package net.officefloor.cloud.cloudformation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,6 +62,7 @@ public class ComponentDefinitionTest {
 	public void keepsWhatRunsLocallyAndSeeds() {
 		CloudFormationTemplate template = described();
 		template.addResource("Function", "AWS::Lambda::Function", Map.of()).notRunLocally();
+		template.addResource("Pool", "AWS::Cognito::UserPool", Map.of()).kept();
 		template.seed("store-items", "store", Map.of("table", "items"));
 		template.seed("store-items", "store", Map.of("table", "other")); // once for each id
 		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
@@ -69,6 +71,8 @@ public class ComponentDefinitionTest {
 		definition.load(loaded);
 		assertEquals(List.of("Function"), loaded.getNotRunLocally());
 		assertTrue(loaded.getResources().get("Table").isRunLocally());
+		assertTrue(loaded.getResources().get("Pool").isKept());
+		assertFalse(loaded.getResources().get("Table").isKept());
 		Seed seed = loaded.getSeeds().get("store-items");
 		assertEquals("store", seed.getType());
 		assertEquals(Map.of("table", "items"), seed.getSettings());
@@ -77,6 +81,7 @@ public class ComponentDefinitionTest {
 		// A copy, as made for AWS Emulator, keeps both
 		CloudFormationTemplate copy = loaded.copy();
 		assertEquals(List.of("Function"), copy.getNotRunLocally());
+		assertTrue(copy.getResources().get("Pool").isKept());
 		assertEquals(loaded.getSeeds(), copy.getSeeds());
 	}
 
@@ -122,6 +127,58 @@ public class ComponentDefinitionTest {
 		assertEquals(loaded.getSignIns(), loaded.copy().getSignIns(), "Kept for AWS Emulator");
 		assertEquals(Map.of("Id", "cognito-login-api-auth", "Path", "/api/auth/login", "Component", "app"),
 				signIn.save());
+	}
+
+	@Test
+	public void keepsWhoProvidesASecretAndWhoReusesIt() {
+		CloudFormationTemplate template = new CloudFormationTemplate();
+		template.setComponent("cognito");
+		template.requireSecret("cognito.provider.google.client_secret", CloudFormationTemplate.SecretSource.PROVIDED,
+				"Google's client secret", CloudFormationTemplate.LocalSecret.TEXT);
+		template.setComponent("google");
+		template.requireSecret("cognito.provider.google.client_secret", CloudFormationTemplate.SecretSource.PROVIDED,
+				"Google's client secret");
+		template.requireSecret("cognito.provider.google.client_secret", CloudFormationTemplate.SecretSource.PROVIDED,
+				"Google's client secret"); // once
+		CloudFormationTemplate.SecretRequirement secret = template.getSecrets().get(0);
+		assertEquals(java.util.List.of("cognito", "google"), secret.getComponents(), "Provided, then reused");
+		assertEquals(CloudFormationTemplate.LocalSecret.TEXT, secret.getLocal());
+
+		// The made up secret kept in a component's own definition
+		ComponentDefinition definition = ComponentDefinition
+				.read(ComponentDefinition.write(template.copy(), "cognito"));
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		assertEquals(CloudFormationTemplate.LocalSecret.TEXT, loaded.getSecrets().get(0).getLocal());
+		assertEquals(java.util.List.of("cognito"), loaded.getSecrets().get(0).getComponents(), "Its own");
+	}
+
+	@Test
+	public void keepsTheWaysAnAdministratorIsMade() {
+		CloudFormationTemplate template = described();
+		template.administratorWay("password", "User name and password", null, "cognito-users",
+				Map.of("Mode", "administrator"));
+		template.administratorWay("google", "Google", "/api/auth/login/google", "cognito-users",
+				Map.of("Mode", "signed-in"));
+		template.administratorWay("google", "Other", null, "other", Map.of()); // once
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(template, "app"));
+
+		CloudFormationTemplate loaded = new CloudFormationTemplate();
+		definition.load(loaded);
+		assertEquals(java.util.List.of("password", "google"),
+				java.util.List.copyOf(loaded.getAdministratorWays().keySet()), "In the order added");
+		AdministratorWay google = loaded.getAdministratorWays().get("google");
+		assertEquals("Google", google.getLabel());
+		assertEquals("/api/auth/login/google", google.getSignInPath());
+		assertEquals("cognito-users", google.getWork());
+		assertEquals(Map.of("Mode", "signed-in"), google.getSettings());
+		assertEquals("app", google.getComponent(), "Recorded as the component's");
+		assertEquals(null, loaded.getAdministratorWays().get("password").getSignInPath());
+		assertEquals(loaded.getAdministratorWays(), loaded.copy().getAdministratorWays(), "Kept for AWS Emulator");
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("Bad", "x", null, "w", null, null));
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("id", " ", null, "w", null, null));
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("id", "x", "login", "w", null, null));
+		assertThrows(IllegalArgumentException.class, () -> new AdministratorWay("id", "x", null, "", null, null));
 	}
 
 	@Test

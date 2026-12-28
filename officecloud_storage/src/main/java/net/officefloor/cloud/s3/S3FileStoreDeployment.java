@@ -101,6 +101,9 @@ public class S3FileStoreDeployment {
 										CloudFormationTemplate.sub("${" + id + ".Arn}/*")),
 								"Condition", Map.of("Bool", Map.of("aws:SecureTransport", "false")))))));
 
+		// Files to try the application with locally, and what a save keeps
+		FilesSeedType.describe(template, bucket);
+
 		// Running application's bucket name, and its least access
 		template.setting(bucketSetting(bucket), CloudFormationTemplate.ref(id));
 		template.allow(List.of("s3:GetObject", "s3:PutObject", "s3:DeleteObject"),

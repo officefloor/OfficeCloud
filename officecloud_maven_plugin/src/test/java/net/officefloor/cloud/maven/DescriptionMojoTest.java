@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.maven.plugin.MojoFailureException;
 import org.junit.jupiter.api.Test;
@@ -111,6 +112,68 @@ public class DescriptionMojoTest {
 		assertTrue(failure.getMessage().contains("services is written by the build"), failure.getMessage());
 	}
 
+	private static String withPlugIn(String entries) throws Exception {
+		return Files.readString(EXAMPLE.resolve("description.json")).replace("\"guide\"", entries + ", \"guide\"");
+	}
+
+	private static MojoFailureException fails(Path written, Path output, String description) {
+		return assertThrows(MojoFailureException.class,
+				() -> mojo(written(written, description, null), output).execute());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void installerNeedsWritten(@TempDir Path written, @TempDir Path output) throws Exception {
+		mojo(written(written, withPlugIn(
+				"\"installer\": \"net.officefloor.cloud.maven.example.StoreInstaller\", \"kind\": \"storage\""), null),
+				output).execute();
+		Map<String, Object> description = new ObjectMapper()
+				.readValue(output.resolve(DescriptionMojo.DESCRIPTION_ENTRY).toFile(), Map.class);
+		assertEquals("net.officefloor.cloud.maven.example.StoreInstaller", description.get("installer"));
+		assertEquals("storage", description.get("kind"));
+		List<Map<String, Object>> needs = (List<Map<String, Object>>) description.get("needs");
+		assertEquals(List.of("table", "api-key"), needs.stream().map((need) -> need.get("id")).toList(),
+				"In the order to ask");
+		assertEquals("store.table", needs.get(0).get("property"));
+		assertEquals("secret", needs.get(1).get("kind"));
+		assertEquals(List.of("store.api_key"), needs.get(1).get("secrets"));
+	}
+
+	@Test
+	public void needsNotWritten(@TempDir Path written, @TempDir Path output) throws Exception {
+		assertTrue(fails(written, output, withPlugIn("\"needs\": []")).getMessage()
+				.contains("needs is written by the build, from the installer"));
+	}
+
+	@Test
+	public void installerNotInComponent(@TempDir Path written, @TempDir Path output) throws Exception {
+		assertTrue(fails(written, output, withPlugIn("\"installer\": \"net.officefloor.cloud.maven.example.Missing\""))
+				.getMessage().contains("is not in the component"));
+	}
+
+	@Test
+	public void installerMustInstall(@TempDir Path written, @TempDir Path output) throws Exception {
+		assertTrue(fails(written, output, withPlugIn("\"installer\": \"net.officefloor.cloud.maven.example.ListOrders\""))
+				.getMessage().contains("must implement net.officefloor.cloud.cloudformation.ComponentInstaller"));
+	}
+
+	@Test
+	public void invalidKind(@TempDir Path written, @TempDir Path output) throws Exception {
+		assertTrue(fails(written, output, withPlugIn("\"kind\": \"Sign In\"")).getMessage()
+				.contains("kind must be lower case"));
+	}
+
+	@Test
+	public void requiresOnlyDependedComponents(@TempDir Path written, @TempDir Path output) throws Exception {
+		String message = fails(written, output, withPlugIn("\"requires\": [\"cognito\"]")).getMessage();
+		assertTrue(message.contains("requires cognito, which is not a component the jar depends on"), message);
+		DescriptionMojo.checkRequires(Map.of("requires", List.of("cognito")), Set.of("cognito", "key-value-store"));
+		assertTrue(fails(written, output, withPlugIn("\"requires\": [\"store\"]")).getMessage()
+				.contains("requires must name each other component once"), "Not itself");
+		assertTrue(fails(written, output, withPlugIn("\"requires\": \"cognito\"")).getMessage()
+				.contains("requires must list"));
+	}
+
 	@Test
 	public void invalidName(@TempDir Path written, @TempDir Path output) throws Exception {
 		String description = Files.readString(EXAMPLE.resolve("description.json")).replace("\"store\"",
@@ -151,6 +214,43 @@ public class DescriptionMojoTest {
 		MojoFailureException failure = assertThrows(MojoFailureException.class,
 				() -> mojo(written(written, null, guide), output).execute());
 		assertTrue(failure.getMessage().contains("must hold only %{snippet"), failure.getMessage());
+	}
+
+	@Test
+	public void includesShared(@TempDir Path written, @TempDir Path output) throws Exception {
+		String guide = Files.readString(EXAMPLE.resolve("description.md"))
+				+ "\n%{include|resource=example/shared/store.md}\n\nAfter.\n";
+		mojo(written(written, null, guide), output).execute();
+		String completed = Files.readString(output.resolve("META-INF/officecloud/description.md"));
+		assertTrue(completed.contains("\n## Shared by every store\n\nKeep each order for seven years.\n\nAfter.\n"),
+				completed);
+		assertFalse(completed.contains("%{include"), completed);
+	}
+
+	@Test
+	public void includeNotOnClassPath(@TempDir Path written, @TempDir Path output) throws Exception {
+		String guide = Files.readString(EXAMPLE.resolve("description.md")) + "\n%{include|resource=missing.md}\n";
+		MojoFailureException failure = assertThrows(MojoFailureException.class,
+				() -> mojo(written(written, null, guide), output).execute());
+		assertTrue(failure.getMessage().contains("missing.md, which is not on the class path"), failure.getMessage());
+	}
+
+	@Test
+	public void includeOnItsOwnLine(@TempDir Path written, @TempDir Path output) throws Exception {
+		String guide = Files.readString(EXAMPLE.resolve("description.md"))
+				+ "\nSee %{include|resource=example/shared/store.md}\n";
+		MojoFailureException failure = assertThrows(MojoFailureException.class,
+				() -> mojo(written(written, null, guide), output).execute());
+		assertTrue(failure.getMessage().contains("must hold only %{include"), failure.getMessage());
+	}
+
+	@Test
+	public void includeOnlyMarkdown(@TempDir Path written, @TempDir Path output) throws Exception {
+		String guide = Files.readString(EXAMPLE.resolve("description.md"))
+				+ "\n%{include|resource=example/seed.json}\n";
+		MojoFailureException failure = assertThrows(MojoFailureException.class,
+				() -> mojo(written(written, null, guide), output).execute());
+		assertTrue(failure.getMessage().contains("which is not markdown"), failure.getMessage());
 	}
 
 	@Test

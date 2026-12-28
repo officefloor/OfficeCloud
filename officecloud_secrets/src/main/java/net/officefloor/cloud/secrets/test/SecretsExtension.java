@@ -116,7 +116,7 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 	 * @param value Value of the secret.
 	 */
 	public void putSecret(String name, String value) {
-		String parameterName = ParameterStoreSecrets.getParameterName(this.path, name);
+		String parameterName = ParameterStoreSecrets.getParameterName(this.getParameterPath(), name);
 		this.getSsmClient().putParameter((request) -> request.name(parameterName).value(value)
 				.type(ParameterType.SECURE_STRING).overwrite(true));
 		this.secrets.put(name, value);
@@ -128,6 +128,17 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 	 *
 	 * @return {@link SsmClient}.
 	 */
+	/**
+	 * Obtains the path the secrets are written under, with the tests'
+	 * application named.
+	 *
+	 * @return Path, ending with <code>/</code>.
+	 */
+	public String getParameterPath() {
+		return net.officefloor.cloud.cloudformation.CloudFormationTemplate.secretsPath(this.path,
+				this.emulator.getApplication());
+	}
+
 	public SsmClient getSsmClient() {
 		if (this.ssm == null) {
 			throw new IllegalStateException("Secrets not loaded");
@@ -148,13 +159,14 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 		// Load the secrets
 		this.ssm = this.emulator.client(SsmClient.builder());
 		for (Map.Entry<String, String> secret : this.secrets.entrySet()) {
-			String parameterName = ParameterStoreSecrets.getParameterName(this.path, secret.getKey());
+			String parameterName = ParameterStoreSecrets.getParameterName(this.getParameterPath(), secret.getKey());
 			this.ssm.putParameter((request) -> request.name(parameterName).value(secret.getValue())
 					.type(ParameterType.SECURE_STRING).overwrite(true));
 		}
 
-		// Connect secrets to the emulator
+		// Connect secrets to the emulator, under the tests' application
 		SecretsConnect.setSsmClientFactory(() -> this.emulator.client(SsmClient.builder()));
+		SecretsConnect.setPath(this.getParameterPath());
 	}
 
 	/**
@@ -170,7 +182,7 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 		try {
 			if (this.ssm != null) {
 				for (String name : this.secrets.keySet()) {
-					String parameterName = ParameterStoreSecrets.getParameterName(this.path, name);
+					String parameterName = ParameterStoreSecrets.getParameterName(this.getParameterPath(), name);
 					try {
 						this.ssm.deleteParameter((request) -> request.name(parameterName));
 					} catch (ParameterNotFoundException ex) {
@@ -182,6 +194,7 @@ public class SecretsExtension implements BeforeAllCallback, BeforeEachCallback, 
 		} finally {
 			this.ssm = null;
 			SecretsConnect.setSsmClientFactory(null);
+			SecretsConnect.setPath(null);
 		}
 	}
 

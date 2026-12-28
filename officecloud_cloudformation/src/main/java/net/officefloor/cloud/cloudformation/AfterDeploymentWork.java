@@ -175,6 +175,44 @@ public final class AfterDeploymentWork {
 	}
 
 	/**
+	 * Reads what the work keeps in AWS, only reading.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return What is kept, or <code>null</code> when the work keeps nothing to
+	 *         read.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public Map<String, Object> read(AfterDeploymentContext deployed) throws Exception {
+		return find(this.type, this.id).read(this.settings, deployed);
+	}
+
+	/**
+	 * Indicates whether the work keeps people with no administrator among them.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is deployed.
+	 * @return <code>true</code> if an administrator is needed,
+	 *         <code>false</code> if not, or <code>null</code> when it keeps no
+	 *         people.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public Boolean isAdministratorNeeded(AfterDeploymentContext deployed) throws Exception {
+		return find(this.type, this.id).isAdministratorNeeded(this.settings, deployed);
+	}
+
+	/**
+	 * Indicates whether the work runs before the stacks are deployed.
+	 *
+	 * @param deployed {@link AfterDeploymentContext} of what is already
+	 *                 deployed, or <code>null</code> if not yet deployed, when
+	 *                 the work always runs after the stacks.
+	 * @return <code>true</code> to run before the stacks.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public boolean isBeforeStacks(AfterDeploymentContext deployed) throws Exception {
+		return (deployed != null) && find(this.type, this.id).isBeforeStacks(this.settings, deployed);
+	}
+
+	/**
 	 * Creates this work with further settings, such as to run it again for
 	 * another purpose.
 	 *

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local sign in</title>
+<style>
+:root { color-scheme: light dark; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; line-height: 1.5;
+	--page: #f7f7f5; --box: #ffffff; --text: #1d1d1b; --quiet: #5f5f5a; --line: #b9b9b2; --picked: #e4edfb; --action: #1a5fb4; }
+@media (prefers-color-scheme: dark) { :root { --page: #161615; --box: #232321; --text: #ededea; --quiet: #a3a39c;
+	--line: #55554f; --picked: #1f3a5f; --action: #2a6fc4; } }
+body { margin: 0; background: var(--page); color: var(--text); }
+main { max-width: 26rem; margin: 0 auto; padding: 3rem 1.5rem 20rem; }
+h1 { font-size: 1.5rem; margin: 0 0 0.75rem; }
+p { margin: 0 0 1.25rem; color: var(--quiet); }
+label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+.choice { position: relative; margin-bottom: 1rem; }
+.box { display: flex; align-items: center; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
+.box:focus-within { outline: 2px solid var(--action); outline-offset: 1px; }
+input { flex: 1; min-width: 0; font: inherit; color: inherit; background: none; border: 0; outline: none; padding: 0.6rem 0.75rem; }
+.roles { color: var(--quiet); white-space: nowrap; }
+.open { font: inherit; color: var(--quiet); background: none; border: 0; padding: 0.6rem 0.75rem; cursor: pointer; }
+ul { position: absolute; z-index: 1; left: 0; right: 0; top: calc(100% + 4px); max-height: 17rem; overflow-y: auto; margin: 0;
+	padding: 0.25rem 0; list-style: none; background: var(--box); border: 1px solid var(--line); border-radius: 6px;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18); }
+li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.4rem 0.75rem; cursor: pointer; }
+li:hover, li[aria-selected="true"] { background: var(--picked); }
+[hidden] { display: none; }
+.continue { width: 100%; font: inherit; font-weight: 600; color: #fff; background: var(--action); border: 0; border-radius: 6px;
+	padding: 0.65rem 1rem; cursor: pointer; }
+.continue:disabled { opacity: 0.5; cursor: default; }
+</style>
+</head>
+<body>
+<main>
+<h1>Sign in with ${provider}</h1>
+<p>This page stands in for ${provider} while the application is tried on this computer. Once released, people sign in with ${provider} itself.</p>
+${form}
+</main>
+<script>
+(function () {
+	'use strict';
+	const box = document.getElementById('user');
+	if (!box) {
+		return; // no test users
+	}
+	const list = document.getElementById('users');
+	const roles = document.getElementById('roles');
+	const chosen = document.getElementById('chosen');
+	const none = document.getElementById('none');
+	const go = document.getElementById('continue');
+	const options = Array.from(list.children);
+	const start = options.find((option) => option.getAttribute('aria-selected') === 'true');
+	let selected = start;
+
+	function select(option) {
+		selected = option;
+		for (const each of options) {
+			each.setAttribute('aria-selected', String(each === option));
+		}
+		chosen.value = option ? option.dataset.name : '';
+		roles.textContent = option ? option.dataset.roles : '';
+		go.textContent = option ? 'Continue as ' + option.dataset.name : 'Continue';
+		go.disabled = !option;
+		none.hidden = Boolean(option);
+		if (option && !list.hidden) {
+			box.setAttribute('aria-activedescendant', option.id);
+			option.scrollIntoView({ block: 'nearest' });
+		} else {
+			box.removeAttribute('aria-activedescendant');
+		}
+	}
+
+	function show(isShown) {
+		list.hidden = !isShown;
+		box.setAttribute('aria-expanded', String(isShown));
+		select(selected);
+	}
+
+	// Lists every user, whatever is in the box, as one is always in it
+	function openAll() {
+		options.forEach((option) => { option.hidden = false; });
+		show(true);
+	}
+
+	function close() {
+		show(false);
+		if (selected) {
+			box.value = selected.dataset.name;
+		}
+	}
+
+	// Typing lists who matches by name or role, the closest chosen
+	box.addEventListener('input', () => {
+		const typed = box.value.trim().toLowerCase();
+		const name = (option) => option.dataset.name.toLowerCase();
+		for (const option of options) {
+			option.hidden = !name(option).includes(typed) && !option.dataset.roles.toLowerCase().includes(typed);
+		}
+		const left = options.filter((option) => !option.hidden);
+		selected = (typed === '') ? start : (left.find((option) => name(option) === typed)
+			|| left.find((option) => name(option).startsWith(typed)) || left[0] || null);
+		show(left.length > 0);
+	});
+	box.addEventListener('click', () => {
+		if (list.hidden) {
+			openAll();
+			setTimeout(() => box.select()); // once the click has placed the cursor, so typing replaces the name
+		}
+	});
+	document.getElementById('open').addEventListener('mousedown', (event) => {
+		event.preventDefault(); // keeps the box focused
+		box.focus();
+		if (list.hidden) {
+			openAll();
+		} else {
+			close();
+		}
+	});
+	box.addEventListener('keydown', (event) => {
+		if ((event.key === 'ArrowDown') || (event.key === 'ArrowUp')) {
+			event.preventDefault();
+			if (list.hidden) {
+				openAll();
+				return;
+			}
+			const left = options.filter((option) => !option.hidden);
+			const to = left.indexOf(selected) + ((event.key === 'ArrowDown') ? 1 : -1);
+			select(left[Math.max(0, Math.min(left.length - 1, to))]);
+		} else if ((event.key === 'Enter') && !list.hidden) {
+			event.preventDefault(); // chosen, then Enter again continues
+			close();
+		} else if ((event.key === 'Escape') && !list.hidden) {
+			event.preventDefault();
+			close();
+		}
+	});
+	list.addEventListener('mousedown', (event) => event.preventDefault());
+	list.addEventListener('click', (event) => {
+		const option = event.target.closest('li');
+		if (option) {
+			selected = option;
+			close();
+		}
+	});
+	box.addEventListener('blur', close);
+
+	select(start);
+	box.focus();
+	box.select();
+})();
+</script>
+</body>
+</html>

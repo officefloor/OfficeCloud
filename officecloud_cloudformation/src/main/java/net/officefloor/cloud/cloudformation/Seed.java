@@ -133,6 +133,30 @@ public final class Seed {
 	}
 
 	/**
+	 * Saves the data the part holds now, deployed, into a seed folder, with the
+	 * {@link SeedType} of its type.
+	 *
+	 * @param saved   Seed folder to save into.
+	 * @param context {@link AfterDeploymentContext} of what is deployed.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public void saveData(Path saved, AfterDeploymentContext context) throws Exception {
+		find(this.type, this.id).save(this.settings, saved, context);
+	}
+
+	/**
+	 * Restores saved data into the part just deployed, with the
+	 * {@link SeedType} of its type.
+	 *
+	 * @param saved   Seed folder saved into.
+	 * @param context {@link AfterDeploymentContext} of what was deployed.
+	 * @throws Exception If fails, or no module provides the type.
+	 */
+	public void restoreData(Path saved, AfterDeploymentContext context) throws Exception {
+		find(this.type, this.id).restore(this.settings, saved, context);
+	}
+
+	/**
 	 * Finds the {@link SeedType} of a type, from the modules on the class path.
 	 */
 	private static SeedType find(String type, String id) {

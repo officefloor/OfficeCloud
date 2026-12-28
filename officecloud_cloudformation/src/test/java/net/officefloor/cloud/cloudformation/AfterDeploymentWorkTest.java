@@ -135,6 +135,12 @@ public class AfterDeploymentWorkTest {
 	}
 
 	@Test
+	public void readsNothingByDefault() throws Exception {
+		AfterDeploymentWork work = new AfterDeploymentWork("recorded:read", "recorded", Map.of(), "app");
+		assertEquals(null, work.read(CONTEXT), "Keeps nothing to read");
+	}
+
+	@Test
 	public void runAgainWithFurtherSettings() throws Exception {
 		AfterDeploymentWork work = new AfterDeploymentWork("recorded:again", "recorded", Map.of("Bucket", "files"),
 				"app");

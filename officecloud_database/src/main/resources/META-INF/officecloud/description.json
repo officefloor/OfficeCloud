@@ -1,0 +1,10 @@
+{
+	"name": "database",
+	"summary": "Keeps the application's data in tables, in Amazon Aurora DSQL, read and written through JPA, with its schema made by migrations applied on each deploy.",
+	"useWhen": "The application keeps data that is searched, listed or joined, such as customers and their orders, or changed together. Keep data found only by its key, such as settings or entries that expire, in the key value store.",
+	"configuration": [
+		{ "property": "cluster", "description": "The name of the cluster within the application. database by default. Rarely needed, as one cluster holds every table." },
+		{ "property": "pool.size", "description": "Most connections each running copy of the back end holds. 2 by default, as each answers one request at a time. Rarely needed." }
+	],
+	"guide": "description.md"
+}

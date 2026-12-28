@@ -28,7 +28,7 @@
 		<module>officecloud_dynamodb</module>
 		<module>officecloud_email</module>
 		<module>officecloud_storage</module>
-		<module>officecloud_authentication</module>
+		<module>officecloud_cognito</module>
 		<module>officecloud_lambda</module>
 		<module>officecloud_maven_plugin</module>
 	</modules>

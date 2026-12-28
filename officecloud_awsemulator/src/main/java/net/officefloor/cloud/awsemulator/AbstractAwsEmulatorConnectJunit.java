@@ -550,6 +550,11 @@ public class AbstractAwsEmulatorConnectJunit {
 			}
 		}
 		outputs.putAll(this.stackOutputs.getOrDefault(CloudFormationTemplate.MAIN_STACK, Map.of()));
+		if (CloudFormationTemplate.isApplicationSecretsPath(template.getSecretsPath())) {
+			// The application's own secrets path, even with no stack yet
+			outputs.putIfAbsent(CloudFormationTemplate.settingOutput(CloudFormationTemplate.SECRETS_PATH_SETTING),
+					CloudFormationTemplate.secretsPath(template.getSecretsPath(), this.getApplication()));
+		}
 		for (String name : template.getSettings().keySet()) {
 			String value = outputs.get(CloudFormationTemplate.settingOutput(name));
 			if (value == null) {
@@ -613,12 +618,25 @@ public class AbstractAwsEmulatorConnectJunit {
 	 * @param name     Name of the secret.
 	 * @return Parameter Store name.
 	 */
-	private static String parameterName(CloudFormationTemplate template, String name) {
+	private String parameterName(CloudFormationTemplate template, String name) {
 		String path = template.getSecretsPath();
 		if (path == null) {
 			throw new IllegalStateException("Secret " + name + " is used, but no secrets module gives the path");
 		}
-		return path.endsWith("/") ? path + name : path + "/" + name;
+		return CloudFormationTemplate.secretsPath(path, this.getApplication()) + name;
+	}
+
+	/**
+	 * Obtains the name of the tests' application, which is its main stack's, so
+	 * its secrets are kept under its own path.
+	 *
+	 * @return Name of the application.
+	 */
+	public synchronized String getApplication() {
+		if (this.stackBaseName == null) {
+			this.stackBaseName = "officecloud-test-" + Long.toHexString(System.nanoTime());
+		}
+		return this.stackBaseName;
 	}
 
 	/**
@@ -637,7 +655,7 @@ public class AbstractAwsEmulatorConnectJunit {
 		}
 		try (SsmClient ssm = this.client(SsmClient.builder())) {
 			for (CloudFormationTemplate.SecretRequirement secret : template.getSecrets()) {
-				String parameterName = path.endsWith("/") ? path + secret.getName() : path + "/" + secret.getName();
+				String parameterName = CloudFormationTemplate.secretsPath(path, this.getApplication()) + secret.getName();
 				String value;
 				switch (secret.getSource()) {
 				case GENERATED_KEY:
@@ -741,9 +759,7 @@ public class AbstractAwsEmulatorConnectJunit {
 		}
 
 		try (CloudFormationClient cloudFormation = this.client(CloudFormationClient.builder())) {
-			if (this.stackBaseName == null) {
-				this.stackBaseName = "officecloud-test-" + Long.toHexString(System.nanoTime());
-			}
+			this.getApplication();
 			String key = template.getStackKey();
 			String existing = this.stackNames.get(key);
 			String name = (existing != null) ? existing

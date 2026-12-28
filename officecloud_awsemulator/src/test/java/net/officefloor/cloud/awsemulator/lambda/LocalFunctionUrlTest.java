@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -61,6 +62,34 @@ public class LocalFunctionUrlTest {
 					socket.close();
 				}
 			}
+		}
+	}
+
+	/**
+	 * As through CloudFront on AWS, a DELETE with a body is refused before the
+	 * function, even with the hash of its body, and one without is answered.
+	 */
+	@Test
+	public void refusesDeleteWithBody() throws Exception {
+		List<String> invoked = new ArrayList<>();
+		try (LocalFunctionUrl url = new LocalFunctionUrl(new LocalFunctionUrl.Configuration((event) -> {
+			invoked.add(event);
+			return "{\"statusCode\":204}";
+		}))) {
+			SSLContext trusting = SSLContext.getInstance("TLS");
+			trusting.init(null, url.getTrustManagers(), null);
+			HttpClient client = HttpClient.newBuilder().sslContext(trusting).connectTimeout(Duration.ofSeconds(5))
+					.build();
+			byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+			HttpRequest.Builder request = HttpRequest.newBuilder(url.getUrl().resolve("/api/notes/1"))
+					.timeout(Duration.ofSeconds(5));
+			assertEquals(403, client.send(request.copy().header("x-amz-content-sha256", LocalFunctionUrl.sha256(body))
+					.method("DELETE", HttpRequest.BodyPublishers.ofByteArray(body)).build(),
+					HttpResponse.BodyHandlers.discarding()).statusCode());
+			assertEquals(List.of(), invoked, "Never reaches the function");
+			assertEquals(204, client.send(request.copy().DELETE().build(), HttpResponse.BodyHandlers.discarding())
+					.statusCode());
+			assertEquals(1, invoked.size());
 		}
 	}
 

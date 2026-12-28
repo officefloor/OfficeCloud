@@ -77,7 +77,7 @@ OfficeAssistant's AI coding model wires modules in. Each module provides:
 * Any rules the generator must follow, such as "use the common interface unless the feature needs this vendor specific call".
 * The rules every generated application follows are in [rules for generated applications](#13-rules-for-generated-applications).
 
-How, as `officecloud_authentication` does:
+How, as `officecloud_cognito` does:
 
 * Write `src/main/resources/META-INF/officecloud/description.json`, with `name`, `summary`, `useWhen`, `configuration` and `guide`, and the guide, `description.md`, beside it.
 * Write the worked examples as an example application in the test sources, its back end written as the template's `Application` is, and its API paths in `src/test/example/officefloor/rest`.
@@ -101,8 +101,24 @@ How, as `officecloud_authentication` does:
 OfficeAssistant's generator follows these in every application it writes. Reviews and tests of generated code check them.
 
 * **GET only reads.** Anything that creates, changes or deletes data uses POST, PUT, PATCH or DELETE. OfficeCloud's cross site check lets GET through unchecked, as the web's rules say GET only reads. A GET that changes data can be set off by an image or link on the same site, by a browser loading links ahead, by a link preview, by going back or refreshing, or by a cache.
+* **A DELETE has no body.** AWS refuses one that has, even with the SHA 256 of its body, as CloudFront's signature does not match. Found on 28 December 2026, in an application live on AWS. The local function URL refuses it too, so it is found before going live. The path names what to delete, and a deletion needing more is a POST.
 * **Never log request bodies, headers, cookies or tokens.** They can hold passwords, codes and session cookies.
 * **Never put request values into an error message.** Unhandled errors are logged, and may be sent back to the browser.
 * **Catch bad input and answer `400`,** with a fixed message that does not repeat the input, as the sign in endpoints do.
 
 See open question 31 in [decisions](decisions.md) for the logging check behind the last three.
+
+## 14. Saving and restoring its data
+
+A module that keeps data in AWS can save it, and restore it into a fresh deployment of the same application.
+A save is a seed of what is live: the module writes its data in its own seed format, so the same files can be read, checked and loaded.
+For now this serves the end to end tests, which save a stage once reached and restore it in place of replaying every step. It is not yet offered to people.
+
+* **The module saves what it owns,** never AWS Emulator or a service's own snapshot. So each new capability brings its own save and restore, and nothing in AWS is kept that OfficeCloud does not understand.
+* Its `SeedType` saves with `save` and restores with `restore`. `restore` loads into a part just deployed, like `load`, but into the deployed part, not only the one run locally.
+* **Secrets are never saved.** A restore asks for them again, as going live does. A generated key is made again, so what it protected, such as a session, is gone, and people sign in again.
+* **Passwords are never saved,** as AWS never gives them out. A restored user's password is asked for again, as an answer named for the user. Without one, the user must set a new password.
+* **Identifiers made by AWS are made again,** such as a user's `sub`. A restore never writes a saved one back. Data that names one must name what the person chose instead, such as the user name.
+* What lapses by itself, such as an item with an expiry, is not saved.
+* What CloudFormation or the work after deployment makes again from the code is not saved.
+* The module's tests prove it, against AWS Emulator: save, restore into a fresh deployment, then save again, and the two saves are the same.

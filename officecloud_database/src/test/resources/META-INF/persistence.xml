@@ -4,7 +4,17 @@
 	xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_0.xsd"
 	version="3.0">
 
+	<!-- The schema is made only by the migrations, so Hibernate only checks it -->
 	<persistence-unit name="test">
+		<class>net.officefloor.cloud.database.Note</class>
+		<exclude-unlisted-classes>true</exclude-unlisted-classes>
+		<properties>
+			<property name="hibernate.hbm2ddl.auto" value="validate" />
+		</properties>
+	</persistence-unit>
+
+	<!-- Makes the schema, for AWS Emulator's DSQL, which can not run the migrations -->
+	<persistence-unit name="create">
 		<class>net.officefloor.cloud.database.Note</class>
 		<exclude-unlisted-classes>true</exclude-unlisted-classes>
 		<properties>
