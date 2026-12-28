@@ -9,7 +9,6 @@ import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.WebAcl;
 import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
-import net.officefloor.cloud.cognito.captcha.AltchaCaptchaManagedObjectSource;
 import net.officefloor.cloud.store.KeyValueStore;
 import net.officefloor.compile.properties.PropertyConfigurable;
 import net.officefloor.compile.spi.office.OfficeArchitect;
@@ -124,13 +123,6 @@ public class CognitoHttpSecurity {
 				store);
 		office.link(sessions.getOfficeManagedObjectDependency(CognitoSessionsManagedObjectSource.Dependencies.LOGIN.name()),
 				login);
-
-		// CAPTCHA for self sign up, recording used solutions in the same store
-		OfficeManagedObject captcha = office
-				.addOfficeManagedObjectSource(name + "_CAPTCHA", AltchaCaptchaManagedObjectSource.class.getName())
-				.addOfficeManagedObject(name + "_CAPTCHA", ManagedObjectScope.THREAD);
-		office.link(captcha.getOfficeManagedObjectDependency(
-				AltchaCaptchaManagedObjectSource.Dependencies.STORE.name()), store);
 
 		// Security from the session cookie
 		return security.addHttpSecurity(name, CognitoSessionHttpSecuritySource.class.getName());

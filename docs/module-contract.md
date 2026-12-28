@@ -101,6 +101,7 @@ How, as `officecloud_cognito` does:
 OfficeAssistant's generator follows these in every application it writes. Reviews and tests of generated code check them.
 
 * **GET only reads.** Anything that creates, changes or deletes data uses POST, PUT, PATCH or DELETE. OfficeCloud's cross site check lets GET through unchecked, as the web's rules say GET only reads. A GET that changes data can be set off by an image or link on the same site, by a browser loading links ahead, by a link preview, by going back or refreshing, or by a cache.
+* **A DELETE has no body.** AWS refuses one that has, even with the SHA 256 of its body, as CloudFront's signature does not match. Found on 28 December 2026, in an application live on AWS. The local function URL refuses it too, so it is found before going live. The path names what to delete, and a deletion needing more is a POST.
 * **Never log request bodies, headers, cookies or tokens.** They can hold passwords, codes and session cookies.
 * **Never put request values into an error message.** Unhandled errors are logged, and may be sent back to the browser.
 * **Catch bad input and answer `400`,** with a fixed message that does not repeat the input, as the sign in endpoints do.

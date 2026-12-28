@@ -51,11 +51,14 @@ public final class SignInHttp {
 	}
 
 	/**
-	 * Sends <code>202</code>.
+	 * Sends <code>202</code>, as empty JSON, so the page reads it as it does any
+	 * other answer.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the response.
 	 */
-	public static void sendAccepted(ServerHttpConnection connection) {
-		connection.getResponse().getHeaders().addHeader("Cache-Control", "no-store");
-		connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+	public static void sendAccepted(ServerHttpConnection connection) throws IOException {
+		sendJson(connection, HttpStatus.ACCEPTED, Map.of());
 	}
 
 	/**

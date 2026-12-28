@@ -129,8 +129,10 @@ public class LocalFunctionUrl implements AutoCloseable {
 		 * Specifies whether <code>POST</code> and <code>PUT</code> requests must
 		 * carry the SHA 256 of their body in the <code>x-amz-content-sha256</code>
 		 * header. CloudFront signs requests to a function URL through origin access
-		 * control, and Lambda refuses unsigned bodies, so on AWS they must. On by
-		 * default, so tests find a front end that forgets it.
+		 * control, and Lambda refuses unsigned bodies, so on AWS they must. A
+		 * <code>DELETE</code> with a body is refused too, as on AWS its signature
+		 * does not match even with the header. On by default, so tests find a front
+		 * end that forgets.
 		 *
 		 * @param isContentHashRequired Whether required.
 		 * @return <code>this</code>.
@@ -385,6 +387,14 @@ public class LocalFunctionUrl implements AutoCloseable {
 					exchange.sendResponseHeaders(403, -1);
 					return;
 				}
+			}
+
+			// A DELETE with a body is refused through CloudFront, even with its hash
+			if (this.configuration.isContentHashRequired && "DELETE".equals(method) && (body.length > 0)) {
+				LOGGER.warning("DELETE with a body, which CloudFront's signed request to the function URL refuses. "
+						+ "Name what to delete in the path");
+				exchange.sendResponseHeaders(403, -1);
+				return;
 			}
 
 			// Function

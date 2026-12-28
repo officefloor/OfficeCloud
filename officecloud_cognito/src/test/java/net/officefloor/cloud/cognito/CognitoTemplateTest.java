@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 
 import net.officefloor.activity.compose.build.ComposeArchitect;
 import net.officefloor.activity.compose.build.ComposeEmployer;
-import net.officefloor.cloud.cognito.captcha.AltchaCaptcha;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.CloudFormationTemplate;
 import net.officefloor.cloud.cloudformation.FrontDoor;
@@ -160,7 +159,6 @@ public class CognitoTemplateTest {
 			secrets.put(secret.getName(), secret.getSource());
 		}
 		assertEquals(SecretSource.GENERATED_KEY, secrets.get(SessionCipher.DEFAULT_KEY_SECRET));
-		assertEquals(SecretSource.GENERATED_KEY, secrets.get(AltchaCaptcha.DEFAULT_KEY_SECRET));
 		TestProviderSignIn testProvider = new TestProviderSignIn();
 		for (String detail : testProvider.getSecretDetails()) {
 			assertEquals(SecretSource.PROVIDED, secrets.get(testProvider.getSecretName(detail)), detail);

@@ -189,12 +189,12 @@ Local runs point the SDK clients at the emulator endpoint. UAT and production us
 | `GET <base>/me` | The session cookie | `200` JSON `{"subject", "username", "groups"}`, with `email`, `emailVerified`, `name`, `givenName`, `familyName` and `phone` when known, or `401` |
 | `POST <base>/login/mfa` | JSON `{"code"}` from the authenticator app, after `POST <base>/login` answered `202` `{"challenge": "MFA"}` | `200` as for `login`. `401` for a wrong code, which may be tried again |
 | `POST <base>/login/password` | JSON `{"password"}`, after `POST <base>/login` answered `202` `{"challenge": "NEW_PASSWORD"}` on first sign in after an invitation | As for `login`, or `202` `{"challenge": "MFA"}`. `400` if the password is not acceptable |
-| `GET <base>/captcha` | None | `200` ALTCHA challenge JSON, to solve before signing up. `404` when sign up is off |
-| `POST <base>/signup` | JSON `{"username", "password", "email", "captcha"}`, the CAPTCHA solution | `202` JSON `{"codeSentTo"}`, a masked email. `400` if refused. `404` when sign up is off, the default |
+| `GET <base>/captcha` | None | `200` JSON `{"siteKey", "script"}`, to show Google's reCAPTCHA |
+| `POST <base>/signup` | JSON `{"username", "password", "email", "captcha"}`, the reCAPTCHA token | `202` JSON `{"codeSentTo"}`, a masked email. `400` if refused. `404` when sign up is off, the default |
 | `POST <base>/signup/confirm` | JSON `{"username", "code"}` | `204`. `400` for a wrong code |
-| `POST <base>/signup/resend` | JSON `{"username"}` | `202` |
+| `POST <base>/signup/resend` | JSON `{"username", "captcha"}` | `202` |
 | `POST <base>/users` | JSON `{"username", "email"}`, and the session cookie of a user with the administrator role | `201`, and Cognito emails a temporary password. `403` without the role |
-| `POST <base>/password/forgot` | JSON `{"username"}`, a user name or verified email | `202`, the same for an unknown user |
+| `POST <base>/password/forgot` | JSON `{"username", "captcha"}`, a user name or verified email | `202`, the same for an unknown user |
 | `POST <base>/password/reset` | JSON `{"username", "code", "password"}` | `204`. `400` for a wrong code or a password not accepted |
 | `POST <base>/password/change` | JSON `{"password", "newPassword"}`, and the session cookie | `204`. `400` if the new password is not accepted, `401` if the current one is wrong |
 | `GET <base>/mfa` | The session cookie | `200` JSON `{"enabled"}` |
@@ -217,7 +217,7 @@ The front end and the API share one origin.
 Password guessing is slowed by WAF rate rules on sign in and on code requests and checks, included in the CloudFront Free plan, and by Cognito's own lockout of each user.
 Sign in through Google, Facebook, Apple, Amazon and LinkedIn is built, through Cognito's hosted sign in with the server running the code flow. Each provider is a `SignInProvider`. Any other OpenID Connect provider is added with `OpenIdConnectSignIn`. LinkedIn and other OpenID Connect providers are charged above 50 users a month.
 Users may turn on MFA with an authenticator app. Text messages are never used.
-Password users are invited by an administrator, or sign themselves up after solving a CAPTCHA when the application turns that on. They sign in by user name or verified email, and can reset or change their password.
+Password users are invited by an administrator, or sign themselves up after passing reCAPTCHA when the application turns that on. They sign in by user name or verified email, and can reset or change their password.
 See open questions 5, 15, 16, 21, 22, 24, 26, 27, 29, 30, 32 and 33 in [decisions](decisions.md).
 
 **Working with AWS Emulator.**
@@ -260,7 +260,7 @@ Built: `bom` and `officecloud` as the parent build, `officecloud_cloudformation`
 | `officecloud_secrets` | The `Secrets` interface, its `Secret` type, `SecretsManagedObjectSource` reading Parameter Store secure strings, and `SecretsExtension` to load secrets into AWS Emulator for tests |
 | `officecloud_database` | `DatabaseDataSourceManagedObjectSource`, a pooled `DataSource` to DSQL signing in with SDK tokens, for OfficeFloor's Hibernate JPA. `LocalDatabaseExtension` for tests |
 | `officecloud_dynamodb` | The generic `KeyValueStore` interface, `KeyValueStoreManagedObjectSource` keeping it in a DynamoDB table, `DynamoDbClientManagedObjectSource` for direct use of the AWS SDK client, and `DynamoDbExtension` to create tables in AWS Emulator for tests |
-| `officecloud_cognito` | The base of signing in, with no way of signing in by itself: `CognitoLogin` for refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, `me`, `logout` and the code flow through a provider, `SignInPlugIn` for each way of signing in, found on the class path, `SignInProvider` and `OpenIdConnectSignIn` in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, the generic `Captcha` interface, and `CognitoExtension` with `LocalHostedLogin`, `StandInSignIn`, `CognitoMailbox` and `AltchaSolver` for tests. Each way of signing in, the password and each provider, is a module of OfficeAuthentication. Simpler than Spring Security |
+| `officecloud_cognito` | The base of signing in, with no way of signing in by itself: `CognitoLogin` for refresh and sign out, `CognitoSessions` holding tokens on the server, `CognitoHttpSecurity` to sign requests in from the session cookie, `CognitoClaims` as the current user, `me`, `logout` and the code flow through a provider, `SignInPlugIn` for each way of signing in, found on the class path, `SignInProvider` and `OpenIdConnectSignIn` in the `provider` package, `CognitoUserPoolSettings` for the user pool and app client, and `CognitoExtension` with `LocalHostedLogin`, `StandInSignIn`, `CognitoMailbox` for tests. Each way of signing in, the password and each provider, is a module of OfficeAuthentication. Simpler than Spring Security |
 | `officecloud_email` | The generic `EmailSender` interface and `Email`, `EmailSenderManagedObjectSource` sending through SES, `SesAccountSettings` so addresses that bounce or complain are not mailed again, and `EmailExtension` with `ReceivedEmail` to verify a domain and receive sent email in AWS Emulator for tests. Optional, as SES charges for every email |
 | `officecloud_storage` | The generic `FileStore` interface, `FileStoreManagedObjectSource` keeping files in a private S3 bucket it describes while compiling, with presigned addresses so large files go directly between the browser and S3. Tested with only `AwsEmulatorExtension`. Optional, as S3 charges for storage |
 | `officecloud_cloudformation` | The CloudFormation model each module fills in while compiling, and writing it as a template |
