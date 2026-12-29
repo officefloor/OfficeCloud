@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>OfficeCloud</title>
+	<meta name="description" content="Cloud services for OfficeFloor applications: a database, sign in, files, email and secrets, running on your laptop and on AWS from the same build.">
+	<link rel="canonical" href="https://cloud.officefloor.net/">
+	<link rel="icon" href="logo.svg" type="image/svg+xml">
+	<style>
+		:root {
+			--ground: #ffffff; --ink: #10202e; --muted: #4c5f70; --field: #dcefff; --wall: #008bff; --room: #ffffff;
+			--link: #005fb3; --code: #0d2437; --code-ink: #e4f1fc; --rule: #c9d9e6;
+			color-scheme: light dark;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--ground: #0b1722; --ink: #e8f1f8; --muted: #a5b8c8; --field: #10293f; --wall: #2f9dff; --room: #0b1722;
+				--link: #7cc1ff; --code: #06101a; --code-ink: #dcecf9; --rule: #26405a;
+			}
+		}
+		* { box-sizing: border-box; min-width: 0; }
+		body { margin: 0; background: var(--ground); color: var(--ink); font: 1.0625rem/1.55 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+		a { color: var(--link); }
+		a:focus-visible { outline: 3px solid var(--wall); outline-offset: 3px; }
+		.inner { max-width: 72rem; margin: 0 auto; padding: 0 1.25rem; }
+		header .inner { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; padding-block: 0.9rem; }
+		.name { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; margin-right: auto; }
+		.name img { width: 1.75rem; height: 1.75rem; }
+		nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+		nav a { padding: 0.4rem 0; }
+		.top { background: var(--field); }
+		.top .inner { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: center; padding-block: 3.5rem; }
+		h1 { font-size: clamp(2.1rem, 4.6vw, 3.1rem); line-height: 1.08; letter-spacing: -0.02em; margin: 0 0 1rem; text-wrap: balance; }
+		h2 { font-size: 1.6rem; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 0.75rem; text-wrap: balance; }
+		p { margin: 0 0 1rem; max-width: 40rem; }
+		.status { border-top: 2px solid var(--wall); padding-top: 0.8rem; color: var(--muted); margin: 1.5rem 0 0; }
+		/* The office floor of the logo, each service a room, with a door in its wall */
+		.floor { list-style: none; margin: 0; padding: 8px; background: var(--wall); display: grid; gap: 8px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+		.floor li { position: relative; background: var(--room); padding: 1.1rem 1.1rem 1.3rem; grid-column: span 2; }
+		.floor li:nth-child(1), .floor li:nth-child(4) { grid-column: span 4; }
+		.floor li:not(:last-child)::after { content: ''; position: absolute; background: var(--room); width: 2.4rem; height: 8px; left: 1.1rem; bottom: -8px; }
+		.floor li:nth-child(5)::after, .floor li:nth-child(6)::after { display: none; }
+		.floor strong { display: block; font-size: 1.15rem; line-height: 1.25; }
+		.floor span { color: var(--muted); font-size: 0.95rem; }
+		.part { padding-block: 3.5rem; }
+		.two { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; }
+		pre { margin: 0; background: var(--code); color: var(--code-ink); padding: 1.25rem; overflow-x: auto; font: 0.9rem/1.6 ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace; tab-size: 4; }
+		dl { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; }
+		dt { font-weight: 700; font-size: 1.15rem; border-top: 2px solid var(--wall); padding-top: 0.8rem; }
+		dd { margin: 0.35rem 0 0; }
+		.more { background: var(--field); }
+		.more ul { margin: 0; padding: 0; list-style: none; }
+		.more li { padding: 0.8rem 0; border-top: 1px solid var(--rule); }
+		.more li a { font-weight: 600; }
+		footer { color: var(--muted); padding-block: 1.75rem; font-size: 0.95rem; }
+		@media (max-width: 52rem) {
+			.top .inner, .two, dl { grid-template-columns: minmax(0, 1fr); }
+			.top .inner, .part { padding-block: 2.25rem; }
+			dl { gap: 1.5rem; }
+		}
+		@media (max-width: 30rem) {
+			.floor { grid-template-columns: minmax(0, 1fr); }
+			.floor li, .floor li:nth-child(1), .floor li:nth-child(4) { grid-column: auto; }
+			.floor li:nth-child(5)::after { display: block; }
+		}
+	</style>
+</head>
+<body>
+<header>
+	<div class="inner">
+		<span class="name"><img src="logo.svg" alt="">OfficeCloud</span>
+		<nav aria-label="Sites">
+			<a href="https://framework.officefloor.net/">OfficeFloor</a>
+			<a href="https://spring.officefloor.net/">OfficeSpring</a>
+			<a href="https://github.com/officefloor/OfficeCloud">Source on GitHub</a>
+		</nav>
+	</div>
+</header>
+<main>
+	<section class="top">
+		<div class="inner">
+			<div>
+				<h1>Cloud services for OfficeFloor applications</h1>
+				<p>Your code asks for what it needs, and never calls a cloud SDK. The same build runs on your laptop and on AWS.</p>
+				<p class="status">The first release is on its way. Until then, build it from its <a href="https://github.com/officefloor/OfficeCloud">source</a>.</p>
+			</div>
+			<ul class="floor" aria-label="What OfficeCloud provides">
+				<li><strong>Database</strong><span>Aurora DSQL, for JPA, its tables made by Flyway migrations</span></li>
+				<li><strong>Sign in</strong><span>Cognito</span></li>
+				<li><strong>Files</strong><span>S3, large ones direct from the browser</span></li>
+				<li><strong>Key value store</strong><span>DynamoDB, behind a small interface of get, put and delete</span></li>
+				<li><strong>Email</strong><span>SES</span></li>
+				<li><strong>Secrets</strong><span>Parameter Store</span></li>
+				<li><strong>Your functions</strong><span>Lambda</span></li>
+			</ul>
+		</div>
+	</section>
+	<section class="part">
+		<div class="inner two">
+			<div>
+				<h2>Ask for a service as a parameter</h2>
+				<p>This function saves an order. OfficeFloor gives it the store, so it has no client to build, no Region and no key.</p>
+				<p>On a laptop the store is in AWS Emulator. Once live it is a DynamoDB table. The function does not change.</p>
+			</div>
+<pre><code>public class SaveOrder {
+
+	public void save(@HttpPathParameter("id") String id,
+			@Val Order order, KeyValueStore store) {
+		store.put("order-" + id, order.toValues(), null);
+	}
+}</code></pre>
+		</div>
+	</section>
+	<section class="part" style="padding-top: 0">
+		<div class="inner">
+			<dl>
+				<div><dt>Try it with no account</dt><dd>Everything runs against AWS Emulator in Docker, on your own computer.</dd></div>
+				<div><dt>Deploy from configuration</dt><dd>Each service writes its own CloudFormation, with only the access it needs, so there are no templates to keep in step.</dd></div>
+				<div><dt>Small by default</dt><dd>Defaults are chosen to fit AWS's free allowances while an application is small.</dd></div>
+			</dl>
+		</div>
+	</section>
+	<section class="part more">
+		<div class="inner two">
+			<h2>Read more</h2>
+			<ul>
+				<li><a href="https://github.com/officefloor/OfficeCloud/blob/main/docs/design.md">Design</a>, how it fits together</li>
+				<li><a href="https://github.com/officefloor/OfficeCloud/blob/main/docs/aws-services.md">AWS services</a>, which are used and why</li>
+				<li><a href="https://github.com/officefloor/OfficeCloud/blob/main/docs/environments-and-secrets.md">Environments and secrets</a></li>
+				<li><a href="https://github.com/officefloor/OfficeCloud/blob/main/docs/module-contract.md">Module contract</a>, for writing a service of your own</li>
+				<li><a href="https://github.com/officefloor/OfficeBuild">OfficeBuild</a>, which runs, tests and deploys the application</li>
+			</ul>
+		</div>
+	</section>
+</main>
+<footer><div class="inner">OfficeCloud is open source, under the <a href="https://github.com/officefloor/OfficeCloud/blob/main/LICENSE.txt">Apache 2.0 licence</a>.</div></footer>
+</body>
+</html>
