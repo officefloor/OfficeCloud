@@ -1,0 +1,23 @@
+# OfficeCloud
+
+> Cloud services for OfficeFloor applications: a database, sign in, files, email and secrets, running on your laptop and on AWS from the same build.
+
+Not yet released: 1.0.0 is on its way to Maven Central. Until then, build it from https://github.com/officefloor/OfficeCloud.
+
+Read [AGENTS.md](https://cloud.officefloor.net/AGENTS.md) first. Everything here in one file: [llms-full.txt](https://cloud.officefloor.net/llms-full.txt).
+
+## Components
+
+- [Key value store](https://cloud.officefloor.net/key-value-store.md): Keeps the application's data, each entry found by its key, in Amazon DynamoDB.
+- [Database](https://cloud.officefloor.net/database.md): Keeps the application's data in tables, in Amazon Aurora DSQL, read and written through JPA, with its schema made by migrations applied on each deploy.
+- [Storage](https://cloud.officefloor.net/storage.md): Keeps files, such as uploaded documents and photos, in a private Amazon S3 bucket. Optional, as S3 has no lasting free allowance.
+- [Email](https://cloud.officefloor.net/email.md): Sends email from the application, such as receipts and reminders, through Amazon SES. Optional, as SES has no lasting free allowance.
+- [Signing in](https://cloud.officefloor.net/cognito.md): The base of signing people in to the application with Amazon Cognito, keeping them signed in with a session held on the server. Gives the application the signed in person's email, name, first and last name and phone, when known. Add at least one way of signing in with it, each a component of its own.
+- [Hosting](https://cloud.officefloor.net/hosting.md): Runs the application's back end on AWS Lambda, behind Amazon CloudFront with AWS WAF, and as a plain web server when run locally. Every application has it from the template.
+
+## Related sites
+
+- [OfficeBuild](https://build.officefloor.net/llms.txt): Make, run, test and deploy an application, by hand or by an AI. Start here
+- [OfficeAuthentication](https://authentication.officefloor.net/llms.txt): Each way of signing in: a password, Google, Facebook and others
+- [OfficeFloor](https://framework.officefloor.net/llms.txt): The Java framework the back end is written in
+- [How it works](https://officefloor.net/how-it-works/): How all of it hangs together

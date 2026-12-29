@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Signing in: OfficeCloud</title>
+	<meta name="description" content="The base of signing people in to the application with Amazon Cognito, keeping them signed in with a session held on the server. Gives the application the signed in person's email, name, first and last name and phone, when known. Add at least one way of signing in with it, each a component of its own.">
+	<link rel="canonical" href="https://cloud.officefloor.net/cognito/">
+	<link rel="icon" href="/logo.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="/docs.css">
+</head>
+<body>
+<header>
+	<div class="inner">
+		<a class="home" href="/"><img src="/logo.svg" alt="">OfficeCloud</a>
+		<nav aria-label="Sites">
+			<a href="https://build.officefloor.net">OfficeBuild</a>
+			<a href="https://authentication.officefloor.net">OfficeAuthentication</a>
+			<a href="https://framework.officefloor.net">OfficeFloor</a>
+			<a href="https://officefloor.net/how-it-works/">How it works</a>
+			<a href="https://github.com/officefloor/OfficeCloud">Source</a>
+		</nav>
+	</div>
+</header>
+<p class="notice"><span class="inner">The first release, 1.0.0, is on its way. Until it is on Maven Central, build it from its <a href="https://github.com/officefloor/OfficeCloud">source</a>.</span></p>
+<div class="inner page">
+<nav class="pages" aria-label="Pages">
+<h2>Components</h2>
+<ul>
+<li><a href="/key-value-store/">Key value store</a></li>
+<li><a href="/database/">Database</a></li>
+<li><a href="/storage/">Storage</a></li>
+<li><a href="/email/">Email</a></li>
+<li><a href="/cognito/" aria-current="page">Signing in</a></li>
+<li><a href="/hosting/">Hosting</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="signing-in">Signing in</h1>
+<blockquote>
+<p><strong>When to use it.</strong> Some pages or data are only for some people, such as a customer&#39;s own orders or an administrator&#39;s pages. Use it for every sign in, never a sign in of the application&#39;s own.</p>
+<p>This is the guide an AI reads of <code>cognito</code> through OfficeBuild&#39;s MCP server, so it speaks to the AI. The person is whoever the application is for.</p>
+</blockquote>
+<p>The base of signing people in to the application with Amazon Cognito.
+Signing in starts a session held on the server. The browser keeps only the session&#39;s id, in a cookie its scripts can not read, so tokens never reach the page.
+Cognito groups are the roles, such as <code>admin</code>.</p>
+<p>It offers no way of signing in by itself. Each way, such as a user name and password or signing in with a provider, is a component of its own, listed with the others. Add this, then at least one of them, and follow each one&#39;s guide for its endpoints. Being added is all each needs on the back end.</p>
+<p>Use it for every sign in. Never write a sign in, a password check or a session of the application&#39;s own.</p>
+<h2 id="adding-it">Adding it</h2>
+<p>Add the dependency to <code>app/pom.xml</code>, without a version, as the platform names it:</p>
+<pre><code class="language-xml">&lt;dependency&gt;
+	&lt;groupId&gt;net.officefloor.cloud&lt;/groupId&gt;
+	&lt;artifactId&gt;officecloud_cognito&lt;/artifactId&gt;
+&lt;/dependency&gt;
+</code></pre>
+<p>Then add sign in to <code>extend</code> in <code>Application.java</code>:</p>
+<pre><code class="language-java">OfficeArchitect office = context.getOfficeArchitect();
+
+// Keeps the secrets sign in needs, such as its app client&#39;s
+office.addOfficeManagedObjectSource(&quot;SECRETS&quot;, SecretsManagedObjectSource.class.getName())
+		.addOfficeManagedObject(&quot;SECRETS&quot;, ManagedObjectScope.THREAD);
+
+// Signs people in, with a session held on the server
+CognitoHttpSecurity.addCognitoSecurity(&quot;SIGN_IN&quot;, context.getHttpSecurityArchitect(), office, (signIn) -&gt; {
+});
+
+// The sign in endpoints, under /api/auth
+CognitoHttpSecurity.addLoginEndpoints(&quot;/api/auth&quot;, context.getWebArchitect(), office);
+</code></pre>
+<p>The whole of <code>Application.java</code> is then:</p>
+<pre><code class="language-java">import net.officefloor.cloud.cognito.CognitoHttpSecurity;
+import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application&#39;s back end, with sign in.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Keeps the secrets sign in needs, such as its app client&#39;s
+		office.addOfficeManagedObjectSource(&quot;SECRETS&quot;, SecretsManagedObjectSource.class.getName())
+				.addOfficeManagedObject(&quot;SECRETS&quot;, ManagedObjectScope.THREAD);
+
+		// Signs people in, with a session held on the server
+		CognitoHttpSecurity.addCognitoSecurity(&quot;SIGN_IN&quot;, context.getHttpSecurityArchitect(), office, (signIn) -&gt; {
+		});
+
+		// The sign in endpoints, under /api/auth
+		CognitoHttpSecurity.addLoginEndpoints(&quot;/api/auth&quot;, context.getWebArchitect(), office);
+	}
+
+}
+</code></pre>
+<p>Each setting of the description&#39;s <code>configuration</code> is kept in <code>app/src/main/resources/officecloud/cognito.properties</code>, one <code>name=value</code> on each line, never in Java. Each way of signing in keeps its own in a file of its own, as its guide says, and adding one with <code>add_component</code> sets what it can itself.
+The secrets sign in needs are kept by OfficeCloud. Never put one in code or a file.</p>
+<h2 id="the-sign-in-endpoints">The sign in endpoints</h2>
+<p>Every way of signing in shares these, under <code>/api/auth</code>. Call each with <code>send</code> in <code>web/src/api.ts</code>, as every call with a body is.</p>
+<div class="wide" tabindex="0"><table><thead><tr><th>Call</th><th>Does</th></tr>
+</thead><tbody><tr><td><code>GET /api/auth/me</code></td><td>The person signed in, <code>{&quot;subject&quot;, &quot;username&quot;, &quot;groups&quot;}</code>, with their <code>email</code>, <code>emailVerified</code>, <code>name</code>, <code>givenName</code>, <code>familyName</code> and <code>phone</code>, each left out when not known, or <code>401</code> when no one is. The front end knows it is signed in when this answers <code>200</code></td></tr>
+<tr><td><code>POST /api/auth/logout</code></td><td>Signs out</td></tr>
+<tr><td><code>DELETE /api/auth/users/{username}</code></td><td>An administrator removes a person&#39;s account. Answers <code>204</code>, <code>403</code> without the role, <code>404</code> when there is no such account, or <code>409</code> for their own</td></tr>
+</tbody></table></div>
+<p>Each way of signing in adds its own, as its guide says.</p>
+<h2 id="the-person-s-email-name-and-phone">The person&#39;s email, name and phone</h2>
+<p><code>CognitoClaims</code> gives what is known of the person signed in, as does <code>GET /api/auth/me</code>: <code>getEmail()</code>, <code>getName()</code>, <code>getGivenName()</code>, <code>getFamilyName()</code> and <code>getPhone()</code>. Use them rather than asking the person again, such as to greet them by name, fill in a form or write to them.</p>
+<pre><code class="language-java">public class PrepareMyContact {
+
+	/**
+	 * How to reach the person, each &lt;code&gt;null&lt;/code&gt; when to be asked for.
+	 */
+	public record Contact(String name, String email, String phone) {
+	}
+
+	@HttpAccess
+	public void prepare(CognitoClaims user, Out&lt;Contact&gt; contactOut) {
+		contactOut.set(new Contact(user.getName(), user.getEmail(), user.getPhone()));
+	}
+}
+</code></pre>
+<ul>
+<li>Each may be <code>null</code>, as each way of signing in gives different ones, and a person may keep some back. Ask for what is missing on a page of the application, only when it is needed, and let the person correct what is given.</li>
+<li>No provider gives a phone number. Ask for it when needed, such as for a delivery.</li>
+<li>An email is where to write to the person, not proof of who they are, unless <code>isEmailVerified()</code>. Keep a person&#39;s data against <code>getSubject()</code>, and never find an account, link two or decide access by an email.</li>
+<li>They are only there while the person is signed in. Keep the ones the application needs at other times, such as the email of an order, with its own data. Keep no more than it needs, and say in the privacy policy what is kept.</li>
+<li>Never log them.</li>
+</ul>
+<h2 id="only-for-people-signed-in">Only for people signed in</h2>
+<p>Annotate a step&#39;s method with <code>@HttpAccess</code>, from <code>net.officefloor.web.security</code>, so only a person signed in runs it. Anyone else is answered <code>401</code>.
+Take <code>CognitoClaims</code> to know who is signed in. Keep each person&#39;s data against <code>getSubject()</code>, as it never changes for that person.</p>
+<pre><code class="language-java">public class LoadMyOrders {
+
+	@HttpAccess // answers 401 unless signed in
+	public void load(CognitoClaims user, Out&lt;MyOrders&gt; ordersOut) {
+		// The subject never changes for a person, so keep their data against it
+		ordersOut.set(new MyOrders(user.getSubject(), List.of()));
+	}
+}
+</code></pre>
+<p>It is the first step of its API path, <code>api/my/orders.GET.yml</code>, naming the application&#39;s own classes in place of these:</p>
+<pre><code class="language-yaml">load:
+  class: net.officefloor.cloud.cognito.example.LoadMyOrders
+  next: respond
+respond:
+  class: net.officefloor.cloud.cognito.example.RespondWithMyOrders
+</code></pre>
+<p>Give a role to let only some people in. Anyone signed in without the role is answered <code>403</code>.</p>
+<pre><code class="language-java">public class ApproveOrder {
+
+	@HttpAccess(ifRole = &quot;admin&quot;) // answers 401 unless signed in, and 403 without the role
+	public void approve() {
+		// Only a person in the admin role reaches here
+	}
+}
+</code></pre>
+<h2 id="deleting-a-person">Deleting a person</h2>
+<p>An application where an administrator deletes a person must also remove their account. Otherwise they can still sign in, and their email can not be used to sign up again. Removing it also ends their sign ins on every device, at once.</p>
+<p>Where the application keeps anything of the person, such as their name or bookings, do both in the one step, so neither is left behind:</p>
+<pre><code class="language-java">public class RemoveMember {
+
+	@HttpAccess(ifRole = &quot;admin&quot;)
+	public void remove(@HttpPathParameter(&quot;username&quot;) String username, HttpAccessControl caller,
+			CognitoSessions sessions) throws NotPermittedException {
+
+		// The account, and their sign ins on every device
+		Removal removal = sessions.removePerson(caller, username);
+		if (removal == Removal.YOURSELF) {
+			throw new HttpException(HttpStatus.CONFLICT);
+		}
+
+		// Then what the application keeps of them, also when NOT_FOUND, so
+		// trying again finishes one that stopped part way
+	}
+}
+</code></pre>
+<p>Where it keeps nothing of them, call <code>DELETE /api/auth/users/{username}</code> from the page.</p>
+<ul>
+<li>The user name is the one <code>CognitoClaims</code> gives as <code>getUsername()</code>, also for a person who signs in through a provider. Keep it with the application&#39;s data of the person, so the page listing people has it.</li>
+<li>Never call Cognito for this yourself.</li>
+<li>An administrator can not remove themselves, so there is always one. Leave the button out beside their own name.</li>
+<li>Ask before deleting, saying they will no longer be able to sign in and it can not be undone.</li>
+<li>A person who may sign themselves up, or signs in through a provider, may do so again, as a new person with none of what was kept. Tell the person building the application so.</li>
+</ul>
+<h2 id="trying-it-locally">Trying it locally</h2>
+<p>When the application runs locally, on AWS Emulator, it starts with the users in <code>seed/users/officecloud.json</code>, so the person can sign in as each to try it. Each user name has its password, of at least 12 characters, and its groups, each being a role the application has, such as <code>admin</code>:</p>
+<pre><code class="language-json">{
+	&quot;alice&quot;: { &quot;password&quot;: &quot;try-it-locally&quot;, &quot;groups&quot;: [ &quot;admin&quot; ] },
+	&quot;bob&quot;: { &quot;password&quot;: &quot;try-it-locally&quot; }
+}
+</code></pre>
+<p>Each may also have an <code>email</code>, a <code>name</code>, being the full name, and a <code>phone</code>, being <code>+</code>, the country code and the number with only digits. Give those the application uses, made up, with every email at <code>example.com</code>. Signing in through a provider&#39;s stand in makes up those the provider gives that are missing.</p>
+<p>Seed data is only ever loaded into the emulator, never deployed to AWS. So these passwords are only for trying the application, and never a real person&#39;s. Tell the person the user names and passwords to try it with.</p>
+<h2 id="rules">Rules</h2>
+<ul>
+<li>Use these endpoints, and those of each way of signing in added, for every sign in. Never add another way in.</li>
+<li>Check each step that reads or changes a person&#39;s data with <code>@HttpAccess</code>, and only read or change that person&#39;s own data, unless their role allows more.</li>
+<li>Never log, show or keep a password, code, token or session cookie.</li>
+<li>The application&#39;s first administrator is asked for when it is first deployed.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<div class="wide" tabindex="0"><table><thead><tr><th>Property</th><th>Is</th></tr>
+</thead><tbody><tr><td><code>admin.role</code></td><td>The role an administrator has, which can invite people. admin by default.</td></tr>
+<tr><td><code>user.pool</code></td><td>The name of the user pool holding the application&#39;s people. officecloud by default. Applications naming the same user pool share their people.</td></tr>
+<tr><td><code>domain</code></td><td>The start of the user pool&#39;s own sign in address, such as my-application. Needed once a way of signing in goes through a provider.</td></tr>
+<tr><td><code>callback.url</code></td><td>Where the browser returns after signing in through a provider: /api/auth/callback.</td></tr>
+</tbody></table></div>
+
+<p class="as">This page as <a href="/cognito.md">Markdown</a>, for an AI.</p>
+</main>
+</div>
+<footer><div class="inner">OfficeCloud is open source, under the <a href="https://github.com/officefloor/OfficeCloud/blob/main/LICENSE.txt">Apache 2.0 licence</a>. For an AI: <a href="/llms.txt">llms.txt</a> and <a href="/AGENTS.md">AGENTS.md</a>.</div></footer>
+</body>
+</html>

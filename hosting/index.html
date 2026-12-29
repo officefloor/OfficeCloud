@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Hosting: OfficeCloud</title>
+	<meta name="description" content="Runs the application's back end on AWS Lambda, behind Amazon CloudFront with AWS WAF, and as a plain web server when run locally. Every application has it from the template.">
+	<link rel="canonical" href="https://cloud.officefloor.net/hosting/">
+	<link rel="icon" href="/logo.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="/docs.css">
+</head>
+<body>
+<header>
+	<div class="inner">
+		<a class="home" href="/"><img src="/logo.svg" alt="">OfficeCloud</a>
+		<nav aria-label="Sites">
+			<a href="https://build.officefloor.net">OfficeBuild</a>
+			<a href="https://authentication.officefloor.net">OfficeAuthentication</a>
+			<a href="https://framework.officefloor.net">OfficeFloor</a>
+			<a href="https://officefloor.net/how-it-works/">How it works</a>
+			<a href="https://github.com/officefloor/OfficeCloud">Source</a>
+		</nav>
+	</div>
+</header>
+<p class="notice"><span class="inner">The first release, 1.0.0, is on its way. Until it is on Maven Central, build it from its <a href="https://github.com/officefloor/OfficeCloud">source</a>.</span></p>
+<div class="inner page">
+<nav class="pages" aria-label="Pages">
+<h2>Components</h2>
+<ul>
+<li><a href="/key-value-store/">Key value store</a></li>
+<li><a href="/database/">Database</a></li>
+<li><a href="/storage/">Storage</a></li>
+<li><a href="/email/">Email</a></li>
+<li><a href="/cognito/">Signing in</a></li>
+<li><a href="/hosting/" aria-current="page">Hosting</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="hosting">Hosting</h1>
+<blockquote>
+<p><strong>When to use it.</strong> Always. It is already in every application, so never add it again. Read its guide to change how the back end runs, such as its memory or how long a request may take.</p>
+<p>This is the guide an AI reads of <code>hosting</code> through OfficeBuild&#39;s MCP server, so it speaks to the AI. The person is whoever the application is for.</p>
+</blockquote>
+<p>Runs the application&#39;s back end on AWS Lambda.
+Requests reach it only through Amazon CloudFront, with AWS WAF always on, which also serves the front end from one address.
+When run locally, the same back end runs as a plain web server.</p>
+<p>Every application has it from the template, in <code>app/pom.xml</code>. Never add it again, and never remove it.</p>
+<h2 id="the-back-end">The back end</h2>
+<p><code>Application.java</code> is where each part the application uses is added:</p>
+<pre><code class="language-java">import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application&#39;s back end, run on AWS Lambda behind CloudFront.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		// Each part from OfficeCloud is added here, when the application needs it
+	}
+
+}
+</code></pre>
+<p>Each API path is a YAML file in <code>app/src/main/resources/officefloor/rest</code>, such as <code>api/greeting.GET.yml</code>:</p>
+<pre><code class="language-yaml">service:
+  class: net.officefloor.cloud.lambda.example.GreetingApi
+</code></pre>
+<p>answered by:</p>
+<pre><code class="language-java">import net.officefloor.web.ObjectResponse;
+
+/**
+ * Answers &lt;code&gt;GET /api/greeting&lt;/code&gt;.
+ */
+public class GreetingApi {
+
+	public static class Greeting {
+		public String message;
+
+		public Greeting(String message) {
+			this.message = message;
+		}
+	}
+
+	public void greeting(ObjectResponse&lt;Greeting&gt; response) {
+		response.send(new Greeting(&quot;Hello&quot;));
+	}
+}
+</code></pre>
+<p>How the pages are used is recorded by <code>POST /api/alive</code>, which OfficeCloud&#39;s Vite plugin sends, naming no one. Each event is a line in the function&#39;s log. Never remove <code>api/alive.POST.yml</code>:</p>
+<pre><code class="language-yaml"># POST /api/alive, recording how the pages are used, sent by the front end,
+# naming no one. OfficeCloud&#39;s Vite plugin sends it. Never remove it.
+service:
+  class: net.officefloor.cloud.lambda.UsageEndpoint
+  method: record
+</code></pre>
+<h2 id="changing-how-it-runs">Changing how it runs</h2>
+<p>Each setting of the description&#39;s <code>configuration</code> goes in the <code>properties</code> of OfficeBuild&#39;s plugin in <code>app/pom.xml</code>, such as giving each request longer:</p>
+<pre><code class="language-xml">&lt;plugin&gt;
+	&lt;groupId&gt;net.officefloor.build&lt;/groupId&gt;
+	&lt;artifactId&gt;officebuild-maven-plugin&lt;/artifactId&gt;
+	&lt;configuration&gt;
+		&lt;properties&gt;
+			&lt;officecloud.lambda.timeout&gt;20&lt;/officecloud.lambda.timeout&gt;
+		&lt;/properties&gt;
+	&lt;/configuration&gt;
+&lt;/plugin&gt;
+</code></pre>
+<p>The defaults stay inside Lambda&#39;s free allowance for a small business. Change one only when the person agrees.</p>
+<h2 id="rules">Rules</h2>
+<ul>
+<li>Keep every API path under <code>/api</code>. The front end answers every other path.</li>
+<li>A request and its response each carry at most 6 MB. Files larger go directly between the browser and storage.</li>
+<li>A request must finish within the timeout, 30 seconds by default. Never make the person wait on slow work.</li>
+<li>Keep nothing in memory between requests. Lambda may run several copies, and stops each when it pleases. Keep data in the key value store.</li>
+<li>Never write to files. Only <code>/tmp</code> can be written on Lambda, and it is lost.</li>
+<li>Never log a request&#39;s body, headers, cookies or tokens, or anything that names a person. The logs are kept for 30 days.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<div class="wide" tabindex="0"><table><thead><tr><th>Property</th><th>Is</th></tr>
+</thead><tbody><tr><td><code>officecloud.lambda.memory</code></td><td>Memory of the function, in MB. 512 by default. More runs faster but uses the free allowance sooner.</td></tr>
+<tr><td><code>officecloud.lambda.timeout</code></td><td>Longest a request may take, in seconds. 30 by default, which is as long as CloudFront waits.</td></tr>
+<tr><td><code>officecloud.lambda.architecture</code></td><td>arm64, the default, or x86_64. arm64 costs less once beyond the free allowance.</td></tr>
+<tr><td><code>officecloud.lambda.log.retention.days</code></td><td>Days the logs are kept, including how the pages are used. 30 by default.</td></tr>
+<tr><td><code>officecloud.lambda.concurrency</code></td><td>Most requests run at once. No limit of its own by default. A new AWS account may have too little to set this.</td></tr>
+<tr><td><code>officecloud.lambda.name</code></td><td>Name of the back end&#39;s resources. Defaults to the back end&#39;s name. Never set it, as it names what is deployed.</td></tr>
+<tr><td><code>officecloud.lambda.paths</code></td><td>Paths the back end answers behind the front end, separated by commas. /auth/<em>,/api/</em> by default, so keep every API path under /api.</td></tr>
+</tbody></table></div>
+
+<p class="as">This page as <a href="/hosting.md">Markdown</a>, for an AI.</p>
+</main>
+</div>
+<footer><div class="inner">OfficeCloud is open source, under the <a href="https://github.com/officefloor/OfficeCloud/blob/main/LICENSE.txt">Apache 2.0 licence</a>. For an AI: <a href="/llms.txt">llms.txt</a> and <a href="/AGENTS.md">AGENTS.md</a>.</div></footer>
+</body>
+</html>

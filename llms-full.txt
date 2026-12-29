@@ -1,0 +1,1319 @@
+# OfficeCloud 1.0.0: everything
+
+## Using OfficeCloud
+
+OfficeCloud gives an [OfficeFloor](https://framework.officefloor.net/AGENTS.md) application its cloud services, on AWS. The application's code asks for what it needs as a parameter, and never calls an AWS SDK.
+
+* Start from the application [OfficeBuild](https://build.officefloor.net/AGENTS.md) makes. It names the version of every component, so never give one yourself.
+* Read a component's page before using it, and follow it. Each is `https://cloud.officefloor.net/<name>.md`, listed in https://cloud.officefloor.net/llms.txt.
+* Add a component as two parts: its dependency in `app/pom.xml`, without a version, and its lines in `Application.java`, as its page shows. With OfficeBuild's MCP server, `add_component` adds the dependency.
+* Add a component only when the application needs it. Each adds code, and may add cost. Its page says what it costs.
+* Keep data in the key value store first. Use the database only when the data needs it, as its page says.
+* Everything runs on AWS Emulator on this computer, so no AWS account is needed until the application is deployed.
+* Never write CloudFormation. Each component describes its own infrastructure, with only the access it needs.
+* Never put a secret in code, a file or a log. OfficeCloud keeps each secret in the person's AWS account.
+* For signing in, `cognito` is the base. Each way of signing in is a plug in: see https://authentication.officefloor.net/llms.txt.
+
+---
+
+<!-- https://cloud.officefloor.net/key-value-store/ -->
+
+# Key value store
+
+> **When to use it.** The application keeps data between requests, such as orders, bookings or settings, and finds each by a key it knows, such as an order's id. Keep data that is searched, listed or joined in the database.
+>
+> This is the guide an AI reads of `key-value-store` through OfficeBuild's MCP server, so it speaks to the AI. The person is whoever the application is for.
+
+Keeps the application's data in Amazon DynamoDB.
+Each entry is found by its key, such as `order-1`, and holds fields of text, such as `{"status": "paid", "total": "12.50"}`.
+An entry may expire, after which it is treated as gone.
+
+Steps use `KeyValueStore`, from `net.officefloor.cloud.store`, never DynamoDB itself.
+
+## Adding it
+
+Add the dependency to `app/pom.xml`, without a version, as the platform names it:
+
+```xml
+<dependency>
+	<groupId>net.officefloor.cloud</groupId>
+	<artifactId>officecloud_dynamodb</artifactId>
+</dependency>
+```
+
+Then add the store to `extend` in `Application.java`, once, with its table `data`:
+
+```java
+OfficeArchitect office = context.getOfficeArchitect();
+
+// Keeps all the application's data, in one table
+OfficeManagedObjectSource store = office.addOfficeManagedObjectSource("STORE",
+		KeyValueStoreManagedObjectSource.class.getName());
+store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, "data");
+store.addOfficeManagedObject("STORE", ManagedObjectScope.THREAD);
+```
+
+The whole of `Application.java` is then:
+
+```java
+import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application's back end, keeping its data.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Keeps all the application's data, in one table
+		OfficeManagedObjectSource store = office.addOfficeManagedObjectSource("STORE",
+				KeyValueStoreManagedObjectSource.class.getName());
+		store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, "data");
+		store.addOfficeManagedObject("STORE", ManagedObjectScope.THREAD);
+	}
+
+}
+```
+
+## Using it
+
+A step takes `KeyValueStore` as a parameter.
+
+| Method | Does |
+| --- | --- |
+| `get(key)` | The entry's fields, or empty if there is none |
+| `put(key, values, expiresAt)` | Keeps the entry, replacing any with the key |
+| `putIfAbsent(key, values, expiresAt)` | Keeps the entry only if there is none, answering `false` if one exists, so two requests never both make it |
+| `replace(key, values, expiresAt)` | Replaces the entry only if it still exists, answering `false` if it is gone |
+| `delete(key)` | Removes the entry |
+
+`expiresAt` is when the entry expires, or `null` to keep it until deleted.
+
+Keep each kind of data as a class that turns itself into fields and back:
+
+```java
+import java.util.Map;
+
+/**
+ * An order, kept as text fields.
+ */
+public class Order {
+
+	/**
+	 * Delivery of an order kept before <code>delivery</code> was added.
+	 */
+	public static final String DEFAULT_DELIVERY = "standard";
+
+	public String status;
+
+	public String total;
+
+	public String delivery = DEFAULT_DELIVERY;
+
+	public static Order from(Map<String, String> values) {
+		Order order = new Order();
+		order.status = values.get("status");
+		order.total = values.get("total");
+		// Added after the first release, so an order kept before has none
+		order.delivery = values.getOrDefault("delivery", DEFAULT_DELIVERY);
+		return order;
+	}
+
+	public Map<String, String> toValues() {
+		return Map.of("status", this.status, "total", this.total, "delivery", this.delivery);
+	}
+}
+```
+
+A step loading by the id in the path:
+
+```java
+import net.officefloor.cloud.store.KeyValueStore;
+import net.officefloor.plugin.variable.Out;
+import net.officefloor.web.HttpPathParameter;
+
+/**
+ * Loads an order by its id.
+ */
+public class LoadOrder {
+
+	public void load(@HttpPathParameter("id") String id, KeyValueStore store, Out<Order> orderOut)
+			throws OrderNotFoundException {
+		Order order = store.get("order-" + id).map(Order::from).orElseThrow(OrderNotFoundException::new);
+		orderOut.set(order);
+	}
+}
+```
+
+A step saving:
+
+```java
+import net.officefloor.cloud.store.KeyValueStore;
+import net.officefloor.plugin.variable.Val;
+import net.officefloor.web.HttpPathParameter;
+
+/**
+ * Saves an order, replacing what was kept.
+ */
+public class SaveOrder {
+
+	public void save(@HttpPathParameter("id") String id, @Val Order order, KeyValueStore store) {
+		store.put("order-" + id, order.toValues(), null); // null: kept until deleted
+	}
+}
+```
+
+Their API paths, naming the application's own classes in place of these, `api/orders/{id}.GET.yml`:
+
+```yaml
+load:
+  class: net.officefloor.cloud.dynamodb.example.LoadOrder
+  next: respond
+respond:
+  class: net.officefloor.cloud.dynamodb.example.RespondWithOrder
+```
+
+and `api/orders/{id}.PUT.yml`:
+
+```yaml
+apply:
+  class: net.officefloor.cloud.dynamodb.example.ApplyOrder
+  next: save
+save:
+  class: net.officefloor.cloud.dynamodb.example.SaveOrder
+  next: respond
+respond:
+  class: net.officefloor.cloud.dynamodb.example.RespondWithOrder
+```
+
+## When the store is busy
+
+Any call may throw `StoreBusyException` when the table's reads or writes a second are used up for the moment. Handle it once, in `app/src/main/resources/officefloor/escalation/net.officefloor.cloud.store.StoreBusyException.yml`:
+
+```yaml
+handle:
+  class: net.officefloor.cloud.dynamodb.example.HandleStoreBusy
+```
+
+answered by:
+
+```java
+import net.officefloor.server.http.HttpStatus;
+import net.officefloor.server.http.ServerHttpConnection;
+
+/**
+ * Answers 503 while the store is busy, so the page asks to try again shortly.
+ */
+public class HandleStoreBusy {
+
+	public void handle(ServerHttpConnection connection) {
+		connection.getResponse().setStatus(HttpStatus.SERVICE_UNAVAILABLE);
+	}
+}
+```
+
+## Changing what is kept
+
+Once the application is live, its entries are kept in AWS, and every change after must still read them.
+So an entry's shape, the form of its key and the names of its fields, is kept once released:
+
+* Add fields, and keys of a new kind. Never rename or remove a field, never change the form of a key, and never change what a field holds, such as a total from dollars to cents.
+* Read a field added later with its default, as an entry kept before it has none. `Order` added `delivery` after its first release, so reads it as `standard` when missing:
+
+```java
+// Added after the first release, so an order kept before has none
+order.delivery = values.getOrDefault("delivery", DEFAULT_DELIVERY);
+```
+
+* When a field must truly change, add the new field beside the old one, and read the old one while the new one is missing. Each entry then moves to the new field as it is saved again, so no data is moved all at once.
+
+## Seed data
+
+The seed data for a table is `seed/store/<table>.json`, each key with its fields, all text. So `seed/store/data.json`:
+
+```json
+{
+	"order-1": { "status": "paid", "total": "12.50" },
+	"order-2": { "status": "sent", "total": "40.00", "delivery": "express" }
+}
+```
+
+## Rules
+
+* Add the store once, with the table `data`, and keep all the data the application keeps in the store in it. A second store would be offered to steps beside the first, which fails the build, and each table takes 5 of the 25 reads and writes a second DynamoDB gives free.
+* Start each key with its kind, such as `order-1` or `customer-7`, so kinds of data never clash in the one table.
+* The store finds entries only by key. It can not search or list. To list, such as a person's orders, keep an entry holding their keys, such as `orders-of-<person>`, and update it with `replace`.
+* Every field is text. Turn numbers and dates into text and back in the class, as `Order` does.
+* Any call may throw `StoreBusyException`, from `net.officefloor.cloud.store`, when the table is busy for the moment. Handle it once for the whole application, as below.
+* Keep the seed data in `seed/store` up to date with the fields the application keeps. Never remove a field or key already released from it, so it shows the shape that is live, and keep an entry without each field added later, as `order-1` is, so its default is tried.
+
+## Configuration
+
+| Property | Is |
+| --- | --- |
+| `table` | The table the entries are kept in: data. Required. Add the store once, so all the application's data is in this one table. |
+| `read.capacity` | Reads a second the table allows. 5 by default, inside DynamoDB's free allowance of 25 for all tables together. Change only when the person agrees, as more may cost money. |
+| `write.capacity` | Writes a second the table allows. 5 by default, inside DynamoDB's free allowance of 25 for all tables together. Change only when the person agrees, as more may cost money. |
+
+---
+
+<!-- https://cloud.officefloor.net/database/ -->
+
+# Database
+
+> **When to use it.** The application keeps data that is searched, listed or joined, such as customers and their orders, or changed together. Keep data found only by its key, such as settings or entries that expire, in the key value store.
+>
+> This is the guide an AI reads of `database` through OfficeBuild's MCP server, so it speaks to the AI. The person is whoever the application is for.
+
+Keeps the application's data in tables, in Amazon Aurora DSQL, which speaks PostgreSQL.
+Steps read and write it through JPA, with Hibernate, using an `EntityManager`.
+The tables are made only by migrations, SQL files applied in order once for each deploy, never by Hibernate.
+Hibernate checks the entities match the tables, with `validate`: in the tests and running locally as the application starts, and in the release pipeline once it has migrated the database, before it deploys the code. A release whose entities do not match goes no further, as `schema_not_valid`. So in AWS the application starts without checking, which keeps its first request quick.
+
+Running locally, PostgreSQL stands in for DSQL, and the migrations are applied as the application starts.
+
+## Adding it
+
+Add the dependency to `app/pom.xml`, without a version, as the platform names it:
+
+```xml
+<dependency>
+	<groupId>net.officefloor.cloud</groupId>
+	<artifactId>officecloud_database</artifactId>
+</dependency>
+```
+
+Then add the database and JPA to `extend` in `Application.java`, once:
+
+```java
+OfficeArchitect office = context.getOfficeArchitect();
+
+// The database, a DSQL cluster of the application's own
+OfficeManagedObjectSource dataSource = office.addOfficeManagedObjectSource("DATA_SOURCE",
+		DatabaseDataSourceManagedObjectSource.class.getName());
+dataSource.addOfficeManagedObject("DATA_SOURCE", ManagedObjectScope.THREAD);
+
+// JPA on the database, giving steps an EntityManager
+OfficeManagedObjectSource jpa = office.addOfficeManagedObjectSource("JPA",
+		DatabaseJpaManagedObjectSource.class.getName());
+jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "app");
+jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
+jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);
+```
+
+The whole of `Application.java` is then:
+
+```java
+import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
+import net.officefloor.cloud.database.DatabaseJpaManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.jpa.JpaManagedObjectSource;
+import net.officefloor.jpa.JpaManagedObjectSource.DependencyType;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application's back end, keeping its data in the database.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// The database, a DSQL cluster of the application's own
+		OfficeManagedObjectSource dataSource = office.addOfficeManagedObjectSource("DATA_SOURCE",
+				DatabaseDataSourceManagedObjectSource.class.getName());
+		dataSource.addOfficeManagedObject("DATA_SOURCE", ManagedObjectScope.THREAD);
+
+		// JPA on the database, giving steps an EntityManager
+		OfficeManagedObjectSource jpa = office.addOfficeManagedObjectSource("JPA",
+				DatabaseJpaManagedObjectSource.class.getName());
+		jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, "app");
+		jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
+		jpa.addOfficeManagedObject("JPA", ManagedObjectScope.THREAD);
+	}
+
+}
+```
+
+Name every entity in `app/src/main/resources/META-INF/persistence.xml`, in the unit `app`, with Hibernate only checking the tables match, `validate`. Use `DatabaseJpaManagedObjectSource`, never Hibernate's own, as only it leaves the check to the release pipeline in AWS:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_0.xsd"
+	version="3.0">
+
+	<!-- The schema is made only by the migrations, so Hibernate only checks it -->
+	<persistence-unit name="app">
+		<class>net.officefloor.cloud.database.example.Customer</class>
+		<exclude-unlisted-classes>true</exclude-unlisted-classes>
+		<properties>
+			<property name="hibernate.hbm2ddl.auto" value="validate" />
+		</properties>
+	</persistence-unit>
+
+</persistence>
+```
+
+## Entities
+
+Each kind of data is an entity, kept in a table of its name. Give it a UUID id, made by Hibernate, as DSQL has no sequences:
+
+```java
+import java.util.UUID;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+
+/**
+ * A customer, kept in the table <code>customer</code>.
+ */
+@Entity
+public class Customer {
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.UUID)
+	private UUID id;
+
+	private String name;
+
+	private String email;
+
+	// Added after the first release, so a customer kept before has none
+	private Boolean newsletter;
+
+	public boolean isNewsletter() {
+		return (this.newsletter != null) && this.newsletter;
+	}
+
+	public Customer() {
+	}
+
+	public Customer(String name, String email, boolean newsletter) {
+		this.name = name;
+		this.email = email;
+		this.newsletter = newsletter;
+	}
+
+	public UUID getId() {
+		return this.id;
+	}
+
+	public String getName() {
+		return this.name;
+	}
+
+	public String getEmail() {
+		return this.email;
+	}
+}
+```
+
+## Migrations
+
+The tables come from the migrations in `app/src/main/resources/db/migration`, named `V<number>__<what>.sql`, applied in the order of their numbers.
+The first makes the table, `V1__create_customer.sql`:
+
+```
+-- The customer, as its entity maps it
+CREATE TABLE customer (
+	id UUID PRIMARY KEY,
+	name VARCHAR(255),
+	email VARCHAR(255)
+);
+```
+
+An index is a migration of its own, made with `CREATE INDEX ASYNC`, `V2__index_customer_name.sql`:
+
+```
+-- Finds customers by name. DSQL makes the index after the migration ends
+CREATE INDEX ASYNC customer_name ON customer (name);
+```
+
+A field added later is a column added in a new migration, `V3__add_customer_newsletter.sql`:
+
+```
+-- Added after the first release, allowing nulls and with no default, as DSQL requires
+ALTER TABLE customer ADD COLUMN newsletter BOOLEAN;
+```
+
+## Using it
+
+A step takes `EntityManager`, from `jakarta.persistence`, as a parameter.
+What a request changes is saved when it ends, and nothing is saved if it fails.
+Never call `getTransaction()`, as OfficeFloor starts and ends the transaction.
+
+A step loading by the id in the path:
+
+```java
+import jakarta.persistence.EntityManager;
+import net.officefloor.plugin.variable.Out;
+import net.officefloor.web.HttpPathParameter;
+
+/**
+ * Loads a customer by its id.
+ */
+public class LoadCustomer {
+
+	public void load(@HttpPathParameter("id") String id, EntityManager entityManager, Out<Customer> customerOut)
+			throws CustomerNotFoundException {
+		Customer customer = entityManager.find(Customer.class, CustomerNotFoundException.parse(id));
+		if (customer == null) {
+			throw new CustomerNotFoundException();
+		}
+		customerOut.set(customer);
+	}
+}
+```
+
+A step adding:
+
+```java
+import jakarta.persistence.EntityManager;
+import net.officefloor.plugin.variable.Out;
+import net.officefloor.web.HttpObject;
+
+/**
+ * Adds a customer from the request's body.
+ */
+public class AddCustomer {
+
+	@HttpObject
+	public static class CustomerRequest {
+		public String name;
+		public String email;
+		public boolean newsletter;
+	}
+
+	public void add(CustomerRequest request, EntityManager entityManager, Out<Customer> customerOut) {
+		Customer customer = new Customer(request.name, request.email, request.newsletter);
+		entityManager.persist(customer); // saved when the request ends without failing
+		customerOut.set(customer);
+	}
+}
+```
+
+A step searching, with a query naming its parameters, never text joined into it:
+
+```java
+import java.util.List;
+
+import jakarta.persistence.EntityManager;
+import net.officefloor.web.HttpQueryParameter;
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Finds the customers whose name starts with the text asked for.
+ */
+public class FindCustomers {
+
+	public void find(@HttpQueryParameter("name") String name, EntityManager entityManager,
+			ObjectResponse<List<Customer>> response) {
+		List<Customer> customers = entityManager
+				.createQuery("SELECT c FROM Customer c WHERE c.name LIKE :name ORDER BY c.name", Customer.class)
+				.setParameter("name", name + "%").setMaxResults(50).getResultList();
+		response.send(customers);
+	}
+}
+```
+
+Their API paths, naming the application's own classes in place of these, `api/customers/{id}.GET.yml`:
+
+```yaml
+load:
+  class: net.officefloor.cloud.database.example.LoadCustomer
+  next: respond
+respond:
+  class: net.officefloor.cloud.database.example.RespondWithCustomer
+```
+
+`api/customers.POST.yml`:
+
+```yaml
+add:
+  class: net.officefloor.cloud.database.example.AddCustomer
+  next: respond
+respond:
+  class: net.officefloor.cloud.database.example.RespondWithCustomer
+```
+
+and `api/customers.GET.yml`:
+
+```yaml
+find:
+  class: net.officefloor.cloud.database.example.FindCustomers
+```
+
+## Changing what is kept
+
+Once the application is live, its tables are kept in AWS, and the code that is live keeps running while a release migrates them.
+So a release only adds to the tables, and the code that is live must still run on what it adds:
+
+* Add tables, columns and indexes. Never rename a table or column, and never change a column's type.
+* Add a column allowing nulls and with no default, as DSQL refuses a column added with either. Read an empty value as its default, as a row kept before has none. `Customer` added `newsletter` after its first release:
+
+```java
+// Added after the first release, so a customer kept before has none
+private Boolean newsletter;
+
+public boolean isNewsletter() {
+	return (this.newsletter != null) && this.newsletter;
+}
+```
+
+* When a column must truly change, add the new column beside the old one, and read the old one while the new one is empty.
+* Remove a table or column only in a later release, once a release whose code no longer maps it is live.
+* Never change a migration once released. Write a new one.
+
+## Seed data
+
+The seed data is `seed/database/*.sql`, loaded after the migrations in the order of their names, each file whole or not at all. It only adds rows, never changes the tables. So `seed/database/1-customers.sql`:
+
+```
+-- Customers to try the application with. Ann has no newsletter, as if kept before it was added
+INSERT INTO customer (id, name, email) VALUES ('00000000-0000-0000-0000-000000000001', 'Ann Lee', 'ann@example.com');
+INSERT INTO customer (id, name, email, newsletter) VALUES ('00000000-0000-0000-0000-000000000002', 'Ben Ng', 'ben@example.com', true);
+```
+
+## Rules
+
+* Add the database once. Keep every table in its one cluster.
+* Make the tables only with migrations. Never let Hibernate make them.
+* Each migration is one change: one change to the tables, such as a table, a column or an index, or changes to data only. Never two changes to the tables, nor one with data, as DSQL applies each migration whole or not at all, and refuses them.
+* Never start or end a transaction in a migration, and give it no settings file of its own.
+* Make each index with `CREATE INDEX ASYNC`, in a migration of its own.
+* Give each entity a UUID id, made with `@GeneratedValue(strategy = GenerationType.UUID)`.
+* Name each entity in `persistence.xml`, and keep `hibernate.hbm2ddl.auto` as `validate`.
+* Query with JPA, naming the columns through the entities. Never `SELECT *`, as a column added later would then reach the code that is live.
+* Keep the seed data in `seed/database` matching the migrations, and keep a row without each column added later, as Ann is, so its default is tried.
+
+## Configuration
+
+| Property | Is |
+| --- | --- |
+| `cluster` | The name of the cluster within the application. database by default. Rarely needed, as one cluster holds every table. |
+| `pool.size` | Most connections each running copy of the back end holds. 2 by default, as each answers one request at a time. Rarely needed. |
+
+---
+
+<!-- https://cloud.officefloor.net/storage/ -->
+
+# Storage
+
+> **When to use it.** The application keeps files people upload or download, such as receipts, photos or documents, and the person agrees to storage costing a little money for each gigabyte kept. Keep data that is not a file in the key value store.
+>
+> This is the guide an AI reads of `storage` through OfficeBuild's MCP server, so it speaks to the AI. The person is whoever the application is for.
+
+Keeps files in a private Amazon S3 bucket, each found by its key, such as `receipts/order-1.pdf`.
+No one reaches the bucket except through the application.
+
+It is optional. S3 has no lasting free allowance, so each gigabyte kept costs a little money each month. Add it only when the application keeps files, and the person agrees.
+
+Steps use `FileStore`, from `net.officefloor.cloud.storage`, never S3 itself.
+
+## Adding it
+
+Add the dependency to `app/pom.xml`, without a version, as the platform names it:
+
+```xml
+<dependency>
+	<groupId>net.officefloor.cloud</groupId>
+	<artifactId>officecloud_storage</artifactId>
+</dependency>
+```
+
+Then add the store of files to `extend` in `Application.java`:
+
+```java
+OfficeArchitect office = context.getOfficeArchitect();
+
+// Keeps files, in a private bucket
+office.addOfficeManagedObjectSource("FILES", FileStoreManagedObjectSource.class.getName())
+		.addOfficeManagedObject("FILES", ManagedObjectScope.THREAD);
+```
+
+The whole of `Application.java` is then:
+
+```java
+import net.officefloor.cloud.s3.FileStoreManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application's back end, keeping files.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Keeps files, in a private bucket
+		office.addOfficeManagedObjectSource("FILES", FileStoreManagedObjectSource.class.getName())
+				.addOfficeManagedObject("FILES", ManagedObjectScope.THREAD);
+	}
+
+}
+```
+
+## Using it
+
+A step takes `FileStore` as a parameter.
+
+| Method | Does |
+| --- | --- |
+| `uploadUrl(key, contentType, size, validFor)` | An address the browser uploads one file to directly, with a `PUT` of exactly that content type and size |
+| `downloadUrl(key, validFor, downloadName)` | An address the browser downloads the file from directly. `downloadName` saves it under that name, or `null` shows it in the browser |
+| `put(key, content, contentType)` | Keeps a small file the application made itself |
+| `get(key)` | Reads a file, as a `StoredFile` to close, or empty if there is none |
+| `list(prefix)` | The keys starting with a prefix, such as `receipts/` |
+| `delete(key)` | Removes a file |
+
+Files people upload or download go directly between the browser and the bucket, as a request through the application carries at most 6 MB.
+So a step gives the browser an address to upload to:
+
+```java
+import java.time.Duration;
+
+import net.officefloor.cloud.storage.FileStore;
+import net.officefloor.web.HttpObject;
+import net.officefloor.web.HttpPathParameter;
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Gives the browser an address to upload a receipt to directly.
+ */
+public class CreateUpload {
+
+	@HttpObject
+	public static class UploadRequest {
+		public String contentType;
+		public long size;
+	}
+
+	public static class Upload {
+		public String key;
+		public String url;
+	}
+
+	public void create(@HttpPathParameter("order") String order, UploadRequest request, FileStore files,
+			ObjectResponse<Upload> response) {
+		Upload upload = new Upload();
+		upload.key = FileStore.checkKey("receipts/" + order + ".pdf");
+		upload.url = files.uploadUrl(upload.key, request.contentType, request.size, Duration.ofMinutes(10))
+				.toString();
+		response.send(upload);
+	}
+}
+```
+
+and one to download from:
+
+```java
+import java.time.Duration;
+
+import net.officefloor.cloud.storage.FileStore;
+import net.officefloor.web.HttpPathParameter;
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Gives the browser an address to download a receipt from directly.
+ */
+public class CreateDownload {
+
+	public static class Download {
+		public String url;
+	}
+
+	public void create(@HttpPathParameter("order") String order, FileStore files,
+			ObjectResponse<Download> response) {
+		String key = FileStore.checkKey("receipts/" + order + ".pdf");
+		Download download = new Download();
+		download.url = files.downloadUrl(key, Duration.ofMinutes(10), "receipt-" + order + ".pdf").toString();
+		response.send(download);
+	}
+}
+```
+
+Their API paths, naming the application's own classes in place of these, `api/orders/{order}/receipt/upload.POST.yml`:
+
+```yaml
+create:
+  class: net.officefloor.cloud.storage.example.CreateUpload
+```
+
+and `api/orders/{order}/receipt.GET.yml`:
+
+```yaml
+create:
+  class: net.officefloor.cloud.storage.example.CreateDownload
+```
+
+The page then uploads the file with `fetch(url, { method: "PUT", headers: { "Content-Type": file.type }, body: file })`, straight to the address. This is the one call made without `send`, as it goes to the bucket, not the application.
+
+## Rules
+
+* Check every key with `FileStore.checkKey`, and build it from what the application knows, never from a name the person typed.
+* Keep each person's files under a key of their own, such as `receipts/<person>/`, and check with sign in that the person may reach a file before giving its address.
+* Keep addresses short lived, minutes not hours. The longest allowed is one hour.
+* Check the content type and size before giving an upload address, such as only PDFs up to 10 MB, so the bucket is not filled.
+* Never make a file public.
+
+## Configuration
+
+| Property | Is |
+| --- | --- |
+| `bucket` | The name of the bucket within the application. files by default. Rarely needed, as one bucket keeps every file under keys of their own. |
+| `origins` | Further https addresses whose pages may upload and download directly, separated by commas. The application's own address is always allowed. Rarely needed. |
+
+---
+
+<!-- https://cloud.officefloor.net/email/ -->
+
+# Email
+
+> **When to use it.** The application must email people itself, such as a receipt or a reminder, and the person agrees to email costing money for each one sent. Sign in sends its own emails without this.
+>
+> This is the guide an AI reads of `email` through OfficeBuild's MCP server, so it speaks to the AI. The person is whoever the application is for.
+
+Sends email from the application through Amazon SES, from an address at a domain the person owns.
+
+It is optional. SES has no lasting free allowance, so each email sent costs money. Add it only when the application must email people itself, and the person agrees. Sign in sends its own emails, such as codes to reset a password, without this.
+
+Steps use `EmailSender` and `Email`, from `net.officefloor.cloud.email`, never SES itself.
+
+## Adding it
+
+Ask the person for the address to send from, at a domain they own. When the application has a domain of its own, which is `domain` in `officecloud/lambda.properties` when chosen, suggest an address at it, such as `hello@bloom-shop.com`, as sending from it needs nothing more set up.
+
+Add the dependency to `app/pom.xml`, without a version, as the platform names it:
+
+```xml
+<dependency>
+	<groupId>net.officefloor.cloud</groupId>
+	<artifactId>officecloud_email</artifactId>
+</dependency>
+```
+
+Then add the sender to `extend` in `Application.java`, with the person's address:
+
+```java
+OfficeArchitect office = context.getOfficeArchitect();
+
+// Sends email from the person's own address, at their domain
+OfficeManagedObjectSource email = office.addOfficeManagedObjectSource("EMAIL",
+		EmailSenderManagedObjectSource.class.getName());
+email.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, "orders@example.com");
+email.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
+```
+
+The whole of `Application.java` is then:
+
+```java
+import net.officefloor.cloud.ses.EmailSenderManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application's back end, sending email.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Sends email from the person's own address, at their domain
+		OfficeManagedObjectSource email = office.addOfficeManagedObjectSource("EMAIL",
+				EmailSenderManagedObjectSource.class.getName());
+		email.addProperty(EmailSenderManagedObjectSource.PROPERTY_FROM, "orders@example.com");
+		email.addOfficeManagedObject("EMAIL", ManagedObjectScope.THREAD);
+	}
+
+}
+```
+
+## Sending
+
+A step takes `EmailSender` and sends an `Email` built with `to`, `cc`, `bcc`, `replyTo`, `subject`, and `text`, `html` or both:
+
+```java
+import net.officefloor.cloud.email.Email;
+import net.officefloor.cloud.email.EmailException;
+import net.officefloor.cloud.email.EmailSender;
+import net.officefloor.web.HttpObject;
+
+/**
+ * Emails a receipt.
+ */
+public class SendReceipt {
+
+	@HttpObject
+	public static class ReceiptRequest {
+		public String email;
+		public String total;
+	}
+
+	public void send(ReceiptRequest request, EmailSender sender) throws EmailException {
+		sender.send(Email.builder().to(request.email).subject("Your receipt")
+				.text("Thank you for your order of " + request.total + ".").build());
+	}
+}
+```
+
+Its API path, `api/receipts.POST.yml`, naming the application's own class in place of this:
+
+```yaml
+send:
+  class: net.officefloor.cloud.email.example.SendReceipt
+```
+
+Sending throws `EmailException` when SES refuses the email. Handle it once, in `app/src/main/resources/officefloor/escalation/net.officefloor.cloud.email.EmailException.yml`:
+
+```yaml
+handle:
+  class: net.officefloor.cloud.email.example.HandleEmailFailed
+```
+
+answered by:
+
+```java
+import net.officefloor.server.http.HttpStatus;
+import net.officefloor.server.http.ServerHttpConnection;
+
+/**
+ * Answers 502 when the email could not be sent, so the page says so.
+ */
+public class HandleEmailFailed {
+
+	public void handle(ServerHttpConnection connection) {
+		connection.getResponse().setStatus(HttpStatus.BAD_GATEWAY);
+	}
+}
+```
+
+## Trying it
+
+Run locally, every email is caught on the person's computer and nobody receives it, whoever it is to. The person reads them by pressing Show messages in Office Assistant, where each shows as it will look. Read them yourself with OfficeBuild's `messages`, to check an email was sent and says what it should.
+
+## Before email reaches people
+
+* SES sends only once the domain is verified, through three records in the domain's DNS. Deploying adds them for the application's own domain, or any other in the account's Route 53 with `route53` set to `true`. Otherwise the person adds them at their DNS provider, which SES's console lists, or sets `verify` to `address` and follows the link SES emails.
+* A new AWS account starts in SES's sandbox, sending only to addresses that are verified, up to 200 a day. Leaving it is a request the person makes to AWS, reviewed in about 4 days. Tell the person this before they rely on email.
+
+## Rules
+
+* Send only what the person asked for. Never send email in bulk or to people who did not ask for it, as SES stops an account whose emails bounce or are marked as unwanted.
+* Never put a password, code or token in an email the application sends. Sign in sends its own.
+* Never log an email's addresses or content.
+* Send at most one email for each thing a person does, so a click can not send many.
+
+## Configuration
+
+| Property | Is |
+| --- | --- |
+| `from` | The address emails are sent from, such as orders@example.com, at a domain the person owns, best the application's own when it has one. Required. Ask the person for it. |
+| `verify` | domain, the default, to verify the whole domain of the from address, by adding three records to its DNS. address to verify only the from address, by following a link SES emails to it, for a person who can not change the domain's DNS. |
+| `route53` | true when the from address is at another domain kept in Amazon Route 53, so its records are added without the person. Not needed for the application's own domain, whose records are always added. A Route 53 domain costs money each month. |
+| `configuration.set` | An SES configuration set to send with. Rarely needed. |
+
+---
+
+<!-- https://cloud.officefloor.net/cognito/ -->
+
+# Signing in
+
+> **When to use it.** Some pages or data are only for some people, such as a customer's own orders or an administrator's pages. Use it for every sign in, never a sign in of the application's own.
+>
+> This is the guide an AI reads of `cognito` through OfficeBuild's MCP server, so it speaks to the AI. The person is whoever the application is for.
+
+The base of signing people in to the application with Amazon Cognito.
+Signing in starts a session held on the server. The browser keeps only the session's id, in a cookie its scripts can not read, so tokens never reach the page.
+Cognito groups are the roles, such as `admin`.
+
+It offers no way of signing in by itself. Each way, such as a user name and password or signing in with a provider, is a component of its own, listed with the others. Add this, then at least one of them, and follow each one's guide for its endpoints. Being added is all each needs on the back end.
+
+Use it for every sign in. Never write a sign in, a password check or a session of the application's own.
+
+## Adding it
+
+Add the dependency to `app/pom.xml`, without a version, as the platform names it:
+
+```xml
+<dependency>
+	<groupId>net.officefloor.cloud</groupId>
+	<artifactId>officecloud_cognito</artifactId>
+</dependency>
+```
+
+Then add sign in to `extend` in `Application.java`:
+
+```java
+OfficeArchitect office = context.getOfficeArchitect();
+
+// Keeps the secrets sign in needs, such as its app client's
+office.addOfficeManagedObjectSource("SECRETS", SecretsManagedObjectSource.class.getName())
+		.addOfficeManagedObject("SECRETS", ManagedObjectScope.THREAD);
+
+// Signs people in, with a session held on the server
+CognitoHttpSecurity.addCognitoSecurity("SIGN_IN", context.getHttpSecurityArchitect(), office, (signIn) -> {
+});
+
+// The sign in endpoints, under /api/auth
+CognitoHttpSecurity.addLoginEndpoints("/api/auth", context.getWebArchitect(), office);
+```
+
+The whole of `Application.java` is then:
+
+```java
+import net.officefloor.cloud.cognito.CognitoHttpSecurity;
+import net.officefloor.cloud.secrets.SecretsManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application's back end, with sign in.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Keeps the secrets sign in needs, such as its app client's
+		office.addOfficeManagedObjectSource("SECRETS", SecretsManagedObjectSource.class.getName())
+				.addOfficeManagedObject("SECRETS", ManagedObjectScope.THREAD);
+
+		// Signs people in, with a session held on the server
+		CognitoHttpSecurity.addCognitoSecurity("SIGN_IN", context.getHttpSecurityArchitect(), office, (signIn) -> {
+		});
+
+		// The sign in endpoints, under /api/auth
+		CognitoHttpSecurity.addLoginEndpoints("/api/auth", context.getWebArchitect(), office);
+	}
+
+}
+```
+
+Each setting of the description's `configuration` is kept in `app/src/main/resources/officecloud/cognito.properties`, one `name=value` on each line, never in Java. Each way of signing in keeps its own in a file of its own, as its guide says, and adding one with `add_component` sets what it can itself.
+The secrets sign in needs are kept by OfficeCloud. Never put one in code or a file.
+
+## The sign in endpoints
+
+Every way of signing in shares these, under `/api/auth`. Call each with `send` in `web/src/api.ts`, as every call with a body is.
+
+| Call | Does |
+| --- | --- |
+| `GET /api/auth/me` | The person signed in, `{"subject", "username", "groups"}`, with their `email`, `emailVerified`, `name`, `givenName`, `familyName` and `phone`, each left out when not known, or `401` when no one is. The front end knows it is signed in when this answers `200` |
+| `POST /api/auth/logout` | Signs out |
+| `DELETE /api/auth/users/{username}` | An administrator removes a person's account. Answers `204`, `403` without the role, `404` when there is no such account, or `409` for their own |
+
+Each way of signing in adds its own, as its guide says.
+
+## The person's email, name and phone
+
+`CognitoClaims` gives what is known of the person signed in, as does `GET /api/auth/me`: `getEmail()`, `getName()`, `getGivenName()`, `getFamilyName()` and `getPhone()`. Use them rather than asking the person again, such as to greet them by name, fill in a form or write to them.
+
+```java
+public class PrepareMyContact {
+
+	/**
+	 * How to reach the person, each <code>null</code> when to be asked for.
+	 */
+	public record Contact(String name, String email, String phone) {
+	}
+
+	@HttpAccess
+	public void prepare(CognitoClaims user, Out<Contact> contactOut) {
+		contactOut.set(new Contact(user.getName(), user.getEmail(), user.getPhone()));
+	}
+}
+```
+
+* Each may be `null`, as each way of signing in gives different ones, and a person may keep some back. Ask for what is missing on a page of the application, only when it is needed, and let the person correct what is given.
+* No provider gives a phone number. Ask for it when needed, such as for a delivery.
+* An email is where to write to the person, not proof of who they are, unless `isEmailVerified()`. Keep a person's data against `getSubject()`, and never find an account, link two or decide access by an email.
+* They are only there while the person is signed in. Keep the ones the application needs at other times, such as the email of an order, with its own data. Keep no more than it needs, and say in the privacy policy what is kept.
+* Never log them.
+
+## Only for people signed in
+
+Annotate a step's method with `@HttpAccess`, from `net.officefloor.web.security`, so only a person signed in runs it. Anyone else is answered `401`.
+Take `CognitoClaims` to know who is signed in. Keep each person's data against `getSubject()`, as it never changes for that person.
+
+```java
+public class LoadMyOrders {
+
+	@HttpAccess // answers 401 unless signed in
+	public void load(CognitoClaims user, Out<MyOrders> ordersOut) {
+		// The subject never changes for a person, so keep their data against it
+		ordersOut.set(new MyOrders(user.getSubject(), List.of()));
+	}
+}
+```
+
+It is the first step of its API path, `api/my/orders.GET.yml`, naming the application's own classes in place of these:
+
+```yaml
+load:
+  class: net.officefloor.cloud.cognito.example.LoadMyOrders
+  next: respond
+respond:
+  class: net.officefloor.cloud.cognito.example.RespondWithMyOrders
+```
+
+Give a role to let only some people in. Anyone signed in without the role is answered `403`.
+
+```java
+public class ApproveOrder {
+
+	@HttpAccess(ifRole = "admin") // answers 401 unless signed in, and 403 without the role
+	public void approve() {
+		// Only a person in the admin role reaches here
+	}
+}
+```
+
+## Deleting a person
+
+An application where an administrator deletes a person must also remove their account. Otherwise they can still sign in, and their email can not be used to sign up again. Removing it also ends their sign ins on every device, at once.
+
+Where the application keeps anything of the person, such as their name or bookings, do both in the one step, so neither is left behind:
+
+```java
+public class RemoveMember {
+
+	@HttpAccess(ifRole = "admin")
+	public void remove(@HttpPathParameter("username") String username, HttpAccessControl caller,
+			CognitoSessions sessions) throws NotPermittedException {
+
+		// The account, and their sign ins on every device
+		Removal removal = sessions.removePerson(caller, username);
+		if (removal == Removal.YOURSELF) {
+			throw new HttpException(HttpStatus.CONFLICT);
+		}
+
+		// Then what the application keeps of them, also when NOT_FOUND, so
+		// trying again finishes one that stopped part way
+	}
+}
+```
+
+Where it keeps nothing of them, call `DELETE /api/auth/users/{username}` from the page.
+
+* The user name is the one `CognitoClaims` gives as `getUsername()`, also for a person who signs in through a provider. Keep it with the application's data of the person, so the page listing people has it.
+* Never call Cognito for this yourself.
+* An administrator can not remove themselves, so there is always one. Leave the button out beside their own name.
+* Ask before deleting, saying they will no longer be able to sign in and it can not be undone.
+* A person who may sign themselves up, or signs in through a provider, may do so again, as a new person with none of what was kept. Tell the person building the application so.
+
+## Trying it locally
+
+When the application runs locally, on AWS Emulator, it starts with the users in `seed/users/officecloud.json`, so the person can sign in as each to try it. Each user name has its password, of at least 12 characters, and its groups, each being a role the application has, such as `admin`:
+
+```json
+{
+	"alice": { "password": "try-it-locally", "groups": [ "admin" ] },
+	"bob": { "password": "try-it-locally" }
+}
+```
+
+Each may also have an `email`, a `name`, being the full name, and a `phone`, being `+`, the country code and the number with only digits. Give those the application uses, made up, with every email at `example.com`. Signing in through a provider's stand in makes up those the provider gives that are missing.
+
+Seed data is only ever loaded into the emulator, never deployed to AWS. So these passwords are only for trying the application, and never a real person's. Tell the person the user names and passwords to try it with.
+
+## Rules
+
+* Use these endpoints, and those of each way of signing in added, for every sign in. Never add another way in.
+* Check each step that reads or changes a person's data with `@HttpAccess`, and only read or change that person's own data, unless their role allows more.
+* Never log, show or keep a password, code, token or session cookie.
+* The application's first administrator is asked for when it is first deployed.
+
+## Configuration
+
+| Property | Is |
+| --- | --- |
+| `admin.role` | The role an administrator has, which can invite people. admin by default. |
+| `user.pool` | The name of the user pool holding the application's people. officecloud by default. Applications naming the same user pool share their people. |
+| `domain` | The start of the user pool's own sign in address, such as my-application. Needed once a way of signing in goes through a provider. |
+| `callback.url` | Where the browser returns after signing in through a provider: /api/auth/callback. |
+
+---
+
+<!-- https://cloud.officefloor.net/hosting/ -->
+
+# Hosting
+
+> **When to use it.** Always. It is already in every application, so never add it again. Read its guide to change how the back end runs, such as its memory or how long a request may take.
+>
+> This is the guide an AI reads of `hosting` through OfficeBuild's MCP server, so it speaks to the AI. The person is whoever the application is for.
+
+Runs the application's back end on AWS Lambda.
+Requests reach it only through Amazon CloudFront, with AWS WAF always on, which also serves the front end from one address.
+When run locally, the same back end runs as a plain web server.
+
+Every application has it from the template, in `app/pom.xml`. Never add it again, and never remove it.
+
+## The back end
+
+`Application.java` is where each part the application uses is added:
+
+```java
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application's back end, run on AWS Lambda behind CloudFront.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		// Each part from OfficeCloud is added here, when the application needs it
+	}
+
+}
+```
+
+Each API path is a YAML file in `app/src/main/resources/officefloor/rest`, such as `api/greeting.GET.yml`:
+
+```yaml
+service:
+  class: net.officefloor.cloud.lambda.example.GreetingApi
+```
+
+answered by:
+
+```java
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Answers <code>GET /api/greeting</code>.
+ */
+public class GreetingApi {
+
+	public static class Greeting {
+		public String message;
+
+		public Greeting(String message) {
+			this.message = message;
+		}
+	}
+
+	public void greeting(ObjectResponse<Greeting> response) {
+		response.send(new Greeting("Hello"));
+	}
+}
+```
+
+How the pages are used is recorded by `POST /api/alive`, which OfficeCloud's Vite plugin sends, naming no one. Each event is a line in the function's log. Never remove `api/alive.POST.yml`:
+
+```yaml
+# POST /api/alive, recording how the pages are used, sent by the front end,
+# naming no one. OfficeCloud's Vite plugin sends it. Never remove it.
+service:
+  class: net.officefloor.cloud.lambda.UsageEndpoint
+  method: record
+```
+
+## Changing how it runs
+
+Each setting of the description's `configuration` goes in the `properties` of OfficeBuild's plugin in `app/pom.xml`, such as giving each request longer:
+
+```xml
+<plugin>
+	<groupId>net.officefloor.build</groupId>
+	<artifactId>officebuild-maven-plugin</artifactId>
+	<configuration>
+		<properties>
+			<officecloud.lambda.timeout>20</officecloud.lambda.timeout>
+		</properties>
+	</configuration>
+</plugin>
+```
+
+The defaults stay inside Lambda's free allowance for a small business. Change one only when the person agrees.
+
+## Rules
+
+* Keep every API path under `/api`. The front end answers every other path.
+* A request and its response each carry at most 6 MB. Files larger go directly between the browser and storage.
+* A request must finish within the timeout, 30 seconds by default. Never make the person wait on slow work.
+* Keep nothing in memory between requests. Lambda may run several copies, and stops each when it pleases. Keep data in the key value store.
+* Never write to files. Only `/tmp` can be written on Lambda, and it is lost.
+* Never log a request's body, headers, cookies or tokens, or anything that names a person. The logs are kept for 30 days.
+
+## Configuration
+
+| Property | Is |
+| --- | --- |
+| `officecloud.lambda.memory` | Memory of the function, in MB. 512 by default. More runs faster but uses the free allowance sooner. |
+| `officecloud.lambda.timeout` | Longest a request may take, in seconds. 30 by default, which is as long as CloudFront waits. |
+| `officecloud.lambda.architecture` | arm64, the default, or x86_64. arm64 costs less once beyond the free allowance. |
+| `officecloud.lambda.log.retention.days` | Days the logs are kept, including how the pages are used. 30 by default. |
+| `officecloud.lambda.concurrency` | Most requests run at once. No limit of its own by default. A new AWS account may have too little to set this. |
+| `officecloud.lambda.name` | Name of the back end's resources. Defaults to the back end's name. Never set it, as it names what is deployed. |
+| `officecloud.lambda.paths` | Paths the back end answers behind the front end, separated by commas. /auth/*,/api/* by default, so keep every API path under /api. |

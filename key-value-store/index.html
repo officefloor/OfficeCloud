@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Key value store: OfficeCloud</title>
+	<meta name="description" content="Keeps the application's data, each entry found by its key, in Amazon DynamoDB.">
+	<link rel="canonical" href="https://cloud.officefloor.net/key-value-store/">
+	<link rel="icon" href="/logo.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="/docs.css">
+</head>
+<body>
+<header>
+	<div class="inner">
+		<a class="home" href="/"><img src="/logo.svg" alt="">OfficeCloud</a>
+		<nav aria-label="Sites">
+			<a href="https://build.officefloor.net">OfficeBuild</a>
+			<a href="https://authentication.officefloor.net">OfficeAuthentication</a>
+			<a href="https://framework.officefloor.net">OfficeFloor</a>
+			<a href="https://officefloor.net/how-it-works/">How it works</a>
+			<a href="https://github.com/officefloor/OfficeCloud">Source</a>
+		</nav>
+	</div>
+</header>
+<p class="notice"><span class="inner">The first release, 1.0.0, is on its way. Until it is on Maven Central, build it from its <a href="https://github.com/officefloor/OfficeCloud">source</a>.</span></p>
+<div class="inner page">
+<nav class="pages" aria-label="Pages">
+<h2>Components</h2>
+<ul>
+<li><a href="/key-value-store/" aria-current="page">Key value store</a></li>
+<li><a href="/database/">Database</a></li>
+<li><a href="/storage/">Storage</a></li>
+<li><a href="/email/">Email</a></li>
+<li><a href="/cognito/">Signing in</a></li>
+<li><a href="/hosting/">Hosting</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="key-value-store">Key value store</h1>
+<blockquote>
+<p><strong>When to use it.</strong> The application keeps data between requests, such as orders, bookings or settings, and finds each by a key it knows, such as an order&#39;s id. Keep data that is searched, listed or joined in the database.</p>
+<p>This is the guide an AI reads of <code>key-value-store</code> through OfficeBuild&#39;s MCP server, so it speaks to the AI. The person is whoever the application is for.</p>
+</blockquote>
+<p>Keeps the application&#39;s data in Amazon DynamoDB.
+Each entry is found by its key, such as <code>order-1</code>, and holds fields of text, such as <code>{&quot;status&quot;: &quot;paid&quot;, &quot;total&quot;: &quot;12.50&quot;}</code>.
+An entry may expire, after which it is treated as gone.</p>
+<p>Steps use <code>KeyValueStore</code>, from <code>net.officefloor.cloud.store</code>, never DynamoDB itself.</p>
+<h2 id="adding-it">Adding it</h2>
+<p>Add the dependency to <code>app/pom.xml</code>, without a version, as the platform names it:</p>
+<pre><code class="language-xml">&lt;dependency&gt;
+	&lt;groupId&gt;net.officefloor.cloud&lt;/groupId&gt;
+	&lt;artifactId&gt;officecloud_dynamodb&lt;/artifactId&gt;
+&lt;/dependency&gt;
+</code></pre>
+<p>Then add the store to <code>extend</code> in <code>Application.java</code>, once, with its table <code>data</code>:</p>
+<pre><code class="language-java">OfficeArchitect office = context.getOfficeArchitect();
+
+// Keeps all the application&#39;s data, in one table
+OfficeManagedObjectSource store = office.addOfficeManagedObjectSource(&quot;STORE&quot;,
+		KeyValueStoreManagedObjectSource.class.getName());
+store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, &quot;data&quot;);
+store.addOfficeManagedObject(&quot;STORE&quot;, ManagedObjectScope.THREAD);
+</code></pre>
+<p>The whole of <code>Application.java</code> is then:</p>
+<pre><code class="language-java">import net.officefloor.cloud.dynamodb.KeyValueStoreManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application&#39;s back end, keeping its data.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Keeps all the application&#39;s data, in one table
+		OfficeManagedObjectSource store = office.addOfficeManagedObjectSource(&quot;STORE&quot;,
+				KeyValueStoreManagedObjectSource.class.getName());
+		store.addProperty(KeyValueStoreManagedObjectSource.PROPERTY_TABLE, &quot;data&quot;);
+		store.addOfficeManagedObject(&quot;STORE&quot;, ManagedObjectScope.THREAD);
+	}
+
+}
+</code></pre>
+<h2 id="using-it">Using it</h2>
+<p>A step takes <code>KeyValueStore</code> as a parameter.</p>
+<div class="wide" tabindex="0"><table><thead><tr><th>Method</th><th>Does</th></tr>
+</thead><tbody><tr><td><code>get(key)</code></td><td>The entry&#39;s fields, or empty if there is none</td></tr>
+<tr><td><code>put(key, values, expiresAt)</code></td><td>Keeps the entry, replacing any with the key</td></tr>
+<tr><td><code>putIfAbsent(key, values, expiresAt)</code></td><td>Keeps the entry only if there is none, answering <code>false</code> if one exists, so two requests never both make it</td></tr>
+<tr><td><code>replace(key, values, expiresAt)</code></td><td>Replaces the entry only if it still exists, answering <code>false</code> if it is gone</td></tr>
+<tr><td><code>delete(key)</code></td><td>Removes the entry</td></tr>
+</tbody></table></div>
+<p><code>expiresAt</code> is when the entry expires, or <code>null</code> to keep it until deleted.</p>
+<p>Keep each kind of data as a class that turns itself into fields and back:</p>
+<pre><code class="language-java">import java.util.Map;
+
+/**
+ * An order, kept as text fields.
+ */
+public class Order {
+
+	/**
+	 * Delivery of an order kept before &lt;code&gt;delivery&lt;/code&gt; was added.
+	 */
+	public static final String DEFAULT_DELIVERY = &quot;standard&quot;;
+
+	public String status;
+
+	public String total;
+
+	public String delivery = DEFAULT_DELIVERY;
+
+	public static Order from(Map&lt;String, String&gt; values) {
+		Order order = new Order();
+		order.status = values.get(&quot;status&quot;);
+		order.total = values.get(&quot;total&quot;);
+		// Added after the first release, so an order kept before has none
+		order.delivery = values.getOrDefault(&quot;delivery&quot;, DEFAULT_DELIVERY);
+		return order;
+	}
+
+	public Map&lt;String, String&gt; toValues() {
+		return Map.of(&quot;status&quot;, this.status, &quot;total&quot;, this.total, &quot;delivery&quot;, this.delivery);
+	}
+}
+</code></pre>
+<p>A step loading by the id in the path:</p>
+<pre><code class="language-java">import net.officefloor.cloud.store.KeyValueStore;
+import net.officefloor.plugin.variable.Out;
+import net.officefloor.web.HttpPathParameter;
+
+/**
+ * Loads an order by its id.
+ */
+public class LoadOrder {
+
+	public void load(@HttpPathParameter(&quot;id&quot;) String id, KeyValueStore store, Out&lt;Order&gt; orderOut)
+			throws OrderNotFoundException {
+		Order order = store.get(&quot;order-&quot; + id).map(Order::from).orElseThrow(OrderNotFoundException::new);
+		orderOut.set(order);
+	}
+}
+</code></pre>
+<p>A step saving:</p>
+<pre><code class="language-java">import net.officefloor.cloud.store.KeyValueStore;
+import net.officefloor.plugin.variable.Val;
+import net.officefloor.web.HttpPathParameter;
+
+/**
+ * Saves an order, replacing what was kept.
+ */
+public class SaveOrder {
+
+	public void save(@HttpPathParameter(&quot;id&quot;) String id, @Val Order order, KeyValueStore store) {
+		store.put(&quot;order-&quot; + id, order.toValues(), null); // null: kept until deleted
+	}
+}
+</code></pre>
+<p>Their API paths, naming the application&#39;s own classes in place of these, <code>api/orders/{id}.GET.yml</code>:</p>
+<pre><code class="language-yaml">load:
+  class: net.officefloor.cloud.dynamodb.example.LoadOrder
+  next: respond
+respond:
+  class: net.officefloor.cloud.dynamodb.example.RespondWithOrder
+</code></pre>
+<p>and <code>api/orders/{id}.PUT.yml</code>:</p>
+<pre><code class="language-yaml">apply:
+  class: net.officefloor.cloud.dynamodb.example.ApplyOrder
+  next: save
+save:
+  class: net.officefloor.cloud.dynamodb.example.SaveOrder
+  next: respond
+respond:
+  class: net.officefloor.cloud.dynamodb.example.RespondWithOrder
+</code></pre>
+<h2 id="when-the-store-is-busy">When the store is busy</h2>
+<p>Any call may throw <code>StoreBusyException</code> when the table&#39;s reads or writes a second are used up for the moment. Handle it once, in <code>app/src/main/resources/officefloor/escalation/net.officefloor.cloud.store.StoreBusyException.yml</code>:</p>
+<pre><code class="language-yaml">handle:
+  class: net.officefloor.cloud.dynamodb.example.HandleStoreBusy
+</code></pre>
+<p>answered by:</p>
+<pre><code class="language-java">import net.officefloor.server.http.HttpStatus;
+import net.officefloor.server.http.ServerHttpConnection;
+
+/**
+ * Answers 503 while the store is busy, so the page asks to try again shortly.
+ */
+public class HandleStoreBusy {
+
+	public void handle(ServerHttpConnection connection) {
+		connection.getResponse().setStatus(HttpStatus.SERVICE_UNAVAILABLE);
+	}
+}
+</code></pre>
+<h2 id="changing-what-is-kept">Changing what is kept</h2>
+<p>Once the application is live, its entries are kept in AWS, and every change after must still read them.
+So an entry&#39;s shape, the form of its key and the names of its fields, is kept once released:</p>
+<ul>
+<li>Add fields, and keys of a new kind. Never rename or remove a field, never change the form of a key, and never change what a field holds, such as a total from dollars to cents.</li>
+<li>Read a field added later with its default, as an entry kept before it has none. <code>Order</code> added <code>delivery</code> after its first release, so reads it as <code>standard</code> when missing:</li>
+</ul>
+<pre><code class="language-java">// Added after the first release, so an order kept before has none
+order.delivery = values.getOrDefault(&quot;delivery&quot;, DEFAULT_DELIVERY);
+</code></pre>
+<ul>
+<li>When a field must truly change, add the new field beside the old one, and read the old one while the new one is missing. Each entry then moves to the new field as it is saved again, so no data is moved all at once.</li>
+</ul>
+<h2 id="seed-data">Seed data</h2>
+<p>The seed data for a table is <code>seed/store/&lt;table&gt;.json</code>, each key with its fields, all text. So <code>seed/store/data.json</code>:</p>
+<pre><code class="language-json">{
+	&quot;order-1&quot;: { &quot;status&quot;: &quot;paid&quot;, &quot;total&quot;: &quot;12.50&quot; },
+	&quot;order-2&quot;: { &quot;status&quot;: &quot;sent&quot;, &quot;total&quot;: &quot;40.00&quot;, &quot;delivery&quot;: &quot;express&quot; }
+}
+</code></pre>
+<h2 id="rules">Rules</h2>
+<ul>
+<li>Add the store once, with the table <code>data</code>, and keep all the data the application keeps in the store in it. A second store would be offered to steps beside the first, which fails the build, and each table takes 5 of the 25 reads and writes a second DynamoDB gives free.</li>
+<li>Start each key with its kind, such as <code>order-1</code> or <code>customer-7</code>, so kinds of data never clash in the one table.</li>
+<li>The store finds entries only by key. It can not search or list. To list, such as a person&#39;s orders, keep an entry holding their keys, such as <code>orders-of-&lt;person&gt;</code>, and update it with <code>replace</code>.</li>
+<li>Every field is text. Turn numbers and dates into text and back in the class, as <code>Order</code> does.</li>
+<li>Any call may throw <code>StoreBusyException</code>, from <code>net.officefloor.cloud.store</code>, when the table is busy for the moment. Handle it once for the whole application, as below.</li>
+<li>Keep the seed data in <code>seed/store</code> up to date with the fields the application keeps. Never remove a field or key already released from it, so it shows the shape that is live, and keep an entry without each field added later, as <code>order-1</code> is, so its default is tried.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<div class="wide" tabindex="0"><table><thead><tr><th>Property</th><th>Is</th></tr>
+</thead><tbody><tr><td><code>table</code></td><td>The table the entries are kept in: data. Required. Add the store once, so all the application&#39;s data is in this one table.</td></tr>
+<tr><td><code>read.capacity</code></td><td>Reads a second the table allows. 5 by default, inside DynamoDB&#39;s free allowance of 25 for all tables together. Change only when the person agrees, as more may cost money.</td></tr>
+<tr><td><code>write.capacity</code></td><td>Writes a second the table allows. 5 by default, inside DynamoDB&#39;s free allowance of 25 for all tables together. Change only when the person agrees, as more may cost money.</td></tr>
+</tbody></table></div>
+
+<p class="as">This page as <a href="/key-value-store.md">Markdown</a>, for an AI.</p>
+</main>
+</div>
+<footer><div class="inner">OfficeCloud is open source, under the <a href="https://github.com/officefloor/OfficeCloud/blob/main/LICENSE.txt">Apache 2.0 licence</a>. For an AI: <a href="/llms.txt">llms.txt</a> and <a href="/AGENTS.md">AGENTS.md</a>.</div></footer>
+</body>
+</html>

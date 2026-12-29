@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Storage: OfficeCloud</title>
+	<meta name="description" content="Keeps files, such as uploaded documents and photos, in a private Amazon S3 bucket. Optional, as S3 has no lasting free allowance.">
+	<link rel="canonical" href="https://cloud.officefloor.net/storage/">
+	<link rel="icon" href="/logo.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="/docs.css">
+</head>
+<body>
+<header>
+	<div class="inner">
+		<a class="home" href="/"><img src="/logo.svg" alt="">OfficeCloud</a>
+		<nav aria-label="Sites">
+			<a href="https://build.officefloor.net">OfficeBuild</a>
+			<a href="https://authentication.officefloor.net">OfficeAuthentication</a>
+			<a href="https://framework.officefloor.net">OfficeFloor</a>
+			<a href="https://officefloor.net/how-it-works/">How it works</a>
+			<a href="https://github.com/officefloor/OfficeCloud">Source</a>
+		</nav>
+	</div>
+</header>
+<p class="notice"><span class="inner">The first release, 1.0.0, is on its way. Until it is on Maven Central, build it from its <a href="https://github.com/officefloor/OfficeCloud">source</a>.</span></p>
+<div class="inner page">
+<nav class="pages" aria-label="Pages">
+<h2>Components</h2>
+<ul>
+<li><a href="/key-value-store/">Key value store</a></li>
+<li><a href="/database/">Database</a></li>
+<li><a href="/storage/" aria-current="page">Storage</a></li>
+<li><a href="/email/">Email</a></li>
+<li><a href="/cognito/">Signing in</a></li>
+<li><a href="/hosting/">Hosting</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="storage">Storage</h1>
+<blockquote>
+<p><strong>When to use it.</strong> The application keeps files people upload or download, such as receipts, photos or documents, and the person agrees to storage costing a little money for each gigabyte kept. Keep data that is not a file in the key value store.</p>
+<p>This is the guide an AI reads of <code>storage</code> through OfficeBuild&#39;s MCP server, so it speaks to the AI. The person is whoever the application is for.</p>
+</blockquote>
+<p>Keeps files in a private Amazon S3 bucket, each found by its key, such as <code>receipts/order-1.pdf</code>.
+No one reaches the bucket except through the application.</p>
+<p>It is optional. S3 has no lasting free allowance, so each gigabyte kept costs a little money each month. Add it only when the application keeps files, and the person agrees.</p>
+<p>Steps use <code>FileStore</code>, from <code>net.officefloor.cloud.storage</code>, never S3 itself.</p>
+<h2 id="adding-it">Adding it</h2>
+<p>Add the dependency to <code>app/pom.xml</code>, without a version, as the platform names it:</p>
+<pre><code class="language-xml">&lt;dependency&gt;
+	&lt;groupId&gt;net.officefloor.cloud&lt;/groupId&gt;
+	&lt;artifactId&gt;officecloud_storage&lt;/artifactId&gt;
+&lt;/dependency&gt;
+</code></pre>
+<p>Then add the store of files to <code>extend</code> in <code>Application.java</code>:</p>
+<pre><code class="language-java">OfficeArchitect office = context.getOfficeArchitect();
+
+// Keeps files, in a private bucket
+office.addOfficeManagedObjectSource(&quot;FILES&quot;, FileStoreManagedObjectSource.class.getName())
+		.addOfficeManagedObject(&quot;FILES&quot;, ManagedObjectScope.THREAD);
+</code></pre>
+<p>The whole of <code>Application.java</code> is then:</p>
+<pre><code class="language-java">import net.officefloor.cloud.s3.FileStoreManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application&#39;s back end, keeping files.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// Keeps files, in a private bucket
+		office.addOfficeManagedObjectSource(&quot;FILES&quot;, FileStoreManagedObjectSource.class.getName())
+				.addOfficeManagedObject(&quot;FILES&quot;, ManagedObjectScope.THREAD);
+	}
+
+}
+</code></pre>
+<h2 id="using-it">Using it</h2>
+<p>A step takes <code>FileStore</code> as a parameter.</p>
+<div class="wide" tabindex="0"><table><thead><tr><th>Method</th><th>Does</th></tr>
+</thead><tbody><tr><td><code>uploadUrl(key, contentType, size, validFor)</code></td><td>An address the browser uploads one file to directly, with a <code>PUT</code> of exactly that content type and size</td></tr>
+<tr><td><code>downloadUrl(key, validFor, downloadName)</code></td><td>An address the browser downloads the file from directly. <code>downloadName</code> saves it under that name, or <code>null</code> shows it in the browser</td></tr>
+<tr><td><code>put(key, content, contentType)</code></td><td>Keeps a small file the application made itself</td></tr>
+<tr><td><code>get(key)</code></td><td>Reads a file, as a <code>StoredFile</code> to close, or empty if there is none</td></tr>
+<tr><td><code>list(prefix)</code></td><td>The keys starting with a prefix, such as <code>receipts/</code></td></tr>
+<tr><td><code>delete(key)</code></td><td>Removes a file</td></tr>
+</tbody></table></div>
+<p>Files people upload or download go directly between the browser and the bucket, as a request through the application carries at most 6 MB.
+So a step gives the browser an address to upload to:</p>
+<pre><code class="language-java">import java.time.Duration;
+
+import net.officefloor.cloud.storage.FileStore;
+import net.officefloor.web.HttpObject;
+import net.officefloor.web.HttpPathParameter;
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Gives the browser an address to upload a receipt to directly.
+ */
+public class CreateUpload {
+
+	@HttpObject
+	public static class UploadRequest {
+		public String contentType;
+		public long size;
+	}
+
+	public static class Upload {
+		public String key;
+		public String url;
+	}
+
+	public void create(@HttpPathParameter(&quot;order&quot;) String order, UploadRequest request, FileStore files,
+			ObjectResponse&lt;Upload&gt; response) {
+		Upload upload = new Upload();
+		upload.key = FileStore.checkKey(&quot;receipts/&quot; + order + &quot;.pdf&quot;);
+		upload.url = files.uploadUrl(upload.key, request.contentType, request.size, Duration.ofMinutes(10))
+				.toString();
+		response.send(upload);
+	}
+}
+</code></pre>
+<p>and one to download from:</p>
+<pre><code class="language-java">import java.time.Duration;
+
+import net.officefloor.cloud.storage.FileStore;
+import net.officefloor.web.HttpPathParameter;
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Gives the browser an address to download a receipt from directly.
+ */
+public class CreateDownload {
+
+	public static class Download {
+		public String url;
+	}
+
+	public void create(@HttpPathParameter(&quot;order&quot;) String order, FileStore files,
+			ObjectResponse&lt;Download&gt; response) {
+		String key = FileStore.checkKey(&quot;receipts/&quot; + order + &quot;.pdf&quot;);
+		Download download = new Download();
+		download.url = files.downloadUrl(key, Duration.ofMinutes(10), &quot;receipt-&quot; + order + &quot;.pdf&quot;).toString();
+		response.send(download);
+	}
+}
+</code></pre>
+<p>Their API paths, naming the application&#39;s own classes in place of these, <code>api/orders/{order}/receipt/upload.POST.yml</code>:</p>
+<pre><code class="language-yaml">create:
+  class: net.officefloor.cloud.storage.example.CreateUpload
+</code></pre>
+<p>and <code>api/orders/{order}/receipt.GET.yml</code>:</p>
+<pre><code class="language-yaml">create:
+  class: net.officefloor.cloud.storage.example.CreateDownload
+</code></pre>
+<p>The page then uploads the file with <code>fetch(url, { method: &quot;PUT&quot;, headers: { &quot;Content-Type&quot;: file.type }, body: file })</code>, straight to the address. This is the one call made without <code>send</code>, as it goes to the bucket, not the application.</p>
+<h2 id="rules">Rules</h2>
+<ul>
+<li>Check every key with <code>FileStore.checkKey</code>, and build it from what the application knows, never from a name the person typed.</li>
+<li>Keep each person&#39;s files under a key of their own, such as <code>receipts/&lt;person&gt;/</code>, and check with sign in that the person may reach a file before giving its address.</li>
+<li>Keep addresses short lived, minutes not hours. The longest allowed is one hour.</li>
+<li>Check the content type and size before giving an upload address, such as only PDFs up to 10 MB, so the bucket is not filled.</li>
+<li>Never make a file public.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<div class="wide" tabindex="0"><table><thead><tr><th>Property</th><th>Is</th></tr>
+</thead><tbody><tr><td><code>bucket</code></td><td>The name of the bucket within the application. files by default. Rarely needed, as one bucket keeps every file under keys of their own.</td></tr>
+<tr><td><code>origins</code></td><td>Further https addresses whose pages may upload and download directly, separated by commas. The application&#39;s own address is always allowed. Rarely needed.</td></tr>
+</tbody></table></div>
+
+<p class="as">This page as <a href="/storage.md">Markdown</a>, for an AI.</p>
+</main>
+</div>
+<footer><div class="inner">OfficeCloud is open source, under the <a href="https://github.com/officefloor/OfficeCloud/blob/main/LICENSE.txt">Apache 2.0 licence</a>. For an AI: <a href="/llms.txt">llms.txt</a> and <a href="/AGENTS.md">AGENTS.md</a>.</div></footer>
+</body>
+</html>

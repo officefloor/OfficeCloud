@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Database: OfficeCloud</title>
+	<meta name="description" content="Keeps the application's data in tables, in Amazon Aurora DSQL, read and written through JPA, with its schema made by migrations applied on each deploy.">
+	<link rel="canonical" href="https://cloud.officefloor.net/database/">
+	<link rel="icon" href="/logo.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="/docs.css">
+</head>
+<body>
+<header>
+	<div class="inner">
+		<a class="home" href="/"><img src="/logo.svg" alt="">OfficeCloud</a>
+		<nav aria-label="Sites">
+			<a href="https://build.officefloor.net">OfficeBuild</a>
+			<a href="https://authentication.officefloor.net">OfficeAuthentication</a>
+			<a href="https://framework.officefloor.net">OfficeFloor</a>
+			<a href="https://officefloor.net/how-it-works/">How it works</a>
+			<a href="https://github.com/officefloor/OfficeCloud">Source</a>
+		</nav>
+	</div>
+</header>
+<p class="notice"><span class="inner">The first release, 1.0.0, is on its way. Until it is on Maven Central, build it from its <a href="https://github.com/officefloor/OfficeCloud">source</a>.</span></p>
+<div class="inner page">
+<nav class="pages" aria-label="Pages">
+<h2>Components</h2>
+<ul>
+<li><a href="/key-value-store/">Key value store</a></li>
+<li><a href="/database/" aria-current="page">Database</a></li>
+<li><a href="/storage/">Storage</a></li>
+<li><a href="/email/">Email</a></li>
+<li><a href="/cognito/">Signing in</a></li>
+<li><a href="/hosting/">Hosting</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="database">Database</h1>
+<blockquote>
+<p><strong>When to use it.</strong> The application keeps data that is searched, listed or joined, such as customers and their orders, or changed together. Keep data found only by its key, such as settings or entries that expire, in the key value store.</p>
+<p>This is the guide an AI reads of <code>database</code> through OfficeBuild&#39;s MCP server, so it speaks to the AI. The person is whoever the application is for.</p>
+</blockquote>
+<p>Keeps the application&#39;s data in tables, in Amazon Aurora DSQL, which speaks PostgreSQL.
+Steps read and write it through JPA, with Hibernate, using an <code>EntityManager</code>.
+The tables are made only by migrations, SQL files applied in order once for each deploy, never by Hibernate.
+Hibernate checks the entities match the tables, with <code>validate</code>: in the tests and running locally as the application starts, and in the release pipeline once it has migrated the database, before it deploys the code. A release whose entities do not match goes no further, as <code>schema_not_valid</code>. So in AWS the application starts without checking, which keeps its first request quick.</p>
+<p>Running locally, PostgreSQL stands in for DSQL, and the migrations are applied as the application starts.</p>
+<h2 id="adding-it">Adding it</h2>
+<p>Add the dependency to <code>app/pom.xml</code>, without a version, as the platform names it:</p>
+<pre><code class="language-xml">&lt;dependency&gt;
+	&lt;groupId&gt;net.officefloor.cloud&lt;/groupId&gt;
+	&lt;artifactId&gt;officecloud_database&lt;/artifactId&gt;
+&lt;/dependency&gt;
+</code></pre>
+<p>Then add the database and JPA to <code>extend</code> in <code>Application.java</code>, once:</p>
+<pre><code class="language-java">OfficeArchitect office = context.getOfficeArchitect();
+
+// The database, a DSQL cluster of the application&#39;s own
+OfficeManagedObjectSource dataSource = office.addOfficeManagedObjectSource(&quot;DATA_SOURCE&quot;,
+		DatabaseDataSourceManagedObjectSource.class.getName());
+dataSource.addOfficeManagedObject(&quot;DATA_SOURCE&quot;, ManagedObjectScope.THREAD);
+
+// JPA on the database, giving steps an EntityManager
+OfficeManagedObjectSource jpa = office.addOfficeManagedObjectSource(&quot;JPA&quot;,
+		DatabaseJpaManagedObjectSource.class.getName());
+jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, &quot;app&quot;);
+jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
+jpa.addOfficeManagedObject(&quot;JPA&quot;, ManagedObjectScope.THREAD);
+</code></pre>
+<p>The whole of <code>Application.java</code> is then:</p>
+<pre><code class="language-java">import net.officefloor.cloud.database.DatabaseDataSourceManagedObjectSource;
+import net.officefloor.cloud.database.DatabaseJpaManagedObjectSource;
+import net.officefloor.compile.spi.office.OfficeArchitect;
+import net.officefloor.compile.spi.office.OfficeManagedObjectSource;
+import net.officefloor.frame.api.source.ServiceContext;
+import net.officefloor.frame.internal.structure.ManagedObjectScope;
+import net.officefloor.jpa.JpaManagedObjectSource;
+import net.officefloor.jpa.JpaManagedObjectSource.DependencyType;
+import net.officefloor.woof.WoofContext;
+import net.officefloor.woof.WoofExtensionService;
+import net.officefloor.woof.WoofExtensionServiceFactory;
+
+/**
+ * The application&#39;s back end, keeping its data in the database.
+ */
+public class Application implements WoofExtensionServiceFactory, WoofExtensionService {
+
+	@Override
+	public WoofExtensionService createService(ServiceContext context) throws Throwable {
+		return this;
+	}
+
+	@Override
+	public void extend(WoofContext context) throws Exception {
+		OfficeArchitect office = context.getOfficeArchitect();
+
+		// The database, a DSQL cluster of the application&#39;s own
+		OfficeManagedObjectSource dataSource = office.addOfficeManagedObjectSource(&quot;DATA_SOURCE&quot;,
+				DatabaseDataSourceManagedObjectSource.class.getName());
+		dataSource.addOfficeManagedObject(&quot;DATA_SOURCE&quot;, ManagedObjectScope.THREAD);
+
+		// JPA on the database, giving steps an EntityManager
+		OfficeManagedObjectSource jpa = office.addOfficeManagedObjectSource(&quot;JPA&quot;,
+				DatabaseJpaManagedObjectSource.class.getName());
+		jpa.addProperty(JpaManagedObjectSource.PROPERTY_PERSISTENCE_UNIT, &quot;app&quot;);
+		jpa.addProperty(JpaManagedObjectSource.PROPERTY_DEPENDENCY_TYPE, DependencyType.datasource.name());
+		jpa.addOfficeManagedObject(&quot;JPA&quot;, ManagedObjectScope.THREAD);
+	}
+
+}
+</code></pre>
+<p>Name every entity in <code>app/src/main/resources/META-INF/persistence.xml</code>, in the unit <code>app</code>, with Hibernate only checking the tables match, <code>validate</code>. Use <code>DatabaseJpaManagedObjectSource</code>, never Hibernate&#39;s own, as only it leaves the check to the release pipeline in AWS:</p>
+<pre><code class="language-xml">&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;persistence xmlns=&quot;https://jakarta.ee/xml/ns/persistence&quot;
+	xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot;
+	xsi:schemaLocation=&quot;https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_0.xsd&quot;
+	version=&quot;3.0&quot;&gt;
+
+	&lt;!-- The schema is made only by the migrations, so Hibernate only checks it --&gt;
+	&lt;persistence-unit name=&quot;app&quot;&gt;
+		&lt;class&gt;net.officefloor.cloud.database.example.Customer&lt;/class&gt;
+		&lt;exclude-unlisted-classes&gt;true&lt;/exclude-unlisted-classes&gt;
+		&lt;properties&gt;
+			&lt;property name=&quot;hibernate.hbm2ddl.auto&quot; value=&quot;validate&quot; /&gt;
+		&lt;/properties&gt;
+	&lt;/persistence-unit&gt;
+
+&lt;/persistence&gt;
+</code></pre>
+<h2 id="entities">Entities</h2>
+<p>Each kind of data is an entity, kept in a table of its name. Give it a UUID id, made by Hibernate, as DSQL has no sequences:</p>
+<pre><code class="language-java">import java.util.UUID;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+
+/**
+ * A customer, kept in the table &lt;code&gt;customer&lt;/code&gt;.
+ */
+@Entity
+public class Customer {
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.UUID)
+	private UUID id;
+
+	private String name;
+
+	private String email;
+
+	// Added after the first release, so a customer kept before has none
+	private Boolean newsletter;
+
+	public boolean isNewsletter() {
+		return (this.newsletter != null) &amp;&amp; this.newsletter;
+	}
+
+	public Customer() {
+	}
+
+	public Customer(String name, String email, boolean newsletter) {
+		this.name = name;
+		this.email = email;
+		this.newsletter = newsletter;
+	}
+
+	public UUID getId() {
+		return this.id;
+	}
+
+	public String getName() {
+		return this.name;
+	}
+
+	public String getEmail() {
+		return this.email;
+	}
+}
+</code></pre>
+<h2 id="migrations">Migrations</h2>
+<p>The tables come from the migrations in <code>app/src/main/resources/db/migration</code>, named <code>V&lt;number&gt;__&lt;what&gt;.sql</code>, applied in the order of their numbers.
+The first makes the table, <code>V1__create_customer.sql</code>:</p>
+<pre><code>-- The customer, as its entity maps it
+CREATE TABLE customer (
+	id UUID PRIMARY KEY,
+	name VARCHAR(255),
+	email VARCHAR(255)
+);
+</code></pre>
+<p>An index is a migration of its own, made with <code>CREATE INDEX ASYNC</code>, <code>V2__index_customer_name.sql</code>:</p>
+<pre><code>-- Finds customers by name. DSQL makes the index after the migration ends
+CREATE INDEX ASYNC customer_name ON customer (name);
+</code></pre>
+<p>A field added later is a column added in a new migration, <code>V3__add_customer_newsletter.sql</code>:</p>
+<pre><code>-- Added after the first release, allowing nulls and with no default, as DSQL requires
+ALTER TABLE customer ADD COLUMN newsletter BOOLEAN;
+</code></pre>
+<h2 id="using-it">Using it</h2>
+<p>A step takes <code>EntityManager</code>, from <code>jakarta.persistence</code>, as a parameter.
+What a request changes is saved when it ends, and nothing is saved if it fails.
+Never call <code>getTransaction()</code>, as OfficeFloor starts and ends the transaction.</p>
+<p>A step loading by the id in the path:</p>
+<pre><code class="language-java">import jakarta.persistence.EntityManager;
+import net.officefloor.plugin.variable.Out;
+import net.officefloor.web.HttpPathParameter;
+
+/**
+ * Loads a customer by its id.
+ */
+public class LoadCustomer {
+
+	public void load(@HttpPathParameter(&quot;id&quot;) String id, EntityManager entityManager, Out&lt;Customer&gt; customerOut)
+			throws CustomerNotFoundException {
+		Customer customer = entityManager.find(Customer.class, CustomerNotFoundException.parse(id));
+		if (customer == null) {
+			throw new CustomerNotFoundException();
+		}
+		customerOut.set(customer);
+	}
+}
+</code></pre>
+<p>A step adding:</p>
+<pre><code class="language-java">import jakarta.persistence.EntityManager;
+import net.officefloor.plugin.variable.Out;
+import net.officefloor.web.HttpObject;
+
+/**
+ * Adds a customer from the request&#39;s body.
+ */
+public class AddCustomer {
+
+	@HttpObject
+	public static class CustomerRequest {
+		public String name;
+		public String email;
+		public boolean newsletter;
+	}
+
+	public void add(CustomerRequest request, EntityManager entityManager, Out&lt;Customer&gt; customerOut) {
+		Customer customer = new Customer(request.name, request.email, request.newsletter);
+		entityManager.persist(customer); // saved when the request ends without failing
+		customerOut.set(customer);
+	}
+}
+</code></pre>
+<p>A step searching, with a query naming its parameters, never text joined into it:</p>
+<pre><code class="language-java">import java.util.List;
+
+import jakarta.persistence.EntityManager;
+import net.officefloor.web.HttpQueryParameter;
+import net.officefloor.web.ObjectResponse;
+
+/**
+ * Finds the customers whose name starts with the text asked for.
+ */
+public class FindCustomers {
+
+	public void find(@HttpQueryParameter(&quot;name&quot;) String name, EntityManager entityManager,
+			ObjectResponse&lt;List&lt;Customer&gt;&gt; response) {
+		List&lt;Customer&gt; customers = entityManager
+				.createQuery(&quot;SELECT c FROM Customer c WHERE c.name LIKE :name ORDER BY c.name&quot;, Customer.class)
+				.setParameter(&quot;name&quot;, name + &quot;%&quot;).setMaxResults(50).getResultList();
+		response.send(customers);
+	}
+}
+</code></pre>
+<p>Their API paths, naming the application&#39;s own classes in place of these, <code>api/customers/{id}.GET.yml</code>:</p>
+<pre><code class="language-yaml">load:
+  class: net.officefloor.cloud.database.example.LoadCustomer
+  next: respond
+respond:
+  class: net.officefloor.cloud.database.example.RespondWithCustomer
+</code></pre>
+<p><code>api/customers.POST.yml</code>:</p>
+<pre><code class="language-yaml">add:
+  class: net.officefloor.cloud.database.example.AddCustomer
+  next: respond
+respond:
+  class: net.officefloor.cloud.database.example.RespondWithCustomer
+</code></pre>
+<p>and <code>api/customers.GET.yml</code>:</p>
+<pre><code class="language-yaml">find:
+  class: net.officefloor.cloud.database.example.FindCustomers
+</code></pre>
+<h2 id="changing-what-is-kept">Changing what is kept</h2>
+<p>Once the application is live, its tables are kept in AWS, and the code that is live keeps running while a release migrates them.
+So a release only adds to the tables, and the code that is live must still run on what it adds:</p>
+<ul>
+<li>Add tables, columns and indexes. Never rename a table or column, and never change a column&#39;s type.</li>
+<li>Add a column allowing nulls and with no default, as DSQL refuses a column added with either. Read an empty value as its default, as a row kept before has none. <code>Customer</code> added <code>newsletter</code> after its first release:</li>
+</ul>
+<pre><code class="language-java">// Added after the first release, so a customer kept before has none
+private Boolean newsletter;
+
+public boolean isNewsletter() {
+	return (this.newsletter != null) &amp;&amp; this.newsletter;
+}
+</code></pre>
+<ul>
+<li>When a column must truly change, add the new column beside the old one, and read the old one while the new one is empty.</li>
+<li>Remove a table or column only in a later release, once a release whose code no longer maps it is live.</li>
+<li>Never change a migration once released. Write a new one.</li>
+</ul>
+<h2 id="seed-data">Seed data</h2>
+<p>The seed data is <code>seed/database/*.sql</code>, loaded after the migrations in the order of their names, each file whole or not at all. It only adds rows, never changes the tables. So <code>seed/database/1-customers.sql</code>:</p>
+<pre><code>-- Customers to try the application with. Ann has no newsletter, as if kept before it was added
+INSERT INTO customer (id, name, email) VALUES (&#39;00000000-0000-0000-0000-000000000001&#39;, &#39;Ann Lee&#39;, &#39;ann@example.com&#39;);
+INSERT INTO customer (id, name, email, newsletter) VALUES (&#39;00000000-0000-0000-0000-000000000002&#39;, &#39;Ben Ng&#39;, &#39;ben@example.com&#39;, true);
+</code></pre>
+<h2 id="rules">Rules</h2>
+<ul>
+<li>Add the database once. Keep every table in its one cluster.</li>
+<li>Make the tables only with migrations. Never let Hibernate make them.</li>
+<li>Each migration is one change: one change to the tables, such as a table, a column or an index, or changes to data only. Never two changes to the tables, nor one with data, as DSQL applies each migration whole or not at all, and refuses them.</li>
+<li>Never start or end a transaction in a migration, and give it no settings file of its own.</li>
+<li>Make each index with <code>CREATE INDEX ASYNC</code>, in a migration of its own.</li>
+<li>Give each entity a UUID id, made with <code>@GeneratedValue(strategy = GenerationType.UUID)</code>.</li>
+<li>Name each entity in <code>persistence.xml</code>, and keep <code>hibernate.hbm2ddl.auto</code> as <code>validate</code>.</li>
+<li>Query with JPA, naming the columns through the entities. Never <code>SELECT *</code>, as a column added later would then reach the code that is live.</li>
+<li>Keep the seed data in <code>seed/database</code> matching the migrations, and keep a row without each column added later, as Ann is, so its default is tried.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<div class="wide" tabindex="0"><table><thead><tr><th>Property</th><th>Is</th></tr>
+</thead><tbody><tr><td><code>cluster</code></td><td>The name of the cluster within the application. database by default. Rarely needed, as one cluster holds every table.</td></tr>
+<tr><td><code>pool.size</code></td><td>Most connections each running copy of the back end holds. 2 by default, as each answers one request at a time. Rarely needed.</td></tr>
+</tbody></table></div>
+
+<p class="as">This page as <a href="/database.md">Markdown</a>, for an AI.</p>
+</main>
+</div>
+<footer><div class="inner">OfficeCloud is open source, under the <a href="https://github.com/officefloor/OfficeCloud/blob/main/LICENSE.txt">Apache 2.0 licence</a>. For an AI: <a href="/llms.txt">llms.txt</a> and <a href="/AGENTS.md">AGENTS.md</a>.</div></footer>
+</body>
+</html>

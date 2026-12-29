@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+	<url><loc>https://cloud.officefloor.net/</loc></url>
+	<url><loc>https://cloud.officefloor.net/key-value-store/</loc></url>
+	<url><loc>https://cloud.officefloor.net/database/</loc></url>
+	<url><loc>https://cloud.officefloor.net/storage/</loc></url>
+	<url><loc>https://cloud.officefloor.net/email/</loc></url>
+	<url><loc>https://cloud.officefloor.net/cognito/</loc></url>
+	<url><loc>https://cloud.officefloor.net/hosting/</loc></url>
+</urlset>
