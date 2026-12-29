@@ -9,7 +9,7 @@ Each module produces its own CloudFormation from its configuration, so the deplo
 
 AWS comes first. Azure may follow.
 
-The website is [cloud.officefloor.net](https://cloud.officefloor.net). Documentation and tutorials will be there.
+The website is [cloud.officefloor.net](https://cloud.officefloor.net). Each component has a page there, and the tutorials are at [build.officefloor.net](https://build.officefloor.net).
 
 ## Why
 

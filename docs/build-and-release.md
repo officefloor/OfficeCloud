@@ -11,7 +11,7 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | Indentation | Tabs, as in OfficeFloor |
 | OfficeFloor dependency | 4.2.0, on Maven Central since 29 December 2026, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
 | Branch | `main` |
-| Tests | Every feature has tests. Features are shown by runnable tutorial projects, tested in the build |
+| Tests | Every feature has tests. Features are shown by the examples in each component's guide, tested in the build |
 
 Layout, as in OfficeFloor: `bom/pom.xml` is the parent of every module and holds the versions. It imports OfficeFloor's BOM, which also brings JUnit, and the AWS SDK for Java 2.x BOM. The root `pom.xml` lists the modules. Install with `mvn -f bom/pom.xml install`. Building from the root `pom.xml` works, but does not install the bom, so a later build of one module (`-pl`) reads a stale bom from the local repository and loses dependencies. Versions use `${revision}`, resolved by the flatten plugin on install.
 
@@ -93,7 +93,6 @@ So:
 
 * Keep modules few. File count is likely the first limit reached.
 * Release only when something changed, on OfficeCloud's own cycle.
-* Tutorials are not released to Maven Central.
 * Only the MD5 and SHA1 checksums Maven Central requires are published, not SHA256 and SHA512.
 * No test jars are published, not even test source jars.
 * Keep modules general purpose and useful to any OfficeFloor developer.
@@ -102,25 +101,12 @@ Sources: [Maven Central publishing limits](https://central.sonatype.org/publish/
 
 ## Website: cloud.officefloor.net
 
-First, one page, `site/index.html`, saying what OfficeCloud is, published by hand with the Site workflow, `site.yml`, to this repository's `gh-pages` branch. It says the first release is on its way, so change that once it is on Maven Central.
+Its first page is `site/index.html`. Each component then has a page, named in `site/site.json`, which is the guide it carries for the AI, `description.md`, as built. So its code comes from tested examples, and what is published is what is released.
 
-The documentation and tutorials come next, built and published the same way as framework.officefloor.net:
-
-* **Built with Maven site**, using the Fluido skin as OfficeFloor does. See `~/OfficeFloor/src/site/site.xml`.
-* **Published to GitHub Pages** by `site.yml`, to the same branch, in place of the one page.
-* **DNS:** a `cloud` CNAME record pointing to `officefloor.github.io`, made by hand where officefloor.net's records are kept.
-* **Tutorials** come from the runnable projects in `tutorials`, so the site never shows broken code.
-
-First tutorials:
-
-1. Getting started: an OfficeFloor application running locally against AWS Emulator.
-2. Configuration and secrets.
-3. Storing data in Aurora DSQL.
-4. Signing users in with Cognito.
-5. Storing files in S3.
-6. Sending email with SES.
-7. Running the same application on Lambda.
-8. Deploying with CloudFormation, from configuration.
+* **Built** by `docs-site` in [officefloor.github.io](https://github.com/officefloor/officefloor.github.io), which OfficeAuthentication and OfficeBuild use too, so the three sites look as one. It also writes each page as Markdown, `llms.txt` and `llms-full.txt`, for an AI, with `site/AGENTS.md`. Decided on 29 December 2026, in place of Maven site.
+* **Published** to GitHub Pages by the Site workflow, `site.yml`, run by hand on `main`: before a release, and again after it, so the pages no longer say the release is on its way.
+* **Named by what is released.** Each component's `<url>` is its page, and every other module's is the site. The release refuses while a page named is missing, as a version on Maven Central can never be changed.
+* **Tutorials** of making, running and deploying a whole application are OfficeBuild's, at [build.officefloor.net](https://build.officefloor.net).
 
 ## Known flaws
 

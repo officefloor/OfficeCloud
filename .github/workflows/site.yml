@@ -1,5 +1,7 @@
-# Publishes site/ to the gh-pages branch, served at https://cloud.officefloor.net.
-# Run by hand from the Actions page, on main.
+# Publishes the documentation in site/ to the gh-pages branch, served at
+# https://cloud.officefloor.net. Run by hand from the Actions page, on main: before a
+# release, as the components published name its pages, and after it, so the pages
+# no longer say the release is on its way.
 
 name: Site
 
@@ -27,10 +29,20 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
-
-      - uses: peaceiris/actions-gh-pages@v4
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./site
-          publish_branch: gh-pages
-          cname: cloud.officefloor.net
+          path: OfficeCloud
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+
+      # The components' guides are published as they are built
+      - name: Build
+        run: |
+          mvn -B -ntp -f OfficeCloud/bom/pom.xml install -DskipTests
+
+      - uses: officefloor/officefloor.github.io/docs-site@main
+        with:
+          path: OfficeCloud
