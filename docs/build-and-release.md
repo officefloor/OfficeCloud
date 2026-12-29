@@ -44,7 +44,7 @@ minimumReleaseAgeExclude:
 
 pnpm refuses a package published in the last day, hence the second setting. The same version is published again each time, as a Maven SNAPSHOT is, and a front end takes the new one with `pnpm update @officefloor/officecloud-vite`.
 
-CI is to run `pnpm install --frozen-lockfile` and `pnpm test` in `frontend/vite-plugin` alongside the Maven build. A release is a day old before a front end can use it, so the platform moves to it a day or more after releasing.
+CI is to run `pnpm install --frozen-lockfile` and `pnpm test` in `frontend/vite-plugin` alongside the Maven build. OfficeFloor's own packages are let through that wait, by `web/pnpm-workspace.yaml` in the template and by OfficeAssistant's image, as only we publish them, each approved with two factor authentication or by npm's trusted publishing. So the platform moves to a release as soon as npm serves it.
 
 ### Releasing the Vite plugin
 
