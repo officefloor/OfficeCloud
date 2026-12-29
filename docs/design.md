@@ -18,7 +18,7 @@ The tools that build, deploy and run applications locally are in [OfficeBuild](h
 | --- | --- |
 | Licence | Apache 2.0 |
 | Repository | github.com/officefloor/OfficeCloud |
-| Website | [cloud.officefloor.net](https://cloud.officefloor.net), with documentation and tutorials, in the same way as [officefloor.net](https://officefloor.net) |
+| Website | [cloud.officefloor.net](https://cloud.officefloor.net), with documentation and tutorials, in the same way as [framework.officefloor.net](https://framework.officefloor.net) |
 | Depends on | A released OfficeFloor version. Currently 4.0.x |
 | Java | 17 or later, matching OfficeFloor |
 | First cloud | AWS. Azure possibly later |
@@ -288,11 +288,11 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
 
 ## Website and tutorials
 
-cloud.officefloor.net is built and published the same way as officefloor.net:
+cloud.officefloor.net starts as one page, `site/index.html`. Its documentation and tutorials are then built and published the same way as framework.officefloor.net:
 
-* Maven site, with the same skin as officefloor.net.
+* Maven site, with the same skin as framework.officefloor.net.
 * Published to GitHub Pages by a GitHub Actions workflow, with the custom domain cloud.officefloor.net.
-* DNS: a `cloud` record pointing to GitHub Pages. It does not exist yet.
+* DNS: a `cloud` record pointing to GitHub Pages, made by hand.
 
 First tutorials:
 

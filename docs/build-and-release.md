@@ -102,11 +102,13 @@ Sources: [Maven Central publishing limits](https://central.sonatype.org/publish/
 
 ## Website: cloud.officefloor.net
 
-Built and published the same way as officefloor.net:
+First, one page, `site/index.html`, saying what OfficeCloud is, published by hand with the Site workflow, `site.yml`, to this repository's `gh-pages` branch. It says the first release is on its way, so change that once it is on Maven Central.
+
+The documentation and tutorials come next, built and published the same way as framework.officefloor.net:
 
 * **Built with Maven site**, using the Fluido skin as OfficeFloor does. See `~/OfficeFloor/src/site/site.xml`.
-* **Published to GitHub Pages** by `site.yml`. OfficeFloor publishes with `peaceiris/actions-gh-pages@v4` to `officefloor/officefloor.github.io`. For OfficeCloud, suggested default: publish to this repository's `gh-pages` branch with a `CNAME` file of `cloud.officefloor.net`.
-* **DNS:** officefloor.net is served by GitHub Pages. A `cloud` CNAME record pointing to `officefloor.github.io` is needed. It does not exist yet.
+* **Published to GitHub Pages** by `site.yml`, to the same branch, in place of the one page.
+* **DNS:** a `cloud` CNAME record pointing to `officefloor.github.io`, made by hand where officefloor.net's records are kept.
 * **Tutorials** come from the runnable projects in `tutorials`, so the site never shows broken code.
 
 First tutorials:
