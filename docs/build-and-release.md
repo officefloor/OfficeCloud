@@ -9,7 +9,7 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | JDK | 17. Temurin in CI. Code must compile and run on JDK 17 |
 | Maven | 3.9.x. No wrapper committed in OfficeFloor |
 | Indentation | Tabs, as in OfficeFloor |
-| OfficeFloor dependency | 4.1.0, on Maven Central since 12 December 2026, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
+| OfficeFloor dependency | 4.2.0, on Maven Central since 29 December 2026, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
 | Branch | `main` |
 | Tests | Every feature has tests. Features are shown by runnable tutorial projects, tested in the build |
 
@@ -87,7 +87,7 @@ Facts from Sonatype, checked 26 November 2026.
 
 **Granted on 16 December 2026,** as an open source exemption, Sonatype's request 132785: `net.officefloor` may publish 7 releases, 100 MB and 4,160 files a month. Set from the namespace's past publishing. Ask Sonatype support again if releases change.
 
-The namespace holds OfficeFloor, OfficeCloud, OfficeAuthentication, OfficeBuild and the template, so they share it. Publishing everything, step 21.1 of OfficeAssistant's `docs/lifecycle.md`, is 4 of the 7 releases, if each upload counts as one, as OfficeFloor 4.1.0 was released before, on 12 December 2026.
+The namespace holds OfficeFloor, OfficeCloud, OfficeAuthentication, OfficeBuild and the template, so they share it. Publishing everything, step 21.1 of OfficeAssistant's `docs/lifecycle.md`, is 5 of the 7 releases, if each upload counts as one, with OfficeFloor 4.2.0 first.
 
 So:
 
