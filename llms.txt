@@ -2,8 +2,6 @@
 
 > Cloud services for OfficeFloor applications: a database, sign in, files, email and secrets, running on your laptop and on AWS from the same build.
 
-Not yet released: 1.0.0 is on its way to Maven Central. Until then, build it from https://github.com/officefloor/OfficeCloud.
-
 Read [AGENTS.md](https://cloud.officefloor.net/AGENTS.md) first. Everything here in one file: [llms-full.txt](https://cloud.officefloor.net/llms-full.txt).
 
 ## Components
