@@ -1,0 +1,17 @@
+{
+	"name": "OfficeCloud",
+	"address": "https://cloud.officefloor.net",
+	"repository": "https://github.com/officefloor/OfficeCloud",
+	"title": "Cloud services for OfficeFloor applications",
+	"description": "Cloud services for OfficeFloor applications: a database, sign in, files, email and secrets, running on your laptop and on AWS from the same build.",
+	"sections": [
+		{ "title": "Components", "pages": [
+			{ "component": "officecloud_dynamodb" },
+			{ "component": "officecloud_database" },
+			{ "component": "officecloud_storage" },
+			{ "component": "officecloud_email" },
+			{ "component": "officecloud_cognito" },
+			{ "component": "officecloud_lambda" }
+		] }
+	]
+}

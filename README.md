@@ -1,6 +1,6 @@
 # OfficeCloud
 
-Cloud services for [OfficeFloor](https://officefloor.net) applications.
+Cloud services for [OfficeFloor](https://framework.officefloor.net) applications.
 
 OfficeCloud gives an OfficeFloor application configuration, secrets, a database, sign in, file storage and email, ready to use.
 Application code asks for what it needs through a generic interface. It never calls a cloud SDK directly.
@@ -9,7 +9,7 @@ Each module produces its own CloudFormation from its configuration, so the deplo
 
 AWS comes first. Azure may follow.
 
-Documentation and tutorials will be at [cloud.officefloor.net](https://cloud.officefloor.net).
+The website is [cloud.officefloor.net](https://cloud.officefloor.net). Each component has a page there, and the tutorials are at [build.officefloor.net](https://build.officefloor.net).
 
 ## Why
 

@@ -6,6 +6,7 @@
 
 	<name>OfficeCloud Lambda</name>
 	<description>Runs an OfficeFloor application on AWS Lambda behind a function URL.</description>
+	<url>https://cloud.officefloor.net/hosting/</url>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>

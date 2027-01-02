@@ -6,6 +6,7 @@
 
 	<name>OfficeCloud Storage</name>
 	<description>Stores files, large ones going directly between the browser and S3, through a generic interface.</description>
+	<url>https://cloud.officefloor.net/storage/</url>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>

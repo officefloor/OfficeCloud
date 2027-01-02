@@ -6,6 +6,7 @@
 
 	<name>OfficeCloud Cognito</name>
 	<description>Signs users in with Cognito, Essentials tier, and provides their security permissions to OfficeFloor functions.</description>
+	<url>https://cloud.officefloor.net/cognito/</url>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>

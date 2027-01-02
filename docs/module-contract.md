@@ -87,7 +87,7 @@ How, as `officecloud_cognito` does:
 
 ## 11. Documentation
 
-* For developers: how it works, and how to diagnose problems. Published on cloud.officefloor.net, with a runnable tutorial.
+* For developers: how it works, and how to diagnose problems. Its guide is published on cloud.officefloor.net, as its page. Add it to `site/site.json`, and give its `pom.xml` the page as its `<url>`.
 * For owners: what it does, in plain words.
 
 ## 12. Maintenance

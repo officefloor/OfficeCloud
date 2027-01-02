@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
 	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd"
+	child.project.url.inherit.append.path="false">
 	<modelVersion>4.0.0</modelVersion>
 
 	<name>OfficeCloud BOM</name>
@@ -163,10 +164,10 @@
 		<gpg-version>3.2.8</gpg-version>
 		<central-publishing-version>0.12.0</central-publishing-version>
 		<flatten-maven-version>1.10.1</flatten-maven-version>
-		<revision>1.0.0-SNAPSHOT</revision>
+		<revision>1.0.1-SNAPSHOT</revision>
 		<!-- Its components describe themselves for the AI, so OfficeBuild's catalogue reads their jars -->
 		<officecloud.catalogue>true</officecloud.catalogue>
-		<officefloor-version>4.1.0</officefloor-version>
+		<officefloor-version>4.3.0</officefloor-version>
 		<!-- Newer than OfficeFloor and the AWS SDK name, for the known flaws they fix -->
 		<jackson3-version>3.1.10</jackson3-version>
 		<jackson2-version>2.21.10</jackson2-version>

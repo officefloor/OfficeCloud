@@ -6,6 +6,7 @@
 
 	<name>OfficeCloud Email</name>
 	<description>Sends email from OfficeFloor applications through a generic interface, using Amazon SES.</description>
+	<url>https://cloud.officefloor.net/email/</url>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>

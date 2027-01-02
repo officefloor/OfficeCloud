@@ -6,6 +6,7 @@
 
 	<name>OfficeCloud DynamoDB</name>
 	<description>Provides a generic key value store, kept in DynamoDB, and the DynamoDB client for more complex work.</description>
+	<url>https://cloud.officefloor.net/key-value-store/</url>
 
 	<parent>
 		<groupId>net.officefloor.cloud</groupId>

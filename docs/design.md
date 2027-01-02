@@ -18,7 +18,7 @@ The tools that build, deploy and run applications locally are in [OfficeBuild](h
 | --- | --- |
 | Licence | Apache 2.0 |
 | Repository | github.com/officefloor/OfficeCloud |
-| Website | [cloud.officefloor.net](https://cloud.officefloor.net), with documentation and tutorials, in the same way as [officefloor.net](https://officefloor.net) |
+| Website | [cloud.officefloor.net](https://cloud.officefloor.net), with a page for each component |
 | Depends on | A released OfficeFloor version. Currently 4.0.x |
 | Java | 17 or later, matching OfficeFloor |
 | First cloud | AWS. Azure possibly later |
@@ -269,7 +269,6 @@ Built: `bom` and `officecloud` as the parent build, `officecloud_cloudformation`
 | `officecloud_test` | Later, if needed. JUnit support: reset data, and the conformance test suite. Starting the emulator is in `officecloud_awsemulator` |
 | `officecloud_maven_plugin` | Artifact `officecloud-maven-plugin`. Goal `officecloud:describe` writes an OfficeFloor application's component definition into its jar while building, compiling the application in a JVM of its own with the application's class path, as OfficeFloor compiles generated code that must see it. Settings given to the build as `-Dofficecloud.*` are passed on. Its other goals moved to OfficeBuild's `officebuild-maven-plugin`, described in OfficeBuild's `docs/design.md` |
 | `frontend/vite-plugin` | npm package `@officefloor/officecloud-vite`. Describes a front end's infrastructure while Vite builds it, writing its definition into the bundle: its private bucket, origin access control, the CloudFront Function for its own routes, its place as the default origin, and its content security policy sources. Adds `alive.js` to the built page, recording how the front end is used, sent only to the application's own `/api/alive`, turned off with `alive: false`. Works in any Vite build, including TanStack's |
-| `tutorials` | Runnable tutorial projects. Not released to Maven Central |
 
 Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at `1.0.0`. See [Open questions](#open-questions).
 
@@ -281,31 +280,14 @@ Suggested Maven coordinates: group `net.officefloor.cloud`, version starting at 
     * **Mock server.** OfficeFloor in the test's JVM, for fast tests of functions and endpoints.
     * **Lambda HTTP server in the JVM.** Function URL events go into the handler and responses come out, testing the translation to and from Lambda's format.
     * **Lambda in Docker.** The real jar in AWS's Lambda Java image, reached through a local function URL over real HTTPS, and reaching AWS Emulator, for end to end tests such as from a browser. The local function URL can also play CloudFront's part, serving the built front end and routing `/auth/*` and `/api/*` to the function. How the container reaches the emulator is in [AWS Emulator](aws-emulator.md).
-    * The same tutorial application also passes its tests on Lambda in AWS, with no code change.
+    * The same application also passes its tests on Lambda in AWS, with no code change.
 4. **Template tests.** Each module's part of the model is checked from configuration alone, by compiling, without AWS. The assembled template is validated, and its IAM statements checked for least access.
 5. **Continuous integration** on GitHub Actions. AWS Emulator runs in Docker, or natively on Linux runners through `AwsEmulatorConnectExtension`.
 6. **Real AWS runs** on a schedule, using short lived credentials through GitHub's OIDC sign in to AWS. Never stored keys. Each run deploys a test stack, runs the conformance tests, then deletes the stack. Whole applications are also checked end to end in a separate repository, OfficeCloud Check, with the same Playwright tests locally and in AWS.
 
-## Website and tutorials
+## Website
 
-cloud.officefloor.net is built and published the same way as officefloor.net:
-
-* Maven site, with the same skin as officefloor.net.
-* Published to GitHub Pages by a GitHub Actions workflow, with the custom domain cloud.officefloor.net.
-* DNS: a `cloud` record pointing to GitHub Pages. It does not exist yet.
-
-First tutorials:
-
-1. Getting started: an OfficeFloor application running locally against AWS Emulator.
-2. Configuration and secrets.
-3. Storing data in Aurora DSQL.
-4. Signing users in with Cognito.
-5. Storing files in S3.
-6. Sending email with SES.
-7. Running the same application on Lambda.
-8. Deploying with CloudFormation, from configuration.
-
-Each tutorial is a runnable project in `tutorials`, tested in the build, so the site never shows broken code.
+cloud.officefloor.net has a page for each component, for developers and their AI, made from the guide the component carries. Tutorials of whole applications are OfficeBuild's, at [build.officefloor.net](https://build.officefloor.net). See Website in [build and release](build-and-release.md).
 
 ## Milestones
 
@@ -319,7 +301,7 @@ Each tutorial is a runnable project in `tutorials`, tested in the build, so the 
 | 5 | Sign in | Current user from Cognito access tokens, locally and on AWS. Hosted sign in pages once the emulator supports them | Done |
 | 6 | File storage and email | S3 and SES | Done |
 | 7 | Cold start | Applications run on Lambda in AWS | Done, by deploying through OfficeAssistant. SnapStart built on 17 December 2026, a first request taking about 2.7 seconds at 512 MB in place of 25, open question 7 |
-| 8 | First release | Site live at cloud.officefloor.net with tutorials. Version 1.0.0 on Maven Central | Not started |
+| 8 | First release | Site live at cloud.officefloor.net with a page for each component. Version 1.0.0 on Maven Central | Not started |
 
 Deployment and Lambda come early, because every capability adds its infrastructure to the model.
 Configuration and secrets come next, because every other capability reads its settings through them.
