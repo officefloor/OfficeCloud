@@ -9,7 +9,7 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | JDK | 17. Temurin in CI. Code must compile and run on JDK 17 |
 | Maven | 3.9.x. No wrapper committed in OfficeFloor |
 | Indentation | Tabs, as in OfficeFloor |
-| OfficeFloor dependency | 4.2.0, on Maven Central since 29 December 2026, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
+| OfficeFloor dependency | 4.3.0, on Maven Central, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
 | Branch | `main` |
 | Tests | Every feature has tests. Features are shown by the examples in each component's guide, tested in the build |
 
@@ -64,7 +64,7 @@ GitHub Actions, modelled on OfficeFloor's `.github/workflows/`:
 
 | Workflow | Does |
 | --- | --- |
-| `ci.yml` | Build and test on push and pull request. JDK 17 on Linux, Windows and macOS. Emulator tests on Linux, where Docker is available on the runners |
+| `ci.yml` | Build and test on push and pull request. JDK 17 on Linux, Windows and macOS. Emulator tests on Linux, where Docker is available on the runners. While the OfficeFloor version named is not on Maven Central, the latest OfficeFloor is built first, so a change needing it can be tested before it is released. `release.yml` never does this |
 | `aws.yml` | Scheduled. Deploys a test stack to a real AWS test account using GitHub's OIDC sign in, runs the conformance tests, then deletes the stack |
 | `release.yml` | In place. Manual, on `main`. Releases the version in development, the `revision` without `-SNAPSHOT`, or a version given for a minor or major release. Signs and deploys it to Maven Central, tags the code, then moves `revision` to the next patch's snapshot. `main` takes only a commit CI passed on, so `.github/to-main.sh` first runs CI on that commit, on a branch of its own, then puts it on `main`. Nobody pushes a release tag by hand, and merging only moves `main` forward. The same as the release job of every Office repository, see Upgrading people in OfficeBootstrap's `docs/design.md` |
 | `site.yml` | Builds the Maven site and publishes it to GitHub Pages |
