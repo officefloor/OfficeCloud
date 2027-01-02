@@ -60,7 +60,7 @@ public class ComponentDefinition {
 	 */
 	private static final Map<String, BiConsumer<CloudFormationTemplate, Map<String, Object>>> PART_LOADERS = Map.of(
 			FrontDoor.PART_ID, FrontDoor::load, WebAcl.PART_ID, WebAcl::load, Workloads.PART_ID, Workloads::load,
-			ContentSecurityPolicy.PART_ID, ContentSecurityPolicy::load);
+			ContentSecurityPolicy.PART_ID, ContentSecurityPolicy::load, Schedules.PART_ID, Schedules::load);
 
 	private static final ObjectMapper mapper = new ObjectMapper();
 

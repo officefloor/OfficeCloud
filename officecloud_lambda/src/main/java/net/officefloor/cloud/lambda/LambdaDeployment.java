@@ -1,9 +1,14 @@
 package net.officefloor.cloud.lambda;
 
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import net.officefloor.cloud.cloudformation.AfterDeploymentContext;
 import net.officefloor.cloud.cloudformation.AwsDeployment;
@@ -12,6 +17,7 @@ import net.officefloor.cloud.cloudformation.ComponentSettings;
 import net.officefloor.cloud.cloudformation.EmulatorStandIn;
 import net.officefloor.cloud.cloudformation.Upload;
 import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.Schedules;
 import net.officefloor.cloud.cloudformation.Workloads;
 import net.officefloor.frame.api.source.SourceProperties;
 
@@ -138,6 +144,15 @@ public class LambdaDeployment {
 	public static final String PROPERTY_WEBHOOKS = "officecloud.lambda.webhooks";
 
 	/**
+	 * Property for the application's own work on a schedule, comma separated, each
+	 * a path and how often it is called, such as
+	 * <code>/api/schedule/reminders every 1 hour</code>. In minutes, hours or days.
+	 * A component adds its own with
+	 * {@link Schedules#every(CloudFormationTemplate, String, Duration)}.
+	 */
+	public static final String PROPERTY_SCHEDULES = "officecloud.lambda.schedules";
+
+	/**
 	 * Name of the alias webhooks are sent to, on the same version as
 	 * {@link #ALIAS}, as a function URL is for one alias.
 	 */
@@ -152,6 +167,9 @@ public class LambdaDeployment {
 	 * Configuration read from properties.
 	 */
 	static class Configuration {
+
+		private static final Pattern SCHEDULE = Pattern
+				.compile("(\\S+)\\s+every\\s+([1-9][0-9]{0,5})\\s+(minute|hour|day)s?");
 
 		final String name;
 
@@ -168,6 +186,8 @@ public class LambdaDeployment {
 		final List<String> paths;
 
 		final List<String> webhooks;
+
+		final Map<String, Duration> schedules;
 
 		final FrontDoor.Plan plan;
 
@@ -236,6 +256,23 @@ public class LambdaDeployment {
 				webhooks.add(path);
 			}
 			this.webhooks = List.copyOf(webhooks);
+			Map<String, Duration> schedules = new LinkedHashMap<>();
+			for (String schedule : properties.getProperty(PROPERTY_SCHEDULES, "").split(",")) {
+				schedule = schedule.trim();
+				if (schedule.isEmpty()) {
+					continue;
+				}
+				Matcher matcher = SCHEDULE.matcher(schedule);
+				if (!matcher.matches() || !Schedules.isSchedulePath(matcher.group(1))
+						|| (schedules.put(matcher.group(1),
+								Duration.of(Long.parseLong(matcher.group(2)),
+										ChronoUnit.valueOf(matcher.group(3).toUpperCase(Locale.ROOT) + "S"))) != null)) {
+					throw new IllegalArgumentException("Property " + PROPERTY_SCHEDULES + " must give each path once,"
+							+ " starting with " + Schedules.PATH + ", and how often in minutes, hours or days, such as "
+							+ Schedules.PATH + "reminders every 1 hour");
+				}
+			}
+			this.schedules = schedules;
 		}
 
 		private static int number(SourceProperties properties, String name, int defaultValue, int min, int max) {
@@ -486,6 +523,10 @@ public class LambdaDeployment {
 		for (String path : configuration.webhooks) {
 			FrontDoor.webhook(template, path);
 		}
+
+		// Called by a rule each, when there is work on a schedule
+		Schedules.of(template).target(template.getComponent(), aliasId, resourceName);
+		configuration.schedules.forEach((path, interval) -> Schedules.every(template, path, interval));
 
 		// Behind WAF, on the chosen plan
 		frontDoor.plan(configuration.plan);

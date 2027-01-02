@@ -88,6 +88,17 @@ public class DockerTestApplication implements OfficeExtensionServiceFactory, Off
 				return;
 			}
 
+			// Work on a schedule, failing when there is no greeting to keep
+			if (path.equals("/api/schedule/greeting")) {
+				files.put("files/scheduled", AwsDeployment.environmentSetting(GREETING_SETTING)
+						.getBytes(java.nio.charset.StandardCharsets.UTF_8), "text/plain");
+				response.setStatus(HttpStatus.NO_CONTENT);
+				return;
+			}
+			if (path.equals("/api/schedule/fails")) {
+				throw new IOException("Nothing to do");
+			}
+
 			// Webhook, answering what it was sent
 			if (path.equals("/api/webhooks/echo")) {
 				response.getEntity().write(request.getEntity().readAllBytes());

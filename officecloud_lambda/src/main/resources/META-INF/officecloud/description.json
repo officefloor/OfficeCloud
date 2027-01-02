@@ -9,7 +9,8 @@
 		{ "property": "officecloud.lambda.log.retention.days", "description": "Days the logs are kept, including how the pages are used. 30 by default." },
 		{ "property": "officecloud.lambda.concurrency", "description": "Most requests run at once. No limit of its own by default. A new AWS account may have too little to set this." },
 		{ "property": "officecloud.lambda.name", "description": "Name of the back end's resources. Defaults to the back end's name. Never set it, as it names what is deployed." },
-		{ "property": "officecloud.lambda.paths", "description": "Paths the back end answers behind the front end, separated by commas. /auth/*,/api/* by default, so keep every API path under /api." }
+		{ "property": "officecloud.lambda.paths", "description": "Paths the back end answers behind the front end, separated by commas. /auth/*,/api/* by default, so keep every API path under /api." },
+		{ "property": "officecloud.lambda.schedules", "description": "Work the application does regularly, separated by commas. Each is a path under /api/schedule/ and how often, such as /api/schedule/reminders every 1 hour. In minutes, hours or days. None by default." }
 	],
 	"guide": "description.md"
 }

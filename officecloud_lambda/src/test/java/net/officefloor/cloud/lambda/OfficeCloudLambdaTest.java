@@ -2,6 +2,7 @@ package net.officefloor.cloud.lambda;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -319,6 +320,87 @@ public class OfficeCloudLambdaTest {
 		this.open(Echo.class);
 		assertEquals(204, invoke("{\"source\":\"aws.events\",\"detail-type\":\"Scheduled Event\",\"detail\":{}}")
 				.path("statusCode").asInt());
+	}
+
+	/*
+	 * ============================ Schedules ============================
+	 */
+
+	public static class Work {
+
+		static final List<String> done = new ArrayList<>();
+
+		static int status = 204;
+
+		public void service(ServerHttpConnection connection) throws IOException {
+			HttpRequest request = connection.getRequest();
+			done.add(request.getMethod().getName() + " " + request.getUri() + " "
+					+ request.getEntity().readAllBytes().length);
+			connection.getResponse().setStatus(net.officefloor.server.http.HttpStatus.getHttpStatus(status));
+		}
+	}
+
+	private static String due(String path) {
+		return "{\"officecloudSchedule\":\"" + path + "\"}";
+	}
+
+	@Test
+	public void workOnSchedule() throws Exception {
+		Work.done.clear();
+		Work.status = 200;
+		OfficeCloudLambda.doorKey = () -> "the-key"; // is not through CloudFront, so has none
+		this.open(Work.class);
+		assertEquals(204, invoke(due("/api/schedule/payments/check")).path("statusCode").asInt());
+		assertEquals(List.of("POST /api/schedule/payments/check 0"), Work.done);
+	}
+
+	/**
+	 * The function itself fails, as only then does AWS call again.
+	 */
+	@Test
+	public void workOnScheduleFails() throws Exception {
+		Work.done.clear();
+		this.open(Work.class);
+		for (int status : new int[] { 302, 404, 500 }) {
+			Work.status = status;
+			IOException failure = assertThrows(IOException.class, () -> invoke(due("/api/schedule/check")));
+			assertTrue(failure.getMessage().contains("answered " + status), failure.getMessage());
+		}
+		assertEquals(3, Work.done.size());
+		assertThrows(IOException.class, () -> invoke(due("/api/orders")), "Only the path of a schedule");
+		assertEquals(3, Work.done.size());
+	}
+
+	@Test
+	public void workOnScheduleRefusedToRequests() throws Exception {
+		Work.done.clear();
+		Work.status = 200;
+		this.open(Work.class);
+		for (String path : new String[] { "/api/schedule/check", "/api/schedule/", "/api/schedule",
+				"//api/schedule/check", "/api//schedule/check", "/api/./schedule/check", "/api/x/../schedule/check",
+				"/../api/schedule/check", "/api/%73chedule/check", "/api/%2573chedule/check", "/api%2fschedule/check",
+				"/api/schedule%2Fcheck", "/API/Schedule/check", "/api;a=b/schedule/check", "/api\\schedule\\check",
+				"/api/webhooks/../schedule/check", "/api/%2525252525252573chedule/check" }) {
+			assertEquals(403, invoke(event("POST", path, "").toString()).path("statusCode").asInt(), path);
+		}
+		assertEquals(List.of(), Work.done);
+
+		// The event's field can not be given by a request
+		ObjectNode event = event("POST", "/api/orders", "officecloudSchedule=/api/schedule/check");
+		event.put("body", due("/api/schedule/check"));
+		event.put("isBase64Encoded", false);
+		((ObjectNode) event.path("headers")).put("officecloudschedule", "/api/schedule/check");
+		assertEquals(204, invoke(event.toString()).path("statusCode").asInt());
+		event.put("officecloudSchedule", "/api/schedule/check");
+		assertEquals(204, invoke(event.toString()).path("statusCode").asInt());
+		assertEquals(2, Work.done.size());
+		assertTrue(Work.done.stream().allMatch((done) -> done.startsWith("POST /api/orders?")), Work.done.toString());
+
+		// Others are as they were
+		for (String path : new String[] { "/api/schedules", "/api/scheduled/one", "/api/orders/100%", "/schedule",
+				"/api/a+b", "/" }) {
+			assertEquals(204, invoke(event("GET", path, "").toString()).path("statusCode").asInt(), path);
+		}
 	}
 
 	/*

@@ -93,4 +93,41 @@ public class LocalFunctionUrlTest {
 		}
 	}
 
+	/**
+	 * A timer calls work on a schedule, in place of AWS's rule, and carries on
+	 * after a failure.
+	 */
+	@Test
+	public void callsSchedule() throws Exception {
+		java.util.concurrent.BlockingQueue<String> invoked = new java.util.concurrent.LinkedBlockingQueue<>();
+		LocalFunctionUrl url = new LocalFunctionUrl(new LocalFunctionUrl.Configuration((event) -> {
+			invoked.add(event);
+			return (invoked.size() == 1) ? "{\"errorType\":\"IOException\",\"errorMessage\":\"Failed\"}"
+					: "{\"statusCode\":204}";
+		}).schedule("/api/schedule/check", Duration.ofMillis(50)));
+		try {
+			for (int i = 0; i < 3; i++) {
+				assertEquals("{\"officecloudSchedule\":\"/api/schedule/check\"}",
+						invoked.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+			}
+		} finally {
+			url.close();
+		}
+	}
+
+	@Test
+	public void callsScheduleNow() throws Exception {
+		List<String> invoked = new ArrayList<>();
+		try (LocalFunctionUrl url = new LocalFunctionUrl(new LocalFunctionUrl.Configuration((event) -> {
+			invoked.add(event);
+			return (invoked.size() == 1) ? "{\"statusCode\":204}" : "{\"errorMessage\":\"Answered 500\"}";
+		}).schedule("/api/schedule/check", Duration.ofHours(1)))) {
+			url.callSchedule("/api/schedule/check");
+			assertEquals(List.of("{\"officecloudSchedule\":\"/api/schedule/check\"}"), invoked);
+			assertEquals("Answered 500", org.junit.jupiter.api.Assertions
+					.assertThrows(java.io.IOException.class, () -> url.callSchedule("/api/schedule/check"))
+					.getMessage());
+		}
+	}
+
 }

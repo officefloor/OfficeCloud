@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import net.officefloor.cloud.cloudformation.Schedules;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -243,5 +245,41 @@ public class ApplicationAssemblyTest {
 				() -> new ApplicationAssembly(List.of(component("app", webhook),
 						ComponentDefinition.read(ComponentDefinition.write(other, "other")))));
 		assertTrue(ex.getMessage().contains("app") && ex.getMessage().contains("other"), ex.getMessage());
+	}
+
+	@Test
+	public void schedulesOfEachComponent(@TempDir Path directory) throws Exception {
+		ApplicationAssembly assembly = new ApplicationAssembly(List.of(component("app", (template) -> {
+			Schedules.every(template, "/api/schedule/check", Duration.ofHours(1));
+			Schedules.every(template, "/api/schedule/check", Duration.ofHours(1)); // same again
+			assertThrows(IllegalStateException.class,
+					() -> Schedules.every(template, "/api/schedule/check", Duration.ofHours(2)));
+			assertThrows(IllegalArgumentException.class,
+					() -> Schedules.every(template, "/api/check", Duration.ofHours(1)));
+			assertThrows(IllegalArgumentException.class,
+					() -> Schedules.every(template, "/api/schedule/quick", Duration.ofSeconds(90)));
+		})));
+		long rules = json(assembly.getTemplate()).path("Resources").properties().stream()
+				.filter((resource) -> resource.getKey().startsWith("Schedule")).count();
+		assertEquals(1, rules);
+
+		// Told to the local run, which has no rules
+		assembly.write(directory);
+		JsonNode schedules = mapper
+				.readTree(Files.readString(directory.resolve(ApplicationAssembly.MANIFEST_FILE))).path("Schedules");
+		assertEquals("[{\"Minutes\":60,\"Path\":\"/api/schedule/check\"}]",
+				"[{\"Minutes\":" + schedules.path(0).path("Minutes").asInt() + ",\"Path\":\""
+						+ schedules.path(0).path("Path").asString() + "\"}]");
+		assertEquals(1, schedules.size());
+
+		// Nothing of its own to call, though another has
+		CloudFormationTemplate alone = new CloudFormationTemplate();
+		Schedules.every(alone, "/api/schedule/check", Duration.ofHours(1));
+		ComponentDefinition definition = ComponentDefinition.read(ComponentDefinition.write(alone, "alone"));
+		assertThrows(IllegalStateException.class,
+				() -> new ApplicationAssembly(List.of(component("app", null), definition)));
+
+		// Nothing hosted at all, such as describing a component for its guide
+		assertEquals(0, new ApplicationAssembly(List.of(definition)).getTemplate().getResources().size());
 	}
 }

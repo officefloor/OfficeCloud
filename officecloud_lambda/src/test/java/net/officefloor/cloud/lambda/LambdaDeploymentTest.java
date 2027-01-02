@@ -583,4 +583,60 @@ public class LambdaDeploymentTest {
 		assertEquals(1, config.path("CacheBehaviors").size());
 		assertEquals("LambdaWebhooksApp", config.path("CacheBehaviors").path(0).path("TargetOriginId").asString());
 	}
+
+	@Test
+	public void noRulesWithoutSchedules() {
+		JsonNode resources = json(compile()).path("Resources");
+		List<String> rules = new java.util.ArrayList<>();
+		resources.properties().forEach((resource) -> {
+			if ("AWS::Events::Rule".equals(resource.getValue().path("Type").asString())) {
+				rules.add(resource.getKey());
+			}
+		});
+		assertEquals(List.of("KeepApp"), rules);
+	}
+
+	@Test
+	public void schedules() {
+		CloudFormationTemplate template = compile(LambdaDeployment.PROPERTY_SCHEDULES,
+				"/api/schedule/reminders every 1 hour, /api/schedule/pay/weekly  every 7 days,"
+						+ "/api/schedule/quick every 90 minutes");
+		JsonNode resources = json(template).path("Resources");
+		Map<String, String> rates = new java.util.TreeMap<>();
+		resources.properties().forEach((resource) -> {
+			JsonNode rule = resource.getValue().path("Properties");
+			JsonNode target = rule.path("Targets").path(0);
+			if (!resource.getKey().startsWith("Schedule")) {
+				return;
+			}
+			assertEquals("AWS::Events::Rule", resource.getValue().path("Type").asString());
+			assertEquals("AliasApp", target.path("Arn").path("Ref").asString());
+			JsonNode input = mapper.readTree(target.path("Input").asString());
+			assertEquals(1, input.size());
+			rates.put(input.path("officecloudSchedule").asString(), rule.path("ScheduleExpression").asString());
+
+			// Named as the pipeline's role may make, and short enough for AWS
+			String name = rule.path("Name").path("Fn::Sub").asString();
+			assertTrue(name.matches("\\$\\{AWS::StackName}-app-[0-9a-f]{10}"), name);
+
+			// Only this rule may call it
+			JsonNode permission = resources.path("Permission" + resource.getKey()).path("Properties");
+			assertEquals("events.amazonaws.com", permission.path("Principal").asString());
+			assertEquals("AliasApp", permission.path("FunctionName").path("Ref").asString());
+			assertEquals(resource.getKey(), permission.path("SourceArn").path("Fn::GetAtt").path(0).asString());
+			assertTrue(template.getNotRunLocally()
+					.containsAll(List.of(resource.getKey(), "Permission" + resource.getKey())));
+		});
+		assertEquals(Map.of("/api/schedule/reminders", "rate(1 hour)", "/api/schedule/pay/weekly", "rate(7 days)",
+				"/api/schedule/quick", "rate(90 minutes)"), rates);
+	}
+
+	@Test
+	public void schedulesNotUnderstood() {
+		for (String schedule : new String[] { "/api/reminders every 1 hour", "/api/schedule/reminders",
+				"/api/schedule/reminders hourly", "/api/schedule/reminders every 0 hours",
+				"/api/schedule/../reminders every 1 hour", "/api/schedule/a every 1 hour,/api/schedule/a every 2 hours" }) {
+			assertThrows(Throwable.class, () -> compile(LambdaDeployment.PROPERTY_SCHEDULES, schedule), schedule);
+		}
+	}
 }

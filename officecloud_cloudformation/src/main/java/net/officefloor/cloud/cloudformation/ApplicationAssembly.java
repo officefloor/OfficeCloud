@@ -214,6 +214,16 @@ public class ApplicationAssembly {
 			uploads.add(upload.save(true));
 		}
 		manifest.put("Uploads", uploads);
+		List<Object> schedules = new ArrayList<>();
+		for (Object part : template.getParts()) {
+			if (part instanceof Schedules) {
+				for (Schedules.Schedule schedule : ((Schedules) part).getSchedules()) {
+					// Called by a timer when run locally, as the rules are not there
+					schedules.add(Map.of("Path", schedule.path(), "Minutes", schedule.interval().toMinutes()));
+				}
+			}
+		}
+		manifest.put("Schedules", schedules);
 		StringBuilder json = new StringBuilder();
 		Json.write(manifest, json);
 		written.add(writeFile(directory.resolve(MANIFEST_FILE), json.toString()));

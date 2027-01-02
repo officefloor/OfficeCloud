@@ -199,6 +199,27 @@ public class OfficeCloudLambdaDockerTest {
 		assertEquals("Hello from the template", response.body());
 	}
 
+	/**
+	 * Called as AWS's rule does, on Lambda's own runtime, which says when the work
+	 * fails.
+	 */
+	@UsesAwsEmulatorTest
+	public void workOnSchedule() throws Exception {
+		functionUrl.callSchedule("/api/schedule/greeting");
+		HttpResponse<String> response = client.send(
+				HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/files/scheduled")).GET().build(),
+				BodyHandlers.ofString());
+		assertEquals("Hello from the template", response.body());
+
+		String failure = org.junit.jupiter.api.Assertions
+				.assertThrows(java.io.IOException.class, () -> functionUrl.callSchedule("/api/schedule/fails"))
+				.getMessage();
+		assertTrue(failure.contains("/api/schedule/fails on its schedule answered 500"), failure);
+
+		assertEquals(403, client.send(HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/schedule/greeting"))
+				.GET().build(), BodyHandlers.ofString()).statusCode(), "Refused to a request");
+	}
+
 	@UsesAwsEmulatorTest
 	public void frontEndSharesOriginWithFunction(@TempDir Path frontEnd) throws Exception {
 		Files.writeString(frontEnd.resolve("index.html"), "<html>Front end</html>");

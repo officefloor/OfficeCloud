@@ -17,6 +17,7 @@ import java.util.logging.Logger;
 
 import net.officefloor.cloud.cloudformation.AwsDeployment;
 import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.Schedules;
 import net.officefloor.compile.OfficeFloorCompiler;
 import net.officefloor.frame.api.manage.OfficeFloor;
 import net.officefloor.server.http.HttpHeader;
@@ -202,17 +203,56 @@ public class OfficeCloudLambda {
 	 *
 	 * @param input  Event JSON.
 	 * @param output Response JSON.
-	 * @throws IOException If fails to read or write.
+	 * @throws IOException If fails to read or write, or work on a schedule fails.
 	 */
 	public void handleRequest(InputStream input, OutputStream output) throws IOException {
 		ObjectNode response;
 		try {
 			response = this.service(input);
+		} catch (ScheduleFailedException ex) {
+			throw ex; // so AWS calls again
 		} catch (Exception ex) {
 			LOGGER.log(Level.SEVERE, "Failed to service request", ex);
 			response = errorResponse(500);
 		}
 		mapper.writeValue(output, response);
+	}
+
+	/**
+	 * Work on a schedule failed, so the function fails, and AWS calls it again.
+	 */
+	private static class ScheduleFailedException extends IOException {
+
+		private static final long serialVersionUID = 1L;
+
+		private ScheduleFailedException(String message) {
+			super(message);
+		}
+	}
+
+	/**
+	 * Does work on a schedule, as a <code>POST</code> to its path.
+	 *
+	 * @param path Path.
+	 * @return Response JSON.
+	 * @throws Exception If the work fails.
+	 */
+	private static ObjectNode schedule(String path) throws Exception {
+		if (!Schedules.isSchedulePath(path)) {
+			throw new ScheduleFailedException("Not the path of a schedule");
+		}
+		ObjectNode response;
+		try {
+			response = request("POST", path, new ArrayList<>(), new byte[0]);
+		} catch (Exception ex) {
+			LOGGER.log(Level.SEVERE, "Failed to call " + path + " on its schedule", ex);
+			throw new ScheduleFailedException("Failed to call " + path + " on its schedule");
+		}
+		int status = response.path("statusCode").asInt();
+		if ((status < 200) || (status > 299)) {
+			throw new ScheduleFailedException("Work of " + path + " on its schedule answered " + status);
+		}
+		return errorResponse(204);
 	}
 
 	/**
@@ -239,6 +279,12 @@ public class OfficeCloudLambda {
 			return errorResponse(204);
 		}
 
+		// Called on a schedule, to do its work. A request has no such field
+		String due = event.path(Schedules.EVENT_FIELD).asString(null);
+		if ((due != null) && !event.has("requestContext")) {
+			return schedule(due);
+		}
+
 		JsonNode http = event.path("requestContext").path("http");
 		String method = http.path("method").asString(null);
 		String rawPath = event.path("rawPath").asString(null);
@@ -253,6 +299,13 @@ public class OfficeCloudLambda {
 		// CloudFront, and by the right door, is serviced
 		if (!isAllowed(event, rawPath)) {
 			LOGGER.warning("Refused a request not through CloudFront, or not for a webhook");
+			return errorResponse(403);
+		}
+
+		// Work on a schedule is never for a request, as its endpoint does not check
+		// who called
+		if (Schedules.isRefused(rawPath)) {
+			LOGGER.warning("Refused a request to a path starting with " + Schedules.PATH + ", which is only for work on a schedule");
 			return errorResponse(403);
 		}
 
@@ -287,7 +340,21 @@ public class OfficeCloudLambda {
 			entity = body.getBytes(StandardCharsets.UTF_8);
 		}
 
-		// Service the request
+		return request(method, requestUri, headers, entity);
+	}
+
+	/**
+	 * Has the application service a request.
+	 *
+	 * @param method     Method.
+	 * @param requestUri Path, with its query.
+	 * @param headers    Headers.
+	 * @param entity     Body.
+	 * @return Response JSON.
+	 * @throws Exception If fails to service.
+	 */
+	private static ObjectNode request(String method, String requestUri, List<NonMaterialisedHttpHeader> headers,
+			byte[] entity) throws Exception {
 		Instance running = getInstance();
 		HttpMethod httpMethod = HttpMethod.getHttpMethod(method);
 		FunctionUrlResponseWriter writer = new FunctionUrlResponseWriter(bufferPool);

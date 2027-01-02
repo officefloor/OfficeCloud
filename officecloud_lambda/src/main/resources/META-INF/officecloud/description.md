@@ -42,6 +42,21 @@ Each setting of the description's `configuration` goes in the `properties` of Of
 
 The defaults stay inside Lambda's free allowance for a small business. Change one only when the person agrees.
 
+## Work on a schedule
+
+Work the application does regularly, such as sending reminders each hour, is an endpoint answering `POST`, with its path under `/api/schedule/`, such as `api/schedule/reminders.POST.yml`. Name it, and how often, in the same `properties`:
+
+```xml
+<officecloud.lambda.schedules>/api/schedule/reminders every 1 hour</officecloud.lambda.schedules>
+```
+
+Several are separated by commas. In AWS a free EventBridge rule calls each. Run locally, a timer does, each minute at most, so its work is seen. A test calls the endpoint as any other. Never use a timer in the application, as Lambda stops it between requests.
+
+* Only the schedule can call the path. Any request to `/api/schedule/` from outside is refused, so the endpoint needs no sign in, and no page may call it.
+* It may be called twice for the same time, and is called again when it fails, so doing the work twice must do no harm.
+* It must finish within the timeout. Do a limited amount each time, and leave the rest for the next.
+* Times are from when it was deployed, so it can not be set to an hour of the day.
+
 ## Rules
 
 * Keep every API path under `/api`. The front end answers every other path.

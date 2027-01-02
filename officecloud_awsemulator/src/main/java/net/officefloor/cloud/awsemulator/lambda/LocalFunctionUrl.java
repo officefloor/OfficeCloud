@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyStore;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -26,6 +27,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -40,6 +43,7 @@ import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 
 import net.officefloor.cloud.cloudformation.FrontDoor;
+import net.officefloor.cloud.cloudformation.Schedules;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -81,6 +85,11 @@ public class LocalFunctionUrl implements AutoCloseable {
 			.ofPattern("dd/MMM/yyyy:HH:mm:ss Z", Locale.ENGLISH).withZone(ZoneOffset.UTC);
 
 	/**
+	 * Longest between calls of work on a schedule.
+	 */
+	private static final Duration MAX_INTERVAL = Duration.ofMinutes(1);
+
+	/**
 	 * Configures the {@link LocalFunctionUrl}.
 	 */
 	public static class Configuration {
@@ -96,6 +105,8 @@ public class LocalFunctionUrl implements AutoCloseable {
 		private int port = 0;
 
 		private final Map<String, HttpHandler> routes = new java.util.LinkedHashMap<>();
+
+		private final Map<String, Duration> schedules = new java.util.LinkedHashMap<>();
 
 		private URI storageEndpoint = null;
 
@@ -157,6 +168,24 @@ public class LocalFunctionUrl implements AutoCloseable {
 				throw new IllegalArgumentException("Route must be a path below the root, ending with /: " + path);
 			}
 			this.routes.put(path, handler);
+			return this;
+		}
+
+		/**
+		 * Calls work on a schedule by a timer, in place of the rule in AWS. It is
+		 * called each minute, should its interval be longer, so a person trying the
+		 * application sees its work done. Work is safe to do more often, as AWS may
+		 * call it twice.
+		 *
+		 * @param path     Path, starting with {@link Schedules#PATH}.
+		 * @param interval Interval on AWS.
+		 * @return <code>this</code>.
+		 */
+		public Configuration schedule(String path, Duration interval) {
+			if (!Schedules.isSchedulePath(path)) {
+				throw new IllegalArgumentException("Not the path of a schedule: " + path);
+			}
+			this.schedules.put(path, (interval.compareTo(MAX_INTERVAL) > 0) ? MAX_INTERVAL : interval);
 			return this;
 		}
 
@@ -240,6 +269,11 @@ public class LocalFunctionUrl implements AutoCloseable {
 	private final ExecutorService executor;
 
 	/**
+	 * Timer of the work on a schedule, or <code>null</code> if none.
+	 */
+	private final ScheduledExecutorService timer;
+
+	/**
 	 * Trust for the certificate.
 	 */
 	private final TrustManager[] trustManagers;
@@ -295,6 +329,40 @@ public class LocalFunctionUrl implements AutoCloseable {
 			this.storageClient = null;
 		}
 		this.server.start();
+
+		// Work on a schedule, each call waiting for the last to end
+		if (configuration.schedules.isEmpty()) {
+			this.timer = null;
+		} else {
+			this.timer = Executors.newSingleThreadScheduledExecutor((runnable) -> {
+				Thread thread = new Thread(runnable, "Local schedule");
+				thread.setDaemon(true);
+				return thread;
+			});
+			configuration.schedules.forEach((path, interval) -> this.timer.scheduleWithFixedDelay(() -> {
+				try {
+					this.callSchedule(path);
+				} catch (Exception ex) {
+					LOGGER.log(Level.WARNING, "Work on a schedule failed: " + ex.getMessage());
+				}
+			}, interval.toMillis(), interval.toMillis(), TimeUnit.MILLISECONDS));
+		}
+	}
+
+	/**
+	 * Calls work on a schedule now, such as for a test, as its path is refused to
+	 * a request.
+	 *
+	 * @param path Path, starting with {@link Schedules#PATH}.
+	 * @throws Exception If the work fails.
+	 */
+	public void callSchedule(String path) throws Exception {
+		ObjectNode event = mapper.createObjectNode();
+		event.put(Schedules.EVENT_FIELD, path);
+		JsonNode response = mapper.readTree(this.configuration.function.invoke(event.toString()));
+		if (response.has("errorType") || response.has("errorMessage")) {
+			throw new IOException(response.path("errorMessage").asString("Failed to call " + path));
+		}
 	}
 
 	/**
@@ -680,6 +748,9 @@ public class LocalFunctionUrl implements AutoCloseable {
 
 	@Override
 	public void close() {
+		if (this.timer != null) {
+			this.timer.shutdownNow();
+		}
 		this.server.stop(0);
 		this.executor.shutdownNow();
 	}
