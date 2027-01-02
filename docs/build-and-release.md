@@ -9,7 +9,7 @@ Follow OfficeFloor's conventions, so the projects feel like one family.
 | JDK | 17. Temurin in CI. Code must compile and run on JDK 17 |
 | Maven | 3.9.x. No wrapper committed in OfficeFloor |
 | Indentation | Tabs, as in OfficeFloor |
-| OfficeFloor dependency | 4.2.0, on Maven Central since 29 December 2026, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
+| OfficeFloor dependency | 4.3.0, on Maven Central, group `net.officefloor`. Import OfficeFloor's BOM, `net.officefloor:bom` |
 | Branch | `main` |
 | Tests | Every feature has tests. Features are shown by the examples in each component's guide, tested in the build |
 

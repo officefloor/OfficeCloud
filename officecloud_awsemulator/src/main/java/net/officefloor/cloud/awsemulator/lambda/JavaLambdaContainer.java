@@ -28,7 +28,7 @@ import com.github.dockerjava.api.model.Volume;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
-import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
+import com.github.dockerjava.zerodep.ZerodepDockerHttpClient;
 
 import net.officefloor.cloud.awsemulator.AwsEmulator;
 import net.officefloor.cloud.awsemulator.AbstractAwsEmulatorJunit;
@@ -270,7 +270,7 @@ public class JavaLambdaContainer implements FunctionInvoker, AutoCloseable {
 	 */
 	private static void removeContainer(String containerName) throws IOException {
 		DockerClientConfig config = DefaultDockerClientConfig.createDefaultConfigBuilder().build();
-		try (DockerClient docker = DockerClientImpl.getInstance(config, new ApacheDockerHttpClient.Builder()
+		try (DockerClient docker = DockerClientImpl.getInstance(config, new ZerodepDockerHttpClient.Builder()
 				.dockerHost(config.getDockerHost()).sslConfig(config.getSSLConfig()).build())) {
 			for (Container container : docker.listContainersCmd().withShowAll(true)
 					.withNameFilter(List.of(containerName)).exec()) {
