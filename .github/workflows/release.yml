@@ -6,6 +6,10 @@ name: Release to Maven Central
 # then moves the revision to the next patch's snapshot. Merging only moves
 # main forward.
 #
+# OfficeFloor always comes from Maven Central here, never built as CI may
+# (ci.yml), and no Maven cache is used. So a release stops, with nothing published,
+# while the OfficeFloor it names is not there.
+#
 # Publishes only the checksums Maven Central requires and no test jars, to keep
 # releases under Sonatype's monthly file count limit, which every OfficeFloor
 # project shares.

@@ -41,6 +41,48 @@ jobs:
         java-version: 17
         cache: maven
 
+    # OfficeCloud may move to an OfficeFloor not yet released. While that version is
+    # not on Maven Central, the latest OfficeFloor is built here instead, as
+    # OfficeSpring does. Its tests are not run, as OfficeFloor tests its own changes.
+    #
+    # Only for CI. Releasing (release.yml) must always take OfficeFloor from Maven
+    # Central, as everyone using the release does.
+    - name: Whether OfficeFloor is on Maven Central
+      id: officefloor
+      run: |
+        VERSION="$(sed -n 's|.*<officefloor-version>\(.*\)</officefloor-version>.*|\1|p' OfficeCloud/bom/pom.xml)"
+        if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)+ ]]; then
+          echo "::error::No OfficeFloor version found in bom/pom.xml (found '$VERSION')"
+          exit 1
+        fi
+        STATUS="$(curl -sSL --retry 5 --retry-all-errors -o /dev/null -w '%{http_code}' \
+          "https://repo.maven.apache.org/maven2/net/officefloor/bom/$VERSION/bom-$VERSION.pom")"
+        case "$STATUS" in
+          200) BUILD=false; echo "::notice::Using OfficeFloor $VERSION from Maven Central" ;;
+          404) BUILD=true; echo "::notice::OfficeFloor $VERSION is not on Maven Central, so building the latest OfficeFloor" ;;
+          *) echo "::error::Maven Central answered $STATUS for OfficeFloor $VERSION. Run this again"; exit 1 ;;
+        esac
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+
+    - name: Check out the latest OfficeFloor
+      if: steps.officefloor.outputs.build == 'true'
+      uses: actions/checkout@v7
+      with:
+        repository: officefloor/OfficeFloor
+        path: OfficeFloor
+
+    - name: Build OfficeFloor, without its tests
+      if: steps.officefloor.outputs.build == 'true'
+      env:
+        VERSION: ${{ steps.officefloor.outputs.version }}
+      run: |
+        ./OfficeFloor/build-local.sh
+        if [[ ! -f ~/.m2/repository/net/officefloor/bom/"$VERSION"/bom-"$VERSION".pom ]]; then
+          echo "::error::OfficeFloor $VERSION is neither on Maven Central nor the latest OfficeFloor"
+          exit 1
+        fi
+
     - name: Set up pnpm
       uses: pnpm/action-setup@v6
       with:
@@ -65,6 +107,12 @@ jobs:
 
     - name: Test OfficeCloud
       run: ./OfficeCloud/test-local.sh
+
+    # The Maven repository is cached as this job ends, so what was built here is taken
+    # out first. A later run then takes OfficeFloor from Maven Central once it is there
+    - name: Keep what was built out of the cache
+      if: always()
+      run: rm -rf ~/.m2/repository/net/officefloor
 
     # main's protection does not count a run started by a workflow, as a release
     # starts this on its own commit. So its pass is said on the commit, last, only
