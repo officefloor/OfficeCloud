@@ -88,6 +88,12 @@ public class DockerTestApplication implements OfficeExtensionServiceFactory, Off
 				return;
 			}
 
+			// Webhook, answering what it was sent
+			if (path.equals("/api/webhooks/echo")) {
+				response.getEntity().write(request.getEntity().readAllBytes());
+				return;
+			}
+
 			// Files kept in S3, in AWS Emulator, with the bucket from a stack setting
 			if (path.startsWith("/api/files/")) {
 				String fileKey = "files/" + path.substring("/api/files/".length());

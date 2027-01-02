@@ -149,6 +149,17 @@ public class OfficeCloudLambdaDockerTest {
 		assertEquals(403, unsigned.statusCode());
 	}
 
+	@UsesAwsEmulatorTest
+	public void webhookNeedsNoHash() throws Exception {
+		HttpResponse<String> webhook = client.send(
+				HttpRequest.newBuilder(functionUrl.getUrl().resolve("/api/webhooks/echo"))
+						.header("Content-Type", "application/json")
+						.POST(HttpRequest.BodyPublishers.ofString("{\"id\":  \"caf\u00e9\"}\n")).build(),
+				BodyHandlers.ofString());
+		assertEquals(200, webhook.statusCode(), webhook.body());
+		assertEquals("{\"id\":  \"caf\u00e9\"}\n", webhook.body(), "Unchanged, as its signature covers it");
+	}
+
 	/**
 	 * PUT with the SHA 256 of the body, as a front end must send through
 	 * CloudFront.

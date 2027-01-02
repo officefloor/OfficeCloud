@@ -94,6 +94,61 @@ public class FrontDoor implements ModelPart {
 	}
 
 	/**
+	 * <p>
+	 * Start of the path of every webhook, which another system calls, such as a
+	 * payment service.
+	 * <p>
+	 * CloudFront signs its requests to a function URL, and AWS refuses one with a
+	 * body unless the caller sent the body's SHA 256. The application's own front
+	 * end does, but no other system knows to. So these paths go to a second
+	 * function URL of the same function, which asks for no signature. That URL is
+	 * public, so the application refuses all but these paths, and all that did
+	 * not come through CloudFront.
+	 */
+	public static final String WEBHOOK_PATH = "/api/webhooks/";
+
+	/**
+	 * Parameter of the secret CloudFront sends the application with each request,
+	 * so it knows the request came through CloudFront, and by which door. Only
+	 * there once a component has a webhook.
+	 */
+	public static final String DOOR_KEY_PARAMETER = "DoorKey";
+
+	/**
+	 * Setting of the secret, given to every function as an environment variable.
+	 */
+	public static final String DOOR_KEY_SETTING = "officecloud.door.key";
+
+	/**
+	 * Header CloudFront sends the secret in, in place of any the viewer sent.
+	 */
+	public static final String DOOR_HEADER = "x-officecloud-door";
+
+	/**
+	 * Start of {@link #DOOR_HEADER} for the function URL needing CloudFront's
+	 * signature, followed by the secret.
+	 */
+	public static final String SIGNED_DOOR = "signed:";
+
+	/**
+	 * Start of {@link #DOOR_HEADER} for the function URL of webhooks, followed by
+	 * the secret.
+	 */
+	public static final String WEBHOOK_DOOR = "webhook:";
+
+	/**
+	 * Indicates if the path is of a webhook, and written plainly, so it cannot
+	 * lead out to another path once read.
+	 *
+	 * @param path Path, without its query.
+	 * @return <code>true</code> if a webhook's.
+	 */
+	public static boolean isWebhookPath(String path) {
+		return (path != null) && path.startsWith(WEBHOOK_PATH)
+				&& path.substring(WEBHOOK_PATH.length()).matches("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*");
+	}
+
+	/**
 	 * AWS managed cache policy <code>CachingDisabled</code>.
 	 */
 	public static final String CACHING_DISABLED = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
@@ -435,6 +490,35 @@ public class FrontDoor implements ModelPart {
 
 	private final List<ApiOrigin> apis = new ArrayList<>();
 
+	/**
+	 * Where an application takes its webhooks.
+	 */
+	private static class WebhookOrigin {
+
+		private final String id;
+
+		private final Map<String, Object> origin;
+
+		private final Map<String, Object> resources;
+
+		private final String component;
+
+		private WebhookOrigin(String id, Map<String, Object> origin, Map<String, Object> resources,
+				String component) {
+			this.id = id;
+			this.origin = origin;
+			this.resources = resources;
+			this.component = component;
+		}
+	}
+
+	private final List<WebhookOrigin> webhookOrigins = new ArrayList<>();
+
+	/**
+	 * Component of each webhook, by its path.
+	 */
+	private final Map<String, String> webhooks = new LinkedHashMap<>();
+
 	private Map<String, Object> defaultOrigin = null;
 
 	private Map<String, Object> defaultBehaviour = null;
@@ -490,6 +574,110 @@ public class FrontDoor implements ModelPart {
 			}
 		}
 		this.apis.add(new ApiOrigin(id, new LinkedHashMap<>(origin), List.copyOf(paths), this.component));
+	}
+
+	/**
+	 * Adds a webhook, which another system calls. The component serves the path
+	 * as any other, and must itself check who called, such as by the signature a
+	 * payment service sends, as anyone may call it.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @param path     Path, starting with {@link #WEBHOOK_PATH}, such as
+	 *                 <code>/api/webhooks/stripe</code>.
+	 * @throws IllegalArgumentException If not the path of a webhook.
+	 */
+	public static void webhook(CloudFormationTemplate template, String path) throws IllegalArgumentException {
+		if (!isWebhookPath(path)) {
+			throw new IllegalArgumentException("Webhook path " + path + " must start with " + WEBHOOK_PATH
+					+ ", followed by letters, digits, hyphens and underscores, such as " + WEBHOOK_PATH + "stripe");
+		}
+		FrontDoor frontDoor = of(template);
+		template.generatedParameter(DOOR_KEY_PARAMETER,
+				"Secret CloudFront sends the application, so it knows a request came through CloudFront");
+		synchronized (frontDoor) {
+			frontDoor.webhooks.putIfAbsent(path, frontDoor.component);
+		}
+	}
+
+	/**
+	 * Specifies where an application takes its webhooks. Written only if its
+	 * component has one, so an application without webhooks has nothing public.
+	 *
+	 * @param id        Origin id.
+	 * @param origin    CloudFront origin, without its <code>Id</code>.
+	 * @param resources Resources of the origin, by logical id, each with its
+	 *                  <code>Type</code>, <code>DependsOn</code> and
+	 *                  <code>Properties</code>.
+	 * @throws IllegalStateException If the id is described differently.
+	 */
+	public synchronized void webhookOrigin(String id, Map<String, Object> origin, Map<String, Object> resources)
+			throws IllegalStateException {
+		for (WebhookOrigin existing : this.webhookOrigins) {
+			if (existing.id.equals(id)) {
+				if (existing.origin.equals(origin) && existing.resources.equals(resources)) {
+					return; // same described again
+				}
+				throw new IllegalStateException("Webhooks of " + id + " are described differently");
+			}
+		}
+		this.webhookOrigins.add(new WebhookOrigin(id, new LinkedHashMap<>(origin), new LinkedHashMap<>(resources),
+				this.component));
+	}
+
+	/**
+	 * Obtains where the webhooks go, adding its resources.
+	 *
+	 * @param template {@link CloudFormationTemplate}.
+	 * @return {@link WebhookOrigin}, or <code>null</code> if no webhooks.
+	 */
+	@SuppressWarnings("unchecked")
+	private WebhookOrigin writeWebhooks(CloudFormationTemplate template) {
+		if (this.webhooks.isEmpty()) {
+			return null;
+		}
+		List<String> components = this.webhooks.values().stream().distinct().toList();
+		if (components.size() > 1) {
+			throw new IllegalStateException("Only one component deployed together may have webhooks, but "
+					+ describe(components.get(0)) + " and " + describe(components.get(1)) + " do");
+		}
+		for (WebhookOrigin door : this.webhookOrigins) {
+			if (!java.util.Objects.equals(door.component, components.get(0))) {
+				continue;
+			}
+			for (Map.Entry<String, Object> entry : door.resources.entrySet()) {
+				if (template.getResources().containsKey(entry.getKey())) {
+					continue; // completed before
+				}
+				Map<String, Object> described = (Map<String, Object>) entry.getValue();
+				CloudFormationTemplate.Resource resource = template.addResource(entry.getKey(),
+						(String) described.get("Type"), (Map<String, Object>) described.get("Properties"));
+				((List<String>) described.getOrDefault("DependsOn", List.of())).forEach(resource::dependsOn);
+				resource.notRunLocally();
+			}
+			return door;
+		}
+		throw new IllegalStateException(
+				"Nothing of " + describe(components.get(0)) + " takes its webhooks " + this.webhooks.keySet());
+	}
+
+	/**
+	 * Obtains the origin sending the secret of its door.
+	 *
+	 * @param id     Origin id.
+	 * @param origin Origin, without its <code>Id</code>.
+	 * @param door   {@link #SIGNED_DOOR} or {@link #WEBHOOK_DOOR}, or
+	 *               <code>null</code> to send none.
+	 * @return Origin.
+	 */
+	private static Map<String, Object> doorOrigin(String id, Map<String, Object> origin, String door) {
+		Map<String, Object> written = new LinkedHashMap<>();
+		written.put("Id", id);
+		written.putAll(origin);
+		if (door != null) {
+			written.put("OriginCustomHeaders", List.of(Map.of("HeaderName", DOOR_HEADER, "HeaderValue",
+					CloudFormationTemplate.sub(door + "${" + DOOR_KEY_PARAMETER + "}"))));
+		}
+		return written;
 	}
 
 	/**
@@ -603,11 +791,12 @@ public class FrontDoor implements ModelPart {
 		if (this.defaultOrigin != null) {
 			origins.add(this.defaultOrigin);
 		}
+		WebhookOrigin webhookOrigin = this.writeWebhooks(template);
 		for (ApiOrigin api : this.apis) {
-			Map<String, Object> origin = new LinkedHashMap<>();
-			origin.put("Id", api.id);
-			origin.putAll(api.origin);
-			origins.add(origin);
+			origins.add(doorOrigin(api.id, api.origin, (webhookOrigin != null) ? SIGNED_DOOR : null));
+		}
+		if (webhookOrigin != null) {
+			origins.add(doorOrigin(webhookOrigin.id, webhookOrigin.origin, WEBHOOK_DOOR));
 		}
 
 		// Behaviours: without a front end, the first API takes the other paths
@@ -641,6 +830,13 @@ public class FrontDoor implements ModelPart {
 									CloudFormationTemplate.getAtt(SECURITY_HEADERS, "FunctionARN"))));
 		}
 		List<Object> behaviours = new ArrayList<>();
+		if (webhookOrigin != null) {
+			// Before the APIs' own, as CloudFront takes the first that matches
+			Map<String, Object> behaviour = new LinkedHashMap<>();
+			behaviour.put("PathPattern", WEBHOOK_PATH + "*");
+			behaviour.putAll(apiBehaviour(webhookOrigin.id));
+			behaviours.add(behaviour);
+		}
 		for (int i = 0; i < this.apis.size(); i++) {
 			ApiOrigin api = this.apis.get(i);
 			if ((this.defaultBehaviour == null) && (i == 0)) {
@@ -858,6 +1054,16 @@ public class FrontDoor implements ModelPart {
 			apis.add(Map.of("Id", api.id, "Origin", api.origin, "Paths", api.paths));
 		}
 		saved.put("Apis", apis);
+		if (!this.webhookOrigins.isEmpty()) {
+			List<Object> doors = new ArrayList<>();
+			for (WebhookOrigin door : this.webhookOrigins) {
+				doors.add(Map.of("Id", door.id, "Origin", door.origin, "Resources", door.resources));
+			}
+			saved.put("WebhookOrigins", doors);
+		}
+		if (!this.webhooks.isEmpty()) {
+			saved.put("Webhooks", List.copyOf(this.webhooks.keySet()));
+		}
 		if (this.defaultId != null) {
 			saved.put("Default", Map.of("Id", this.defaultId, "Origin", this.defaultOriginGiven, "Behaviour",
 					this.defaultBehaviourGiven));
@@ -884,6 +1090,14 @@ public class FrontDoor implements ModelPart {
 			Map<String, Object> api = (Map<String, Object>) item;
 			frontDoor.addApi((String) api.get("Id"), (Map<String, Object>) api.get("Origin"),
 					(List<String>) api.get("Paths"));
+		}
+		for (Object item : (List<Object>) data.getOrDefault("WebhookOrigins", List.of())) {
+			Map<String, Object> door = (Map<String, Object>) item;
+			frontDoor.webhookOrigin((String) door.get("Id"), (Map<String, Object>) door.get("Origin"),
+					(Map<String, Object>) door.get("Resources"));
+		}
+		for (Object path : (List<Object>) data.getOrDefault("Webhooks", List.of())) {
+			webhook(template, (String) path);
 		}
 		Map<String, Object> defaultOrigin = (Map<String, Object>) data.get("Default");
 		if (defaultOrigin != null) {

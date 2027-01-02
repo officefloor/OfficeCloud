@@ -119,6 +119,10 @@ public class ComponentDefinition {
 		Map<String, Object> parameters = new LinkedHashMap<>();
 		for (Map.Entry<String, String> parameter : template.getParameters().entrySet()) {
 			String defaultValue = template.getParameterDefaults().get(parameter.getKey());
+			if (template.getGeneratedParameters().contains(parameter.getKey())) {
+				parameters.put(parameter.getKey(), Map.of("Description", parameter.getValue(), "Generated", true));
+				continue;
+			}
 			parameters.put(parameter.getKey(), (defaultValue == null) ? parameter.getValue()
 					: Map.of("Description", parameter.getValue(), "Default", defaultValue));
 		}
@@ -358,6 +362,10 @@ public class ComponentDefinition {
 					.getOrDefault("Parameters", Map.of())).entrySet()) {
 				if (parameter.getValue() instanceof Map) {
 					Map<String, Object> described = (Map<String, Object>) parameter.getValue();
+					if (Boolean.TRUE.equals(described.get("Generated"))) {
+						template.generatedParameter(parameter.getKey(), (String) described.get("Description"));
+						continue;
+					}
 					template.parameter(parameter.getKey(), (String) described.get("Description"),
 							(String) described.get("Default"));
 				} else {

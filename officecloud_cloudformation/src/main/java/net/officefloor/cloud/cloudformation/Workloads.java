@@ -132,15 +132,22 @@ public class Workloads implements ModelPart {
 					variables.put(AwsDeployment.environmentVariable(FrontDoor.ORIGIN_SETTING),
 							CloudFormationTemplate.ref(FrontDoor.ORIGIN_PARAMETER));
 				}
+				if (template.getParameters().containsKey(FrontDoor.DOOR_KEY_PARAMETER)) {
+					variables.put(AwsDeployment.environmentVariable(FrontDoor.DOOR_KEY_SETTING),
+							CloudFormationTemplate.ref(FrontDoor.DOOR_KEY_PARAMETER));
+				}
 				variables.putAll(lambda.variables);
 				function.getProperties().put("Environment", Map.of("Variables", variables));
 
-				// Each version published again whenever the code or settings change
+				// Each version published again whenever the code or settings change,
+				// without the parameters that are secret, as descriptions are shown
+				Set<String> shown = new TreeSet<>(template.getParameters().keySet());
+				shown.removeAll(template.getGeneratedParameters());
 				for (CloudFormationTemplate.Resource version : resources.values()) {
 					if ("AWS::Lambda::Version".equals(version.getType()) && CloudFormationTemplate.ref(lambda.functionId)
 							.equals(version.getProperties().get("FunctionName"))) {
 						version.getProperties().put("Description",
-								versionDescription(function.getProperties(), template.getParameters().keySet()));
+								versionDescription(function.getProperties(), shown));
 					}
 				}
 			}

@@ -431,6 +431,11 @@ public class CloudFormationTemplate {
 
 	private final Map<String, String> parameterDefaults = new LinkedHashMap<>();
 
+	/**
+	 * Names of the parameters the deployer makes a random secret for.
+	 */
+	private final java.util.Set<String> generatedParameters = new java.util.LinkedHashSet<>();
+
 	private final List<Upload> uploads = new ArrayList<>();
 
 	private final Map<String, Consumer<CloudFormationTemplate>> completions = new LinkedHashMap<>();
@@ -1257,6 +1262,36 @@ public class CloudFormationTemplate {
 	}
 
 	/**
+	 * Adds a parameter whose value is a random secret, made by the deployer on
+	 * the first deployment and given the same again on each after. It is never
+	 * shown by CloudFormation, so it must not be put where it may be read, such
+	 * as a description or an output.
+	 *
+	 * @param name        Name.
+	 * @param description Description.
+	 * @throws IllegalStateException If the parameter is already given otherwise.
+	 */
+	public synchronized void generatedParameter(String name, String description) throws IllegalStateException {
+		if (this.generatedParameters.contains(name)) {
+			return; // same parameter added again
+		}
+		if (this.parameters.containsKey(name)) {
+			throw new IllegalStateException("Parameter " + name + " is already given by other means");
+		}
+		this.generatedParameters.add(name);
+		this.parameter(name, description);
+	}
+
+	/**
+	 * Obtains the names of the parameters the deployer makes a random secret for.
+	 *
+	 * @return Names.
+	 */
+	public synchronized java.util.Set<String> getGeneratedParameters() {
+		return Collections.unmodifiableSet(new java.util.LinkedHashSet<>(this.generatedParameters));
+	}
+
+	/**
 	 * Adds what the deployer uploads from the component's built artifact. Added
 	 * once.
 	 *
@@ -1572,6 +1607,9 @@ public class CloudFormationTemplate {
 				String defaultValue = this.parameterDefaults.get(entry.getKey());
 				if (defaultValue != null) {
 					parameter.put("Default", defaultValue);
+				}
+				if (this.generatedParameters.contains(entry.getKey())) {
+					parameter.put("NoEcho", true);
 				}
 				parameters.put(entry.getKey(), parameter);
 			}

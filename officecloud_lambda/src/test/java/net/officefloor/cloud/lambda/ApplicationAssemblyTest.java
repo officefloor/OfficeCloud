@@ -215,4 +215,33 @@ public class ApplicationAssemblyTest {
 		assertTrue(manifest.path("SignIns").isArray(), "Sign ins always listed");
 	}
 
+	@Test
+	public void webhookOfAComponent(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+		Consumer<CloudFormationTemplate> payment = (template) -> FrontDoor.webhook(template, "/api/webhooks/stripe");
+		ApplicationAssembly assembly = new ApplicationAssembly(List.of(component("app", payment)));
+		JsonNode resources = json(assembly.getTemplate()).path("Resources");
+		assertEquals("NONE", resources.path("WebhookUrlApp").path("Properties").path("AuthType").asString());
+		assertEquals("DoorKey", resources.path("FunctionApp").path("Properties").path("Environment").path("Variables")
+				.path("OFFICECLOUD_DOOR_KEY").path("Ref").asString());
+
+		// The deployer is told to make the secret
+		assembly.write(directory);
+		JsonNode manifest = mapper
+				.readTree(java.nio.file.Files.readString(directory.resolve(ApplicationAssembly.MANIFEST_FILE)));
+		List<String> generated = new java.util.ArrayList<>();
+		manifest.path("Stacks").forEach((stack) -> stack.path("GeneratedParameters")
+				.forEach((name) -> generated.add(stack.path("Stack").asString() + "." + name.asString())));
+		assertEquals(List.of("Main.DoorKey"), generated);
+	}
+
+	@Test
+	public void webhooksOfTwoComponentsRefused() {
+		Consumer<CloudFormationTemplate> webhook = (template) -> FrontDoor.webhook(template, "/api/webhooks/stripe");
+		CloudFormationTemplate other = new CloudFormationTemplate();
+		FrontDoor.webhook(other, "/api/webhooks/other");
+		IllegalStateException ex = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+				() -> new ApplicationAssembly(List.of(component("app", webhook),
+						ComponentDefinition.read(ComponentDefinition.write(other, "other")))));
+		assertTrue(ex.getMessage().contains("app") && ex.getMessage().contains("other"), ex.getMessage());
+	}
 }

@@ -147,6 +147,10 @@ public class ApplicationAssembly {
 			List<String> parameters = new ArrayList<>(stack.getParameters().keySet());
 			parameters.removeAll(inputParameters);
 			entry.put("Parameters", parameters);
+			if (!stack.getGeneratedParameters().isEmpty()) {
+				// A random secret the deployer makes once, and keeps
+				entry.put("GeneratedParameters", List.copyOf(stack.getGeneratedParameters()));
+			}
 			// Hosting left out when run locally, where it runs by other means
 			entry.put("NotRunLocally", stack.getNotRunLocally());
 			stacks.add(entry);

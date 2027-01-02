@@ -131,6 +131,19 @@ public class LambdaDeployment {
 	public static final String DEFAULT_PATHS = "/auth/*,/api/*";
 
 	/**
+	 * Property for the paths of the application's own webhooks, comma separated,
+	 * such as <code>/api/webhooks/orders</code>. A component adds its own with
+	 * {@link FrontDoor#webhook(CloudFormationTemplate, String)}.
+	 */
+	public static final String PROPERTY_WEBHOOKS = "officecloud.lambda.webhooks";
+
+	/**
+	 * Name of the alias webhooks are sent to, on the same version as
+	 * {@link #ALIAS}, as a function URL is for one alias.
+	 */
+	public static final String WEBHOOK_ALIAS = "webhook";
+
+	/**
 	 * Options for the JVM, to start faster, as AWS suggests for Lambda.
 	 */
 	public static final String JAVA_TOOL_OPTIONS = "-XX:+TieredCompilation -XX:TieredStopAtLevel=1";
@@ -153,6 +166,8 @@ public class LambdaDeployment {
 		final Integer concurrency;
 
 		final List<String> paths;
+
+		final List<String> webhooks;
 
 		final FrontDoor.Plan plan;
 
@@ -208,6 +223,19 @@ public class LambdaDeployment {
 				throw new IllegalArgumentException("Property " + PROPERTY_PATHS + " must give at least one path");
 			}
 			this.paths = List.copyOf(paths);
+			List<String> webhooks = new ArrayList<>();
+			for (String path : properties.getProperty(PROPERTY_WEBHOOKS, "").split(",")) {
+				path = path.trim();
+				if (path.isEmpty()) {
+					continue;
+				}
+				if (!FrontDoor.isWebhookPath(path)) {
+					throw new IllegalArgumentException("Property " + PROPERTY_WEBHOOKS + " paths must start with "
+							+ FrontDoor.WEBHOOK_PATH + ", such as " + FrontDoor.WEBHOOK_PATH + "orders");
+				}
+				webhooks.add(path);
+			}
+			this.webhooks = List.copyOf(webhooks);
 		}
 
 		private static int number(SourceProperties properties, String name, int defaultValue, int min, int max) {
@@ -453,6 +481,12 @@ public class LambdaDeployment {
 		FrontDoor frontDoor = FrontDoor.of(template);
 		frontDoor.addApi(CloudFormationTemplate.logicalId("Lambda", name), origin, configuration.paths);
 
+		// Second function URL, added only if there are webhooks
+		describeWebhooks(frontDoor, name, functionId, versionId, configuration);
+		for (String path : configuration.webhooks) {
+			FrontDoor.webhook(template, path);
+		}
+
 		// Behind WAF, on the chosen plan
 		frontDoor.plan(configuration.plan);
 
@@ -470,6 +504,46 @@ public class LambdaDeployment {
 		template.emulatorStandIn("AWS::Lambda::Url", URL_STAND_IN);
 		template.emulatorStandIn("AWS::Lambda::Permission", PERMISSION_STAND_IN);
 		template.emulatorStandIn("AWS::Events::Rule", RULE_STAND_IN);
+	}
+
+	/**
+	 * Describes where the application takes its webhooks: a second function URL,
+	 * of another alias of the same version, asking for no signature. Anyone may
+	 * call it, so {@link OfficeCloudLambda} refuses what did not come through
+	 * CloudFront, and any path not of a webhook.
+	 *
+	 * @param frontDoor     {@link FrontDoor}.
+	 * @param name          Application name.
+	 * @param functionId    Logical id of the function.
+	 * @param versionId     Logical id of its version.
+	 * @param configuration {@link Configuration}.
+	 */
+	private static void describeWebhooks(FrontDoor frontDoor, String name, String functionId, String versionId,
+			Configuration configuration) {
+		String aliasId = CloudFormationTemplate.logicalId("WebhookAlias", name);
+		String urlId = CloudFormationTemplate.logicalId("WebhookUrl", name);
+		Map<String, Object> resources = new LinkedHashMap<>();
+		resources.put(aliasId, Map.of("Type", "AWS::Lambda::Alias", "Properties",
+				Map.of("FunctionName", CloudFormationTemplate.ref(functionId), "FunctionVersion",
+						CloudFormationTemplate.getAtt(versionId, "Version"), "Name", WEBHOOK_ALIAS)));
+		resources.put(urlId, Map.of("Type", "AWS::Lambda::Url", "DependsOn", List.of(aliasId), "Properties",
+				Map.of("TargetFunctionArn", CloudFormationTemplate.getAtt(functionId, "Arn"), "Qualifier",
+						WEBHOOK_ALIAS, "AuthType", "NONE", "InvokeMode", "BUFFERED")));
+		resources.put(CloudFormationTemplate.logicalId("WebhookPermissionUrl", name),
+				Map.of("Type", "AWS::Lambda::Permission", "Properties",
+						Map.of("FunctionName", CloudFormationTemplate.ref(aliasId), "Action",
+								"lambda:InvokeFunctionUrl", "Principal", "*", "FunctionUrlAuthType", "NONE")));
+		// Only through its URL, never by calling the function itself
+		resources.put(CloudFormationTemplate.logicalId("WebhookPermissionInvoke", name),
+				Map.of("Type", "AWS::Lambda::Permission", "Properties",
+						Map.of("FunctionName", CloudFormationTemplate.ref(aliasId), "Action", "lambda:InvokeFunction",
+								"Principal", "*", "InvokedViaFunctionUrl", true)));
+		Map<String, Object> origin = new LinkedHashMap<>();
+		origin.put("DomainName", Map.of("Fn::Select",
+				List.of(2, Map.of("Fn::Split", List.of("/", CloudFormationTemplate.getAtt(urlId, "FunctionUrl"))))));
+		origin.put("CustomOriginConfig", Map.of("OriginProtocolPolicy", "https-only", "OriginSSLProtocols",
+				List.of("TLSv1.2"), "OriginReadTimeout", Math.min(configuration.timeout, 60)));
+		frontDoor.webhookOrigin(CloudFormationTemplate.logicalId("LambdaWebhooks", name), origin, resources);
 	}
 
 	/**

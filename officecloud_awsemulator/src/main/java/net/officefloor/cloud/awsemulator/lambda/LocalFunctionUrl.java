@@ -39,6 +39,7 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -132,7 +133,8 @@ public class LocalFunctionUrl implements AutoCloseable {
 		 * control, and Lambda refuses unsigned bodies, so on AWS they must. A
 		 * <code>DELETE</code> with a body is refused too, as on AWS its signature
 		 * does not match even with the header. On by default, so tests find a front
-		 * end that forgets.
+		 * end that forgets. Never required of a webhook, a path starting with
+		 * {@link FrontDoor#WEBHOOK_PATH}, as on AWS.
 		 *
 		 * @param isContentHashRequired Whether required.
 		 * @return <code>this</code>.
@@ -379,7 +381,8 @@ public class LocalFunctionUrl implements AutoCloseable {
 			// Bodies of POST and PUT must be signed, as through CloudFront
 			byte[] body = exchange.getRequestBody().readAllBytes();
 			String method = exchange.getRequestMethod();
-			if (this.configuration.isContentHashRequired && ("POST".equals(method) || "PUT".equals(method))) {
+			if (this.configuration.isContentHashRequired && ("POST".equals(method) || "PUT".equals(method))
+					&& !FrontDoor.isWebhookPath(path)) { // webhooks have their own function URL, unsigned
 				String hash = exchange.getRequestHeaders().getFirst("x-amz-content-sha256");
 				if ((hash == null) || !hash.equalsIgnoreCase(sha256(body))) {
 					LOGGER.warning(method + " without the SHA 256 of its body in x-amz-content-sha256, which "

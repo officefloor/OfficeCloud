@@ -41,8 +41,11 @@ public class OfficeCloudLambdaTest {
 
 	private static final ObjectMapper mapper = new ObjectMapper();
 
+	private final java.util.function.Supplier<String> doorKey = OfficeCloudLambda.doorKey;
+
 	@AfterEach
 	public void close() throws Exception {
+		OfficeCloudLambda.doorKey = this.doorKey;
 		OfficeCloudLambda.close();
 	}
 
@@ -246,6 +249,76 @@ public class OfficeCloudLambdaTest {
 		} finally {
 			officeFloor[0].close();
 		}
+	}
+
+	/*
+	 * ============================ Webhooks ============================
+	 */
+
+	/**
+	 * Status of a request with the door header, or without if <code>null</code>.
+	 */
+	private int door(String path, String header, String value) throws Exception {
+		ObjectNode event = event("POST", path, "");
+		if (value != null) {
+			((ObjectNode) event.path("headers")).put(header, value);
+		}
+		return invoke(event.toString()).path("statusCode").asInt();
+	}
+
+	@Test
+	public void onlyThroughTheRightDoor() throws Exception {
+		OfficeCloudLambda.doorKey = () -> "the-key";
+		this.open(Echo.class);
+		String header = "x-officecloud-door";
+
+		// Webhooks' own function URL, only for webhooks
+		assertEquals(200, this.door("/api/webhooks/stripe", header, "webhook:the-key"));
+		assertEquals(200, this.door("/api/webhooks/stripe", "X-OfficeCloud-Door", "webhook:the-key"));
+		for (String path : new String[] { "/api/orders", "/", "/api/webhooks", "/api/webhooks/",
+				"/api/webhooks/../orders", "/api/webhooks/%2e%2e/orders", "/api/webhooks//orders",
+				"/api/webhooks/..%2forders", "/api/webhooks/a;/../b" }) {
+			assertEquals(403, this.door(path, header, "webhook:the-key"), path);
+		}
+
+		// Signed function URL, for the rest
+		assertEquals(200, this.door("/api/orders", header, "signed:the-key"));
+
+		// Not through CloudFront
+		for (String value : new String[] { null, "", "the-key", "webhook:", "signed:", "webhook:guess", "signed:guess",
+				"signed:the-key2", "webhook:null" }) {
+			assertEquals(403, this.door("/api/webhooks/stripe", header, value), value);
+			assertEquals(403, this.door("/api/orders", header, value), value);
+		}
+	}
+
+	@Test
+	public void neverOpenForWantOfKey() throws Exception {
+		OfficeCloudLambda.doorKey = () -> "";
+		this.open(Echo.class);
+		assertEquals(403, this.door("/api/orders", "x-officecloud-door", "signed:"));
+		assertEquals(403, this.door("/api/webhooks/stripe", "x-officecloud-door", "webhook:"));
+	}
+
+	@Test
+	public void doorKeyNeverGivenToApplication() throws Exception {
+		OfficeCloudLambda.doorKey = () -> "the-key";
+		ObjectNode event = event("POST", "/api/webhooks/stripe", "");
+		((ObjectNode) event.path("headers")).put("x-officecloud-door", "webhook:the-key").put("stripe-signature", "t=1");
+		event.put("body", Base64.getEncoder().encodeToString("{ \"a\":1}\n".getBytes(StandardCharsets.UTF_8)));
+		event.put("isBase64Encoded", true);
+		String body = body(this.handle(Echo.class, event));
+		assertFalse(body.contains("the-key"), body);
+		assertTrue(body.contains("stripe-signature=t=1\n"), body);
+		assertTrue(body.endsWith("body={ \"a\":1}\n"), body);
+	}
+
+	@Test
+	public void weeklyCallWithWebhooks() throws Exception {
+		OfficeCloudLambda.doorKey = () -> "the-key";
+		this.open(Echo.class);
+		assertEquals(204, invoke("{\"source\":\"aws.events\",\"detail-type\":\"Scheduled Event\",\"detail\":{}}")
+				.path("statusCode").asInt());
 	}
 
 	/*

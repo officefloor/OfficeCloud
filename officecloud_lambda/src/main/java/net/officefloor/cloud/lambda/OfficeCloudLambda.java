@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
@@ -14,6 +15,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import net.officefloor.cloud.cloudformation.AwsDeployment;
+import net.officefloor.cloud.cloudformation.FrontDoor;
 import net.officefloor.compile.OfficeFloorCompiler;
 import net.officefloor.frame.api.manage.OfficeFloor;
 import net.officefloor.server.http.HttpHeader;
@@ -106,6 +109,14 @@ public class OfficeCloudLambda {
 	static {
 		Core.getGlobalContext().register(SNAPSHOT);
 	}
+
+	/**
+	 * Obtains the secret CloudFront sends with each request, or <code>null</code>
+	 * if the application has no webhooks, so its only function URL takes requests
+	 * from CloudFront alone. Replaced by tests.
+	 */
+	static java.util.function.Supplier<String> doorKey = () -> System
+			.getenv(AwsDeployment.environmentVariable(FrontDoor.DOOR_KEY_SETTING));
 
 	/**
 	 * {@link ObjectMapper}.
@@ -238,9 +249,19 @@ public class OfficeCloudLambda {
 		String query = event.path("rawQueryString").asString("");
 		String requestUri = query.isEmpty() ? rawPath : rawPath + "?" + query;
 
+		// With webhooks, one function URL is public, so only what came through
+		// CloudFront, and by the right door, is serviced
+		if (!isAllowed(event, rawPath)) {
+			LOGGER.warning("Refused a request not through CloudFront, or not for a webhook");
+			return errorResponse(403);
+		}
+
 		// Headers, with the cookies put back as one header
 		List<NonMaterialisedHttpHeader> headers = new ArrayList<>();
 		for (Map.Entry<String, JsonNode> header : event.path("headers").properties()) {
+			if (FrontDoor.DOOR_HEADER.equalsIgnoreCase(header.getKey())) {
+				continue; // a secret, so never given to the application
+			}
 			addHeader(headers, header.getKey(), header.getValue().asString(""));
 		}
 		JsonNode cookies = event.path("cookies");
@@ -299,6 +320,45 @@ public class OfficeCloudLambda {
 			response.put("isBase64Encoded", true);
 		}
 		return response;
+	}
+
+	/**
+	 * Indicates if the request may be serviced, by the secret CloudFront sent with
+	 * it.
+	 *
+	 * @param event Event.
+	 * @param path  Path of the request.
+	 * @return <code>true</code> if it may.
+	 */
+	private static boolean isAllowed(JsonNode event, String path) {
+		String key = doorKey.get();
+		if (key == null) {
+			return true; // no webhooks, so nothing is public
+		}
+		if (key.isBlank()) {
+			return false; // never open for want of a key
+		}
+		String door = null;
+		for (Map.Entry<String, JsonNode> header : event.path("headers").properties()) {
+			if (FrontDoor.DOOR_HEADER.equalsIgnoreCase(header.getKey())) {
+				door = header.getValue().asString("");
+			}
+		}
+		if (door == null) {
+			return false;
+		}
+		if (isSame(door, FrontDoor.WEBHOOK_DOOR + key)) {
+			return FrontDoor.isWebhookPath(path);
+		}
+		return isSame(door, FrontDoor.SIGNED_DOOR + key);
+	}
+
+	/**
+	 * Compares in the same time whatever the difference, so a secret cannot be
+	 * worked out from how long it takes.
+	 */
+	private static boolean isSame(String given, String expected) {
+		return MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8));
 	}
 
 	/**

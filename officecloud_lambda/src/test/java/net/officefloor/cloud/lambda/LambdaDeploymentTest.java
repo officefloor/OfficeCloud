@@ -282,7 +282,9 @@ public class LambdaDeploymentTest {
 		for (String[] bad : new String[][] { { LambdaDeployment.PROPERTY_NAME, "Has Spaces" },
 				{ LambdaDeployment.PROPERTY_MEMORY, "64" }, { LambdaDeployment.PROPERTY_TIMEOUT, "901" },
 				{ LambdaDeployment.PROPERTY_ARCHITECTURE, "sparc" }, { LambdaDeployment.PROPERTY_CONCURRENCY, "0" },
-				{ LambdaDeployment.PROPERTY_PATHS, "api/*" }, { FrontDoor.PROPERTY_PLAN, "pro" } }) {
+				{ LambdaDeployment.PROPERTY_PATHS, "api/*" },
+				{ LambdaDeployment.PROPERTY_WEBHOOKS, "/api/orders" },
+				{ LambdaDeployment.PROPERTY_WEBHOOKS, "/api/webhooks/../orders" }, { FrontDoor.PROPERTY_PLAN, "pro" } }) {
 			SourceProperties source = new SourcePropertiesImpl(bad[0], bad[1]);
 			assertThrows(IllegalArgumentException.class, () -> new LambdaDeployment.Configuration(source), bad[0]);
 		}
@@ -501,4 +503,84 @@ public class LambdaDeploymentTest {
 				Map.of("DomainName", "two.example.com"), List.of("/api/*")));
 	}
 
+	@Test
+	public void nothingPublicWithoutWebhooks() {
+		String template = compile().toJson();
+		assertFalse(template.contains("\"NONE\""), "No public function URL");
+		assertFalse(template.contains("Webhook"), template);
+		assertFalse(template.contains(FrontDoor.DOOR_KEY_PARAMETER), template);
+		assertFalse(template.contains(FrontDoor.DOOR_HEADER), template);
+	}
+
+	@Test
+	public void webhooksByTheirOwnDoor() {
+		CloudFormationTemplate template = compile(LambdaDeployment.PROPERTY_WEBHOOKS,
+				"/api/webhooks/stripe, /api/webhooks/orders");
+		FrontDoor.of(template).defaultOrigin("FrontEnd", Map.of("DomainName", "files.example.com"),
+				Map.of("ViewerProtocolPolicy", "redirect-to-https"));
+		JsonNode json = json(template);
+		JsonNode resources = json.path("Resources");
+
+		// Secret the deployer makes, never shown
+		JsonNode key = json.path("Parameters").path(FrontDoor.DOOR_KEY_PARAMETER);
+		assertTrue(key.path("NoEcho").asBoolean());
+		assertTrue(key.path("Default").isMissingNode(), "Never one that is known");
+		assertEquals(Set.of(FrontDoor.DOOR_KEY_PARAMETER), template.getGeneratedParameters());
+		assertEquals(FrontDoor.DOOR_KEY_PARAMETER, resources.path("FunctionApp").path("Properties")
+				.path("Environment").path("Variables").path("OFFICECLOUD_DOOR_KEY").path("Ref").asString());
+		String description = resources.path("VersionApp").path("Properties").path("Description").toString();
+		assertFalse(description.contains(FrontDoor.DOOR_KEY_PARAMETER), description);
+		assertTrue(description.contains(LambdaDeployment.codeKeyParameter("app")), description);
+		assertFalse(json.path("Outputs").toString().contains(FrontDoor.DOOR_KEY_PARAMETER));
+
+		// Second function URL, on the same version, called only as a URL
+		JsonNode alias = resources.path("WebhookAliasApp").path("Properties");
+		assertEquals("VersionApp", alias.path("FunctionVersion").path("Fn::GetAtt").path(0).asString());
+		assertEquals("webhook", alias.path("Name").asString());
+		assertEquals("NONE", resources.path("WebhookUrlApp").path("Properties").path("AuthType").asString());
+		assertEquals("WebhookAliasApp", resources.path("WebhookUrlApp").path("DependsOn").path(0).asString());
+		JsonNode url = resources.path("WebhookPermissionUrlApp").path("Properties");
+		assertEquals("NONE", url.path("FunctionUrlAuthType").asString());
+		JsonNode invoke = resources.path("WebhookPermissionInvokeApp").path("Properties");
+		assertEquals("lambda:InvokeFunction", invoke.path("Action").asString());
+		assertTrue(invoke.path("InvokedViaFunctionUrl").asBoolean(), "Never by calling the function itself");
+
+		// The first stays as it was, for CloudFront alone
+		assertEquals("AWS_IAM", resources.path("UrlApp").path("Properties").path("AuthType").asString());
+
+		// Webhooks before the APIs, as CloudFront takes the first that matches
+		JsonNode config = resources.path("Distribution").path("Properties").path("DistributionConfig");
+		JsonNode behaviours = config.path("CacheBehaviors");
+		assertEquals(3, behaviours.size());
+		assertEquals("/api/webhooks/*", behaviours.path(0).path("PathPattern").asString());
+		assertEquals("LambdaWebhooksApp", behaviours.path(0).path("TargetOriginId").asString());
+		assertEquals("LambdaApp", behaviours.path(2).path("TargetOriginId").asString());
+
+		// Each origin sends the secret of its own door
+		Map<String, String> doors = new java.util.HashMap<>();
+		config.path("Origins").forEach((origin) -> doors.put(origin.path("Id").asString(),
+				origin.path("OriginCustomHeaders").path(0).path("HeaderValue").path("Fn::Sub").asString("")));
+		assertEquals(Map.of("FrontEnd", "", "LambdaApp", "signed:${DoorKey}", "LambdaWebhooksApp",
+				"webhook:${DoorKey}"), doors);
+		config.path("Origins").forEach((origin) -> {
+			if (origin.path("Id").asString().equals("LambdaWebhooksApp")) {
+				assertTrue(origin.path("OriginAccessControlId").isMissingNode(), "Not signed");
+				assertEquals("WebhookUrlApp", origin.path("DomainName").path("Fn::Select").path(1).path("Fn::Split")
+						.path(1).path("Fn::GetAtt").path(0).asString());
+			}
+		});
+
+		// None of it run locally
+		assertTrue(template.getNotRunLocally().containsAll(List.of("WebhookAliasApp", "WebhookUrlApp",
+				"WebhookPermissionUrlApp", "WebhookPermissionInvokeApp")));
+	}
+
+	@Test
+	public void webhookWithoutFrontEnd() {
+		JsonNode config = json(compile(LambdaDeployment.PROPERTY_WEBHOOKS, "/api/webhooks/stripe")).path("Resources")
+				.path("Distribution").path("Properties").path("DistributionConfig");
+		assertEquals("LambdaApp", config.path("DefaultCacheBehavior").path("TargetOriginId").asString());
+		assertEquals(1, config.path("CacheBehaviors").size());
+		assertEquals("LambdaWebhooksApp", config.path("CacheBehaviors").path(0).path("TargetOriginId").asString());
+	}
 }
