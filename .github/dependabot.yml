@@ -12,6 +12,11 @@ updates:
     time: "06:00"
     timezone: Australia/Perth
   open-pull-requests-limit: 1
+  groups:
+    # Move together, as each needs the other's version
+    http-client:
+      patterns:
+      - "org.apache.httpcomponents.*"
 - package-ecosystem: npm
   directory: "/frontend/vite-plugin"
   schedule:
